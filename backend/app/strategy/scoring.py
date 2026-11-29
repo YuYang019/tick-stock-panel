@@ -13,6 +13,7 @@ from app.factors.registry import (
 from app.factors.registry import get_factor as _registry_get_factor
 from app.factors.registry import scoring_warmups as _registry_scoring_warmups
 from app.factors.registry import virtual_dependencies as _registry_virtual_dependencies
+from app.factors.relative_strength import reject_retired_factors
 
 SCORING_DIRECTION_HIGH = "high"
 SCORING_DIRECTION_LOW = "low"
@@ -71,11 +72,7 @@ def _composite_value_expr(available: set[str], name: str) -> pl.Expr | None:
         return None
     total: pl.Expr | None = None
     for member_id, weight in spec.components:
-        member_expr = (
-            pl.col(member_id)
-            if member_id in available
-            else scoring_value_expr(available, member_id)
-        )
+        member_expr = scoring_value_expr(available, member_id)
         if member_expr is None:
             return None
         mean = member_expr.mean().over("date")
@@ -87,6 +84,7 @@ def _composite_value_expr(available: set[str], name: str) -> pl.Expr | None:
 
 def scoring_value_expr(columns: Collection[str], name: str) -> pl.Expr | None:
     """返回评分值表达式；依赖不完整时返回 None。"""
+    reject_retired_factors((name,))
     available = set(columns)
     if name in available:
         return pl.col(name)
@@ -278,10 +276,13 @@ def materialize_scoring_columns(
     names: Collection[str],
 ) -> pl.DataFrame:
     requested = set(names)
+    reject_retired_factors(requested)
     # 按依赖层批算, 同层仍共享批量缓存命中/列附着。中间列仅在本次求值中可见。
     depths: dict[str, int] = {}
     layers: dict[int, list[str]] = {}
-    for name in factor_calculation_order(requested - set(frame.columns)):
+    ordered = factor_calculation_order(requested - set(frame.columns))
+    reject_retired_factors(ordered)
+    for name in ordered:
         spec = _registry_get_factor(name)
         if name in frame.columns or spec is None or spec.kind == "base":
             continue
@@ -328,10 +329,12 @@ def _materialize_scoring_layer(frame: pl.DataFrame, names: Collection[str]) -> p
             continue
         if compiled.frame_transform is None:
             continue
-        key = cache_key(
-            str(name), spec.formula_text, spec.version, frame,
-            spec.inputs | ({"symbol", "date"} & set(frame.columns)),
-        )
+        key = None
+        if not getattr(compiled, "group_keys", ()):
+            key = cache_key(
+                str(name), spec.formula_text, spec.version, frame,
+                spec.inputs | ({"symbol", "date"} & set(frame.columns)),
+            )
         if key is not None:
             cached = get_cached(key, frame.height)
             if cached is not None:

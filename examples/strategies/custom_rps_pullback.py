@@ -27,7 +27,7 @@ META = {
         {"id": "rps_short_max", "label": "RPS20 上限 (短期回调)", "type": "float", "default": 50.0, "min": 10.0, "max": 90.0, "step": 5.0},
         {"id": "touch_pct", "label": "最低价距 MA20 容差%", "type": "float", "default": 2.0, "min": 0.0, "max": 6.0, "step": 0.5},
     ],
-    "scoring": {"rps_120": 0.5, "industry_rps_60": 0.3, "rps_ind_120": 0.2},
+    "scoring": {"rps_120": 0.7, "rps_60": 0.3},
     "order_by": "score",
     "descending": True,
     "limit": 100,

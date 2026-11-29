@@ -24,9 +24,9 @@ from app.api import (
     ext_pages,
     factors,
     financials,
-    indicators,
     guardian,
     import_center,
+    indicators,
     indices,
     intraday,
     kline,
@@ -52,8 +52,6 @@ from app.api import (
     watchlist,
 )
 from app.api import auth as auth_api
-from app.api import sentiment_cycle as sentiment_cycle_api
-from app.api import ta_methods as ta_methods_api
 from app.api import settings as settings_api
 from app.api import upgrade_guard as upgrade_guard_api
 from app.api.routes import router as core_router
@@ -504,7 +502,7 @@ async def _application_lifespan(app: FastAPI):
     # 源码内二次开发启动钩子: 仅暴露稳定只读上下文, 单个扩展失败不影响核心启动。
     extension_registry = app.state.extension_registry
     start_backend_extensions(
-        current_extension_context(data_dir=store.data_dir, repository=repo),
+        current_extension_context(data_dir=store.data_dir, repository=repo, scheduler=app.state.scheduler),
         extension_registry,
     )
     try:
@@ -744,8 +742,6 @@ app.include_router(alerts.router)
 app.include_router(events.router)
 app.include_router(rps.router)
 app.include_router(sector_rotation.router)
-app.include_router(sentiment_cycle_api.router)
-app.include_router(ta_methods_api.router)
 
 # 二次开发路由与小粒度策略在所有核心路由后注册, 禁止覆盖核心路径。
 extension_registry, extension_load_errors = configure_backend_extensions(app)

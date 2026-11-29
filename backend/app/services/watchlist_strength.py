@@ -231,7 +231,7 @@ def _rps_map(repo, start: date, end: date, symbols: set[str]) -> dict[str, dict[
         if all_df is None or all_df.is_empty():
             return {}
         data_dir = getattr(getattr(repo, "store", None), "data_dir", None)
-        ctx = rs.load_context(data_dir, need_industry=False, need_benchmark=False)
+        ctx = rs.load_context(data_dir, need_benchmark=False)
         names = [f"rps_{h}" for h in RPS_WINDOWS]
         computed = rs.compute_relative_strength(all_df, names, ctx)
         latest_dates = computed.group_by("symbol").agg(pl.col("date").max().alias("_d"))

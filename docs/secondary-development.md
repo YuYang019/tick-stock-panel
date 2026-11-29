@@ -22,7 +22,7 @@
 - 后端源码扩展注册：`backend/app/custom/<module>.py`，支持 FastAPI 路由、启动钩子和通知格式化器。
 - 核心 AI 工具调用（已实现）：`app.services.ai_provider.generate_ai_text_with_tools` 接收调用方的工具 schema 与异步执行回调，统一支持 OpenAI Chat Completions / Responses 与 Codex CLI 结构化输出。策略迭代与可选 AI 助手共用核心适配；核心不依赖 `app.custom.assistant`，其他扩展可传入自己的工具，无需注册进助手目录。接入示例见下文「复用核心 AI 工具调用」。
 - 外部后端扩展包及配套页面安装：`data/extensions/<id>/versions/<version>/`，复用现有注册契约，静态预览、重启生效、失败保留旧版本。入口为「设置 → 导入与备份」，见 [统一导入与外部后端扩展包](extension-packages.md)。
-- 当前前端插槽（8 个，context 契约见下文 §3.2）：`layout.navigation.extra`、`layout.header.quick`、`settings.system.section`、`settings.data-sources.toolbar`、`settings.data-sources.detail-actions`、`stock-preview.tabs`、`stock-preview.footer`、`watchlist.toolbar`。
+- 当前前端插槽（11 个，context 契约见下文 §3.2）：`layout.navigation.extra`、`layout.header.quick`、`settings.system.section`、`settings.data-sources.toolbar`、`settings.data-sources.detail-actions`、`settings.data-sources.routes`、`stock-preview.tabs`、`stock-preview.footer`、`watchlist.toolbar`、`data.profile.cards`、`data.sync-history`。
 - 当前后端继承点：`NotificationFormatter`。
 - 个股详情公共入口（已实现）：源码扩展通过 `@/extensions/stockPreview` 的 `openStockPreview` / `closeStockPreview` 调用；运行时页面通过 `ctx.ui` 调用相同能力。复用原弹窗、查询和列表切股，不要求每个扩展自行挂载图表。
 - 自定义仓位策略（`PositionSizingPolicy`，已实现）：`data/user_data/position_policies/*.py`，在「设置 → 定义 → 仓位策略」创建（表单 META + 只写一个 `def compute(ctx)` 函数，模板起步）。契约见 `app/backtest/position_sizing.py`：ctx 只含当日及以前信息（候选评分/近 60 日收益/已平仓快照/组合状态/参数），输出 weights + budget_scale，引擎侧单仓上限/现金/敞口钳制不变。保存/备份导入均过「AST 安全校验 → 结构解析 → 合成冒烟」三关；回测在「买入权重 → 自定义策略」选用，引用失效 400 拒绝、运行期异常当日回退等权并计入统计。
@@ -44,6 +44,10 @@ AI 在开始任务前必须通过代码搜索确认能力是否已经实现。�
 外置 Provider 源码包、版本状态与加载生命周期由原数据源加载器统一管理；上传/安装/版本管理 API 由 `app/custom/source_packages` 扩展注册。前端新增 `settings.data-sources.toolbar` 和 `settings.data-sources.detail-actions` 插槽，复用现有卡片、Key 和能力路由。完整契约及边界见 [外部数据源插件安装](external-data-source-packages.md)。
 
 ## 2. 二次开发分级
+
+当前二开功能复用现有扩展边界。Tushare 走 Provider 注册，复盘页面由 `official.review` 注册，联网搜索配置路由由 `official.web-search` 注册。复盘定时任务、归档和流式事件继续由宿主管理。通达信公式和相对强度通过指标、因子及策略体系使用。独立安装包还需要单独处理宿主接口、依赖与版本兼容。
+
+原二开的情绪周期与技术面心法已经停止读取其专用配置，旧配置文件和报告原文仍可保留。旧策略的开仓条件迁移见 [示例策略](../examples/strategies/README.md#迁移旧策略的开仓限制)。
 
 按升级风险从低到高选择实现方式：
 
@@ -138,8 +142,11 @@ watchlist.toolbar
 
 各插槽 context 契约（均要求 `apiVersion: 1`，定义见 `frontend/src/extensions/types.ts` 的 `FrontendSlotContextMap`）：
 
+- `settings.data-sources.routes`：无 context，在「数据源 → 能力路由」内部的核心能力之后追加可折叠的扩展路由。扩展自己读取已注册插件的能力、校验选择并持久化路由；不向核心行情偏好表添加扩展专用字段。浏览设置不触发供应商拉取。
 - `layout.navigation.extra`：`{ collapsed, pathname }`，侧边栏导航底部。
-- `stock-preview.tabs` 在个股详情顶部「日 K / 分时」右侧追加标签。组件接收当前证券的 `{ symbol: string, name: string | null }`。选中时挂载，离开时卸载。弹窗内切股会保留当前标签，并为新证券重新挂载组件。重新打开弹窗默认显示日 K。
+- `data.profile.cards` 挂在「数据 → 数据画像」网格。注册时提供 `label` 和可选 `description` 即可在「页面设置」排序及控制显隐。组件接收 `visible`，隐藏时仍可响应直达详情链接。省略 `label` 的插槽沿用网格末尾位置。普通 HTTP 表沿用 `ExtDataStatCard`。
+- `data.sync-history` 挂在「数据 → 同步历史」，context 提供 `pipeline`（`PipelineJobSummary[]`）、`tables`（`ExtDataConfig[]`）和 `openPipelineJob(id)`。扩展合并这些记录与自己的只读状态查询。未安装同步历史扩展时，宿主显示原有主行情记录。渲染仅查询本地同步状态。
+- `stock-preview.tabs` 在个股详情顶部「日 K / 周 K / 月 K / 分时」右侧追加标签。组件接收当前证券的 `{ symbol: string, name: string | null }`。选中时挂载，离开时卸载。弹窗内切股会保留当前标签，并为新证券重新挂载组件。重新打开弹窗默认显示日 K。
 - `stock-preview.footer`：`{ symbol, name, view }`，个股详情对话框底部（日K/分时图表下方）；`view` 为 `'daily' | 'intraday'`。适合个股附加面板：龙虎榜、资金流、外部研究链接等。
 - `watchlist.toolbar`：`{ symbols, viewMode, selectedGroup, refresh }`，自选页工具栏末尾；`symbols` 为当前筛选视图中的标的，`refresh` 在扩展修改数据后调用以刷新自选增强数据。适合批量操作入口：自定义分析、导出、组合计算等。
 - `layout.header.quick`：无 context，侧栏头部「数据源 / AI 配置」行下方的快捷入口行，与核心数据入口 chip 同排（每行两个半宽 chip，行内自带顶部发丝线）。适合注册全局快捷方式。
@@ -163,7 +170,7 @@ watchlist.toolbar
 }
 ```
 
-`label` 是必填的非空标题，`id` 在本插槽内唯一。多个扩展标签按 `order` 升序排列（默认 100），同序按 `id` 排列。日期范围、分时周期、图表刷新和 `stock-preview.footer` 仅在内置图表视图显示。
+`label` 是必填的非空标题，`id` 在本插槽内唯一。多个扩展标签按 `order` 升序排列（默认 100），同序按 `id` 排列。日期范围、分时周期和图表刷新随内置图表视图显示。`stock-preview.footer` 在日 K 和分时视图显示。
 
 ### 3.3 当前路由与导航契约
 
@@ -293,6 +300,8 @@ def setup(registrar: BackendExtensionRegistrar) -> None:
 同一个 `setup` 可以通过 `registrar.include_router(router)` 注册独立 FastAPI 路由。核心路由冲突、重复 ID 或契约版本不匹配时，该扩展整体不注册，不留下半注册状态。
 
 核心数据层初始化完成后，可选的 `startup(context: ExtensionContext)` 会收到数据目录和只读仓库协议。启动钩子失败只记录错误，不阻止主程序启动。
+
+源码扩展的启动钩子还可使用 `context.register_interval(job_id, minutes, callback)`。宿主定时器不可用时该值为 `None`。ID 应含扩展命名空间；宿主加 `extension:` 前缀、合并漏跑且同任务不重入，统一负责退出清理。回调必须自己判断订阅、容量、持久化缺口和来源预算。首次检查在注册后约 30 秒，不代表所有来源都在此时拉取。
 
 完整后端模板位于 [`backend/app/custom/_template.py.example`](../backend/app/custom/_template.py.example)。
 
@@ -495,6 +504,13 @@ python3 scripts/upgrade_check.py <目标Tag或分支>
 
 ## 9. 完成检查表
 
+**观测工作台复盘（2026-11-25）**：先从画图页面往后接 API，把“取过一次数”当成“可持续使用”，漏查了宿主的数据画像、定时器、失败状态和历史。功能测试即使通过，用户也不能据此判断数据是否过期。今后任何新增持久数据集，设计评审先列出生产者、现有调度/手动入口、唯一写入者、数据页入口及消费者；逐项注明复用位置或不能复用的原因。验收必须从非消费页面开始：不开消费页面也能更新、晚到/缺失不能显示已齐、失败可见且保留已有结果。未验证的能力列为待办，不宣称交付。
+
+**观测配置复盘（2026-11-26）**。上次从数据卡开始验收，确认了后台可更新和页面能跳转，却漏掉了用户配置插件的第一步。扩展即使挂在能力路由下面，也可能把用户选择写到另一张表。此次从插件 ZIP 和宿主能力矩阵开始，核对了设置写入、手动和定时读取、旧快照发布四个环节。
+
+- [ ] 已追通一个相邻能力，标出清单声明、偏好写入及所有执行入口的复用位置。
+- [ ] 已用「只有一家候选」「关闭订阅但仍有快照」两个反例走查配置和数据查看流程。
+- [ ] 已从空配置走正式安装入口，全程不打开消费页面，核对实际调用的 Provider 和写出的数据。
 - [ ] 已确认需求属于 L1、L2 或 L3。
 - [ ] 已证明使用的插槽、基类和注册 API 在当前代码中真实存在。
 - [ ] 没有复制已有数据读取、缓存、API 客户端或完整核心页面。

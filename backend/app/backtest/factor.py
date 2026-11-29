@@ -438,9 +438,11 @@ class FactorBacktestService:
             for name in factor_names
         ):
             panel_columns.append("consecutive_limit_ups")
+        from app.factors.relative_strength import reject_retired_factors
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
 
         required = set(factor_calculation_order(factor_names))
+        reject_retired_factors(required)
         panel_columns.extend(sorted((required & set(ENRICHED_STORAGE_COLS)) - set(panel_columns)))
         load_start = self._factor_load_start(config, factor_names, warmup_bars=warmup_bars)
 

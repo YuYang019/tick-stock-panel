@@ -11,6 +11,7 @@ import { StrategyBacktest } from './StrategyBacktest'
 import type { DataStatus, StrategyDetail } from '@/lib/api'
 import { storage } from '@/lib/storage'
 import { QK } from '@/lib/queryKeys'
+import { startBacktest } from '@/lib/backtestTask'
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -30,6 +31,8 @@ vi.mock('@/lib/api', () => ({
   preferences: vi.fn(async () => ({})),
   dataSources: vi.fn(async () => []),
   regimeRecompute: vi.fn(async () => ({ ok: true, computed: 0 })),
+  regimeMetrics: vi.fn(async () => ({ metrics: [] })),
+  regimeObservationIndices: vi.fn(),
   strategySaveConfig: vi.fn(async () => ({ ok: true })),
   researchCandidateCreate: vi.fn(async () => ({})),
   },
@@ -149,4 +152,48 @@ it('已保存的归档策略仍能载入, 恢复后缓存刷新可重新选择',
   }))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(host.textContent).not.toContain('归档策略（已归档）')
+})
+
+it('恢复的指数条件在切换观察指数后仍按原配对提交', async () => {
+  const { api } = await import('@/lib/api')
+  const pair = { index_symbol: '000685.SH', benchmark_symbol: '000300.SH' }
+  const condition = { ...pair, metric_id: 'index_relative_20d_pct', op: '>=' as const, threshold: 3 }
+  const metrics = { metrics: [{
+    id: condition.metric_id, label: '20 日相对强弱', op: condition.op, unit: '%', description: '', index_scoped: true,
+  }] }
+  const choices = {
+    default: pair, indices: [
+      { symbol: pair.index_symbol, name: '科创芯片' }, { symbol: pair.benchmark_symbol, name: '沪深 300' },
+      { symbol: '399006.SZ', name: '创业板指' },
+    ],
+  }
+  vi.mocked(api.dataStatus).mockResolvedValue(busy)
+  vi.mocked(api.regimeMetrics).mockResolvedValue(metrics)
+  vi.mocked(api.regimeObservationIndices).mockResolvedValue(choices)
+  client.setQueryData(QK.regimeMetrics, metrics)
+  client.setQueryData(QK.regimeObservationIndices, choices)
+  vi.mocked(api.screenerStrategies).mockResolvedValue({ presets: libraryStrategies, load_errors: [], legacy_migration: undefined })
+  vi.mocked(api.strategyGet).mockResolvedValue({
+    ...libraryStrategies[0], params: [], params_defaults: {}, basic_filter: {}, scoring: {},
+    scoring_directions: {}, entry_signals: [], exit_signals: [], asset_types: ['stock'], timeframes: ['1d'],
+  } as StrategyDetail)
+  storage.strategyBacktestLast.set({ selectedStrategy: 'grouped', marketConditions: [condition] } as Parameters<typeof storage.strategyBacktestLast.set>[0])
+  await renderPage()
+  const picker = host.querySelector<HTMLButtonElement>('button[aria-label="观察指数"]')!
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="20 日相对强弱下限"]')!
+  expect(input.value).toBe('3')
+  await act(async () => picker.click())
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索观察指数"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '399006.sz')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const options = document.querySelectorAll<HTMLElement>('[role="option"]')
+  expect(options).toHaveLength(1)
+  expect(options[0].textContent).toContain('创业板指')
+  await act(async () => options[0].click())
+  expect(input.value).toBe('')
+  expect(host.textContent).toContain('000685.SH / 000300.SH >= 3')
+  await act(async () => runButton()!.click())
+  expect(startBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ regime_filter: { market_conditions: [condition] } }))
 })

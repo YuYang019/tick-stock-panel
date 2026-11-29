@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Loader2, Lock, RefreshCw } from 'lucide-react'
+import { Activity, Loader2, RefreshCw } from 'lucide-react'
 import { api, type IndexInstrument, type KlineRow, type MinuteKlineRow } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useCapabilities } from '@/lib/useSharedQueries'
 import type { OHLC } from '@/lib/chart-types'
+import { KlineInversionToggle } from '@/components/charts/ChartPill'
 import { LightweightDaily } from '@/components/charts/LightweightDaily'
 import { LightweightIntraday } from '@/components/charts/LightweightIntraday'
 
@@ -61,6 +62,7 @@ const PINNED_INDEXES = [
   { symbol: '399006.SZ', name: '创业板指' },
   { symbol: '000680.SH', name: '科创综指' },
 ]
+const INDEX_DAILY_INDICATORS = ['vol', 'macd']
 
 export function Indices() {
   const qc = useQueryClient()
@@ -70,6 +72,7 @@ export function Indices() {
   const [range, setRange] = useState(defaultRange)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [linkedPrice, setLinkedPrice] = useState<number | null>(null)
+  const [invertPriceScale, setInvertPriceScale] = useState(false)
 
   // 分时数据依赖分钟K批量数据 (kline.minute.batch)
   const caps = useCapabilities()
@@ -129,10 +132,17 @@ export function Indices() {
 
   const chartRows = useMemo(() => toOHLC(daily.data?.rows ?? []), [daily.data?.rows])
   const selectedInfo = topRows.find(r => r.symbol === selectedSymbol) || daily.data?.index_info
-  const minuteRows: MinuteKlineRow[] = minute.data?.symbol === selectedSymbol
-    && minute.data?.date === selectedDate && daily.data?.symbol === selectedSymbol
-    ? minute.data.rows : []
   const selectedIdx = selectedDate ? chartRows.findIndex(r => r.date === selectedDate) : -1
+  const hasCurrentMinuteDate = selectedIdx >= 0 && daily.data?.symbol === selectedSymbol
+  const minuteRows: MinuteKlineRow[] = hasCurrentMinuteDate && minute.data?.symbol === selectedSymbol
+    && minute.data.date === selectedDate ? minute.data.rows : []
+  const showMinutePanel = hasMinuteCap && minuteRows.length > 0
+  const minuteStatus = caps.isPending ? '正在检查指数分时…'
+    : !hasMinuteCap ? '指数分时数据不可用'
+    : !hasCurrentMinuteDate ? null
+    : minute.isError ? (showMinutePanel ? '分时刷新失败，显示上次数据' : '分时加载失败')
+    : showMinutePanel ? null
+    : minute.isPending ? '分时加载中…' : '暂无分时数据'
   const prevClose = selectedIdx > 0
     ? chartRows[selectedIdx - 1].close
     : chartRows.length >= 2
@@ -143,6 +153,10 @@ export function Indices() {
     setSelectedDate(null)
     setLinkedPrice(null)
   }, [selectedSymbol])
+
+  useEffect(() => {
+    if (!showMinutePanel) setLinkedPrice(null)
+  }, [showMinutePanel])
 
   useEffect(() => {
     if ((!selectedDate || !chartRows.some(r => r.date === selectedDate)) && chartRows.length > 0 && daily.data?.symbol === selectedSymbol) {
@@ -193,7 +207,7 @@ export function Indices() {
         </div>
       </div>
 
-      <div className="grid grid-cols-[15rem_1fr] gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
         <aside className="rounded-card border border-border bg-surface p-3">
           <div className="mb-2 px-1 text-[11px] uppercase tracking-wider text-muted">核心指数</div>
           <div className="space-y-1">
@@ -202,7 +216,7 @@ export function Indices() {
         </aside>
 
         <main className="min-w-0 rounded-card border border-border bg-surface p-3">
-          <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <Activity className="h-4 w-4 text-accent" />
@@ -217,7 +231,10 @@ export function Indices() {
                 实时缓存 {quotes.data?.count ?? 0} 只指数 · 日K来源 {daily.data?.source ?? '--'}
               </div>
             </div>
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {chartRows.length > 0 && (
+                <KlineInversionToggle active={invertPriceScale} onToggle={() => setInvertPriceScale(active => !active)} />
+              )}
               <input
                 type="date"
                 value={range.start}
@@ -241,6 +258,9 @@ export function Indices() {
               暂无日K数据。可以先同步指数日K，或选择其他指数。
             </div>
           )}
+          {chartRows.length > 0 && minuteStatus && (
+            <div role="status" className="mb-2 text-xs text-muted">{minuteStatus}</div>
+          )}
           {chartRows.length > 0 && (
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
@@ -249,48 +269,33 @@ export function Indices() {
                   height={620}
                   showMA={true}
                   showInfoBar={true}
+                  invertPriceScale={invertPriceScale}
                   symbol={selectedSymbol}
-                  linkedPrice={linkedPrice}
+                  linkedPrice={showMinutePanel ? linkedPrice : null}
                   onDateClick={(date) => {
                     setSelectedDate(date)
                     setLinkedPrice(null)
                   }}
                   visibleBars={48}
-                  activeIndicators={['vol', 'macd']}
+                  activeIndicators={INDEX_DAILY_INDICATORS}
                 />
               </div>
-              <div className="min-w-0 flex-1 border-l border-border pl-3" style={{ height: 620 }}>
-                {!hasMinuteCap ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-                    <Lock className="h-5 w-5 text-muted" />
-                    <div className="text-xs text-secondary">指数分时数据不可用</div>
-                    <div className="text-[10px] text-muted">分钟K(批量)数据不可用</div>
-                  </div>
-                ) : (
-                  <>
-                    {minute.isLoading && <div className="py-2 text-xs text-muted">分时加载中…</div>}
-                    {!minute.isLoading && minuteRows.length === 0 && (
-                      <div className="flex h-full items-center justify-center text-xs text-muted">
-                        暂无分时数据
-                      </div>
-                    )}
-                    {minuteRows.length > 0 && (
-                      <LightweightIntraday
-                        key={`${selectedSymbol}:${selectedDate}`}
-                        symbol={selectedSymbol}
-                        assetType="index"
-                        data={minuteRows}
-                        height={620}
-                        prevClose={prevClose}
-                        date={selectedDate ?? undefined}
-                        showLimitLines={false}
-                        showAvgLine={false}
-                        onPriceHover={setLinkedPrice}
-                      />
-                    )}
-                  </>
-                )}
-              </div>
+              {showMinutePanel && (
+                <section aria-label="指数分时" className="min-w-0 flex-1 border-l border-border pl-3" style={{ height: 620 }}>
+                  <LightweightIntraday
+                    key={`${selectedSymbol}:${selectedDate}`}
+                    symbol={selectedSymbol}
+                    assetType="index"
+                    data={minuteRows}
+                    height={620}
+                    prevClose={prevClose}
+                    date={selectedDate ?? undefined}
+                    showLimitLines={false}
+                    showAvgLine={false}
+                    onPriceHover={setLinkedPrice}
+                  />
+                </section>
+              )}
             </div>
           )}
         </main>

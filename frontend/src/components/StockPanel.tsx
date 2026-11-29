@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
-import { type KlineRow, type FinancialMetricRecord } from '@/lib/api'
+import { type KlinePeriod, type KlineRow, type FinancialMetricRecord } from '@/lib/api'
 import { klineDailyQueryOptions, klineMinuteQueryOptions, klineMinuteRangeQueryOptions, DEFAULT_INTRADAY_DAYS, cnToday } from '@/lib/kline'
 import { useQuoteSubscription } from '@/lib/useQuoteSubscription'
 import { StockInfoBar } from '@/components/StockInfoBar'
@@ -35,6 +35,7 @@ interface Props {
   onIntradayClose?: () => void
   /** 外部传入的日期范围 */
   dateRange?: { start: string; end: string }
+  chartPeriod?: { timeframe: KlinePeriod; dateRange: { start: string; end: string } }
   markers?: ChartMarker[]
   ranges?: ChartRange[]
   priceLines?: ChartPriceLine[]
@@ -78,6 +79,7 @@ export function StockPanel({
   selectedDate: controlledSelectedDate,
   onIntradayClose,
   dateRange: externalDateRange,
+  chartPeriod,
   markers,
   ranges,
   priceLines,
@@ -233,21 +235,24 @@ export function StockPanel({
         : 'flex gap-3 items-start'}>
         <StockDailyKChart
           symbol={symbol}
+          timeframe={chartPeriod?.timeframe}
           renderer={renderer}
           height={height}
           className={renderer === 'lightweight' ? 'min-w-0' : `${dailyKlineFlex} min-w-0`}
-          dateRange={dateRange}
+          dateRange={chartPeriod?.dateRange ?? dateRange}
           markers={markers}
           ranges={ranges}
           priceLines={priceLines}
-          showLimitMarkers={showLimitMarkers}
-          showMarkerToggle={showMarkerToggle}
+          showLimitMarkers={!chartPeriod && showLimitMarkers}
+          showMarkerToggle={!chartPeriod && showMarkerToggle}
           linkedPrice={linkedPrice}
-          onDateClick={handleDateClick}
-          onPriceDoubleClick={onPriceDoubleClick}
-          visibleBars={visibleBars ?? (renderer === 'lightweight' ? undefined : showIntraday ? 40 : 60)}
+          onDateClick={chartPeriod ? undefined : handleDateClick}
+          onPriceDoubleClick={chartPeriod && onPriceDoubleClick
+            ? (price, currentPrice) => onPriceDoubleClick(price, rows.at(-1)?.close ?? currentPrice)
+            : onPriceDoubleClick}
+          visibleBars={visibleBars ?? (chartPeriod ? 'all' : renderer === 'lightweight' ? undefined : showIntraday ? 40 : 60)}
           extColumns={extColumns}
-          addedDate={addedDate}
+          addedDate={chartPeriod ? undefined : addedDate}
         />
 
         {showIntraday && selectedDate && !intradayDismissed && (

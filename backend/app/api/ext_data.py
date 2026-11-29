@@ -17,7 +17,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.market_time import CN_TZ, cn_today
+from app.market_time import CN_TZ, cn_now, cn_today
 from app.services import ext_config_transfer
 from app.services.ext_data import (
     ExtConfig,
@@ -32,6 +32,7 @@ from app.services.ext_data import (
     get_ext_api_key,
     infer_fields_from_df,
     parse_upload_file,
+    record_pull,
     rows_to_parquet,
     run_ext_data_io,
     write_ext_parquet,
@@ -1188,6 +1189,7 @@ def configure_pull(request: Request, config_id: str, body: PullConfigReq):
         last_status=old_pull.last_status if old_pull else None,
         last_message=old_pull.last_message if old_pull else None,
         last_rows=old_pull.last_rows if old_pull else None,
+        run_history=old_pull.run_history if old_pull else None,
     )
     store.upsert(config)
 
@@ -1283,24 +1285,13 @@ async def run_pull(request: Request, config_id: str):
         n, d = await fetch_and_ingest(config, _data_dir(request))
         await run_ext_data_io(_refresh_views, request)
         # 写回执行状态, 让前端"上次执行"面板立即反映
-        updated = await run_ext_data_io(store.get, config_id)
-        if updated and updated.pull:
-            from datetime import datetime, timezone
-            updated.pull.last_run = datetime.now(timezone.utc).isoformat()
-            updated.pull.last_status = "success"
-            updated.pull.last_message = f"{n} rows @ {d}"
-            updated.pull.last_rows = n
-            await run_ext_data_io(store.upsert, updated)
+        await run_ext_data_io(record_pull, store, config_id, at=cn_now().isoformat(), trigger="manual",
+                              status="success", message=f"{n} rows @ {d}", rows=n, data_date=str(d))
         return {"status": "ok", "rows": n, "date": d}
     except Exception as e:
         # 失败也写回状态, 记录错误信息
-        failed = await run_ext_data_io(store.get, config_id)
-        if failed and failed.pull:
-            from datetime import datetime, timezone
-            failed.pull.last_run = datetime.now(timezone.utc).isoformat()
-            failed.pull.last_status = "error"
-            failed.pull.last_message = str(e)[:200]
-            await run_ext_data_io(store.upsert, failed)
+        await run_ext_data_io(record_pull, store, config_id, at=cn_now().isoformat(), trigger="manual",
+                              status="error", message=str(e)[:200])
         raise HTTPException(400, f"拉取失败: {e}") from e
 
 

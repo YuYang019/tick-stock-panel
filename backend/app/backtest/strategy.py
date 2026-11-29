@@ -896,6 +896,7 @@ class StrategyBacktestService:
             config.minute_fill,
             json.dumps(config.overrides or {}, sort_keys=True, ensure_ascii=False, default=str),
             json.dumps(config.regime_filter or {}, sort_keys=True, ensure_ascii=False, default=str),
+            config.entry_fill if (config.regime_filter or {}).get("market_conditions") else None,
         )
 
     def _resolve_composite_feature_plan(
@@ -1158,6 +1159,8 @@ class StrategyBacktestService:
             getattr(getattr(self.engine.repo, "store", None), "data_dir", None),
             required_start=first.start,
             required_end=first.end,
+            entry_fill=first.entry_fill,
+            repo=self.engine.repo,
         )
         if _rm is not None:
             entry_time_mask = entry_time_mask & _rm
@@ -1365,11 +1368,6 @@ class StrategyBacktestService:
         except ValueError as e:
             return _err(str(e))
 
-        # 策略声明 REGIME_PHASES 且请求未显式传 regime_filter 时以其为默认, 与选股端同口径;
-        # 显式传 {} (空字典) 视为"关闭择时", 用于对照回测。
-        if config.regime_filter is None and getattr(s, "regime_phases", ()):
-            config = replace(config, regime_filter={"phases": list(s.regime_phases)})
-
         params = self._normalize_params(config.params or {}, s)
         overrides = config.overrides or {}
         # 同回测 run 路径: 挖掘运行期也要按资产类型中和股票专属过滤键 (#215)
@@ -1427,6 +1425,15 @@ class StrategyBacktestService:
             overrides.get("score_min"),
             overrides.get("score_max"),
         )
+
+        from app.services.market_breadth import parse_market_conditions
+
+        try:
+            market_conditions = parse_market_conditions((config.regime_filter or {}).get("market_conditions"))
+        except ValueError as exc:
+            return _err(str(exc))
+        if market_conditions and (config.asset_type not in {"stock", "etf"} or s.execution_backend == "minute_filter"):
+            return _err("市场观察过滤仅支持股票和 ETF 日线策略回测")
 
         if s.execution_backend == "minute_filter":
             # 分钟策略回测: 逐交易日回放 filter_minute_history (与实盘策略同源),
@@ -1668,6 +1675,8 @@ class StrategyBacktestService:
                     getattr(getattr(self.engine.repo, "store", None), "data_dir", None),
                     required_start=config.start,
                     required_end=config.end,
+                    entry_fill=config.entry_fill,
+                    repo=self.engine.repo,
                     evidence=evidence,
                 )
             except ValueError as e:
@@ -1782,6 +1791,8 @@ class StrategyBacktestService:
                         getattr(getattr(self.engine.repo, "store", None), "data_dir", None),
                         required_start=config.start,
                         required_end=config.end,
+                        entry_fill=config.entry_fill,
+                        repo=self.engine.repo,
                         evidence=evidence,
                     )
                 except ValueError as e:
@@ -1932,6 +1943,8 @@ class StrategyBacktestService:
                         getattr(getattr(self.engine.repo, "store", None), "data_dir", None),
                         required_start=config.start,
                         required_end=config.end,
+                        entry_fill=config.entry_fill,
+                        repo=self.engine.repo,
                         evidence=evidence,
                     )
                 except ValueError as e:
@@ -2608,6 +2621,8 @@ class StrategyBacktestService:
         *,
         required_start: date | None = None,
         required_end: date | None = None,
+        entry_fill: str | None = None,
+        repo=None,
         evidence=None,
     ) -> np.ndarray | None:
         """构造逐日 T-1 regime mask, 保留历史静态入口兼容调用方。"""
@@ -2619,25 +2634,44 @@ class StrategyBacktestService:
             raise ValueError("市场环境过滤不可用: 未找到环境数据目录")
 
         from app.services import regime_builder
+        from app.services.market_breadth import market_trading_dates, parse_market_conditions
 
         regime_df = regime_builder.load_regime_history(data_dir)
         if evidence is not None:
             evidence.record_frame("regime_history", regime_df)
         regime_by_date = {
-            row["date"]: {
-                "state": row.get("state", ""),
-                "score": row.get("score", 0),
-                "phase": row.get("phase") or "",
-            }
+            row["date"]: row
             for row in regime_df.iter_rows(named=True)
             if row.get("date") is not None
         }
+        conditions = parse_market_conditions((regime_filter or {}).get("market_conditions"))
+        market_dates = market_trading_dates(data_dir) if conditions else []
+        pairs = {condition.pair for condition in conditions if condition.pair is not None}
+        index_history = {}
+        if pairs and timestamp_labels:
+            if repo is None:
+                raise ValueError("指数观察过滤不可用：未找到指数日线仓库")
+            start = required_start or date.fromisoformat(timestamp_labels[0][:10])
+            end = required_end or date.fromisoformat(timestamp_labels[-1][:10])
+            if entry_fill != "open_t+1":
+                start = max((day for day in market_dates if day < start), default=start)
+            if start <= end:
+                for pair in sorted(pairs, key=lambda item: (item.symbol, item.benchmark)):
+                    frame = regime_builder.load_scoped_index_history(
+                        repo, pair, start, end, history=regime_df, market_dates=market_dates,
+                    )
+                    if evidence is not None:
+                        evidence.record_frame(f"index_observation/{pair.symbol}/{pair.benchmark}", frame)
+                    index_history[pair] = {row["date"]: row for row in frame.iter_rows(named=True)}
         return build_regime_filter_mask(
             timestamp_labels,
             regime_filter,
             regime_by_date,
             required_start=required_start,
             required_end=required_end,
+            market_dates=market_dates,
+            entry_fill=entry_fill or "close_t",
+            index_history=index_history,
         )
 
     def _evaluate_panel_decisions(

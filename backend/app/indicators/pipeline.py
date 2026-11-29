@@ -1463,10 +1463,7 @@ def _materialize_cross_section_signal_factors(df: pl.DataFrame) -> pl.DataFrame:
         roots: set[str] = set()
         for deps in custom_signals.expression_dependencies(_get_custom_signal_exprs()).values():
             roots |= deps
-        wanted = {
-            name for name in roots
-            if name in rs.CROSS_SECTION_FACTOR_IDS or name.startswith("rps_ind_")
-        } - set(df.columns)
+        wanted = (roots & rs.CROSS_SECTION_FACTOR_IDS) - set(df.columns)
         if not wanted:
             return df
         return rs.materialize_relative_strength(df, sorted(wanted))

@@ -12,7 +12,8 @@ CONTRIBUTING §3.3: A 股交易时段按北京时间, 服务器时区不能成�
 """
 from __future__ import annotations
 
-from datetime import date
+import json
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import polars as pl
@@ -63,3 +64,34 @@ def test_levels_window_ends_on_beijing_today(monkeypatch) -> None:
     _start, end = repo.windows[0]
     assert end == BJ, f"窗口右端必须是北京日期 {BJ}, 实际 {end} (服务器本地 {date.today()})"
     assert end != date.today()
+
+
+async def test_analysis_stream_keeps_price_context_and_news_sources(monkeypatch, tmp_path) -> None:
+    dates = [BJ - timedelta(days=offset) for offset in range(60, -1, -1)]
+    prices = [10.0 + offset / 10 for offset in range(61)]
+    bars = pl.DataFrame({"date": dates, "close": prices, "high": prices, "low": prices})
+    repo = _Repo()
+    monkeypatch.setattr(repo, "get_daily_asset", lambda *args: bars)
+    monkeypatch.setattr(stock_analyzer, "cn_today", lambda: BJ)
+    monkeypatch.setattr(stock_analyzer, "_load_financials", lambda *args: {})
+
+    def get_index_daily(symbol, start, end, columns=None):
+        assert symbol == "399006.SZ" and end == BJ
+        return bars.select("date", "close")
+
+    async def load_news(*args):
+        return [{"title": "个股公告", "url": "https://example.com/stock"}], ""
+
+    async def stream_text(messages, **kwargs):
+        assert "基准指数 创业板指" in messages[1]["content"]
+        assert "[1] 个股公告" in messages[1]["content"]
+        yield "个股正文 [1]"
+
+    monkeypatch.setattr(repo, "get_index_daily", get_index_daily, raising=False)
+    monkeypatch.setattr(stock_analyzer, "_load_stock_news", load_news)
+    monkeypatch.setattr("app.services.ai_provider.stream_ai_text", stream_text)
+    events = [json.loads(event) async for event in stock_analyzer.analyze_stock_stream(repo, tmp_path, "300209.SZ")]
+    assert [event["type"] for event in events] == ["meta", "delta", "delta", "done"]
+    assert events[0]["close"] == 16.0
+    assert "ta_eval" not in events[0]
+    assert "1. [个股公告](https://example.com/stock)" in events[2]["content"]

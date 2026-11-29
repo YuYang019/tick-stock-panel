@@ -2,7 +2,7 @@ import { AlertTriangle } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { type DailyDataRevisions, type IntegrityAsset } from '@/lib/api'
 import { useDailyIntegrity } from '@/lib/useSharedQueries'
-import { DAILY_DATA_QUERY_PREFIXES } from '@/lib/queryKeys'
+import { isDailyDataQueryKey } from '@/lib/queryKeys'
 
 const LABELS: Record<IntegrityAsset, string> = { stock: '股票', etf: 'ETF', index: '指数' }
 
@@ -16,7 +16,7 @@ export function DailyDataHealthNotice() {
     if (version === null) return
     if (version !== previous.current && (previous.current !== null || Object.values(revisions ?? {}).some(v => v !== '0'))) {
       // 后台自动修补/跨设备更新也要失效历史查询, 不依赖用户停留在数据页。
-      void qc.invalidateQueries({ predicate: q => DAILY_DATA_QUERY_PREFIXES.has(String(q.queryKey[0])) })
+      void qc.invalidateQueries({ predicate: q => isDailyDataQueryKey(q.queryKey) })
     }
     previous.current = version
   }, [version, qc])

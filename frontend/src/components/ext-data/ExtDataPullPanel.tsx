@@ -21,7 +21,7 @@ const AUTH_TYPE_LABELS: Record<ExtPullAuth['type'], string> = {
 const WEEKDAY_CN = ['一', '二', '三', '四', '五', '六', '日']
 
 // 格式化时间显示
-function fmtTime(iso: string | null | undefined) {
+export function fmtTime(iso: string | null | undefined) {
   if (!iso) return null
   const d = new Date(iso)
   if (isNaN(d.getTime())) return null

@@ -28,7 +28,7 @@ META = {
         {"id": "min_close_position", "label": "收盘位置下限 (0=最低 1=最高)", "type": "float", "default": 0.7, "min": 0.0, "max": 1.0, "step": 0.05},
         {"id": "max_change_pct", "label": "最高涨幅% (排除一字/过热)", "type": "float", "default": 9.5, "min": 3.0, "max": 20.0, "step": 0.5},
     ],
-    "scoring": {"vol_ratio_5d": 0.4, "rps_ind_20": 0.3, "change_pct": 0.3},
+    "scoring": {"vol_ratio_5d": 0.4, "rps_20": 0.3, "change_pct": 0.3},
     "order_by": "score",
     "descending": True,
     "limit": 100,

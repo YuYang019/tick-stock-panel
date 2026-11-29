@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ExtensionSlot } from '@/extensions/ExtensionSlot'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -151,10 +151,11 @@ function patchMatrix(
 /** 单个能力卡: 当前生效提供方 + 候选切换标签。
  *  candidates 只含当前可提供该能力的源; 未就绪源 (pending) 置灰提示;
  *  生效源无法提供该能力 (usable=False, 无论档位不足还是源未就绪) 时显示琥珀警示。 */
-function CapabilityCard({ cap, pendingKey, onSelect }: {
+function CapabilityCard({ cap, pendingKey, onSelect, onConfigure }: {
   cap: CapabilityRoute
   pendingKey: string | null
   onSelect: (field: ProviderField, provider: string) => void
+  onConfigure: (name: string) => void
 }) {
   const Icon = CAP_ICON[cap.id] ?? Database
   const busy = (provider: string) => pendingKey === `${cap.field}:${provider}`
@@ -162,7 +163,7 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
   const unmet = !cap.usable
   const chipsEmpty = cap.candidates.length === 0 && cap.pending.length === 0
   return (
-    <div className="rounded-lg border border-border/50 bg-elevated/20 px-3 py-2.5 flex flex-col transition-colors hover:border-border">
+    <div id={`capability-${cap.id}`} tabIndex={-1} className="rounded-lg border border-border/50 bg-elevated/20 px-3 py-2.5 flex flex-col transition-colors hover:border-border">
       <div className="flex items-center gap-1.5">
         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent/10">
           <Icon className="h-3 w-3 text-accent" />
@@ -180,7 +181,7 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
             title={`「${cap.label}」当前路由的源无法提供该能力 — 可切换下方可用源, 或在数据源区接入其他源`}
           >
             <AlertTriangle className="h-3 w-3 shrink-0" />
-            能力不可用
+            {cap.current ? `${cap.current_display} · 不可用` : '未选择'}
           </span>
         ) : (
           <>
@@ -224,14 +225,14 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
         })}
         {/* 未就绪源: 声明了该能力但依赖/Key 未配好, 置灰并说明原因 */}
         {cap.pending.map(c => (
-          <span
+          <button type="button" onClick={() => onConfigure(c.name)}
             key={c.name}
             title={c.note || c.status || '该源当前不可用'}
             className={tagCls(false, true)}
           >
             <AlertCircle className="h-2.5 w-2.5" />
-            {c.display}
-          </span>
+            配置 {c.display}
+          </button>
         ))}
         {chipsEmpty && (
           <span className="text-[10px] text-muted/50">
@@ -244,16 +245,28 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
 }
 
 /** 能力路由区 (页面主视图): 每个能力一张卡, 点候选标签即刻切换 (乐观更新) */
-function CapabilityRoutingSection() {
+function CapabilityRoutingSection({ onConfigure }: { onConfigure: (name: string) => void }) {
   const qc = useQueryClient()
   const matrix = useQuery({ queryKey: QK.capabilityMatrix, queryFn: api.capabilityMatrix })
   const [pendingKey, setPendingKey] = useState<string | null>(null)
+  useEffect(() => {
+    const focus = () => {
+      let id = window.location.hash.slice(1)
+      if (id.startsWith('observation-route')) id = `capability-${id.endsWith('-active-sample-v1') ? 'fund_disclosure' : 'observation_daily'}`
+      if (id.startsWith('capability-')) document.getElementById(id)?.focus()
+    }
+    focus()
+    window.addEventListener('hashchange', focus)
+    return () => window.removeEventListener('hashchange', focus)
+  }, [!!matrix.data])
 
   const invalidateRouting = () => {
     qc.invalidateQueries({ queryKey: QK.capabilityMatrix })
     qc.invalidateQueries({ queryKey: QK.preferences })
     qc.invalidateQueries({ queryKey: QK.capabilities })
     qc.invalidateQueries({ queryKey: QK.quoteStatus })
+    qc.invalidateQueries({ queryKey: QK.observationSyncStatus })
+    qc.invalidateQueries({ queryKey: QK.observationCatalog })
   }
 
   /** 切换前先把变更写进矩阵/偏好缓存, 界面零延迟响应; 失败回滚 */
@@ -361,12 +374,14 @@ function CapabilityRoutingSection() {
             <CapabilityCard
               key={cap.id}
               cap={cap}
+              onConfigure={onConfigure}
               pendingKey={pendingKey}
               onSelect={(field, provider) => routeMut.mutate({ field, provider })}
             />
           ))}
         </div>
       )}
+      <ExtensionSlot name="settings.data-sources.routes" context={{}} />
     </section>
   )
 }
@@ -380,6 +395,9 @@ export function PluginKeyConfig({ plugin }: { plugin: PluginDataSourceItem }) {
   const [saved, setSaved] = useState(false)
 
   const invalidate = () => {
+    qc.invalidateQueries({ queryKey: QK.preferences })
+    qc.invalidateQueries({ queryKey: QK.observationSyncStatus })
+    qc.invalidateQueries({ queryKey: QK.observationCatalog })
     qc.invalidateQueries({ queryKey: QK.dataSources })
     qc.invalidateQueries({ queryKey: QK.capabilityMatrix })
     qc.invalidateQueries({ queryKey: QK.capabilities })
@@ -549,7 +567,7 @@ function CapabilityChips({ caps, servingSet, isTickFlow, paid = false }: {
         const title = servingNow
           ? `正在提供「${cap.label}」${paid ? ' · 积分计费' : ''}`
           : locked
-            ? `TickFlow 需 ${tierReqText(cap.tf_tier)} · 当前档位未解锁`
+            ? `TickFlow 需 ${tierReqText(cap.tf_tier!)} · 当前档位未解锁`
             : `已适配「${cap.label}」${paid ? ' · 积分计费' : ''}`
         return (
           <span
@@ -609,6 +627,8 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
     realtime: prefs.data?.realtime_data_provider || 'tickflow',
     depth5: prefs.data?.depth5_data_provider || 'tickflow',
     financial: prefs.data?.financial_data_provider || 'tickflow',
+    observation_daily: prefs.data?.observation_daily_provider || '',
+    fund_disclosure: prefs.data?.fund_disclosure_provider || '',
   }
   const servingDatasets = (name: string) =>
     Object.entries(effProvider).filter(([, v]) => v === name).map(([k]) => k)
@@ -618,6 +638,8 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
 
   // 数据源集合/插件可用性/档位变化都会改变能力候选集 → 统一连带失效
   const invalidateSources = () => {
+    qc.invalidateQueries({ queryKey: QK.observationSyncStatus })
+    qc.invalidateQueries({ queryKey: QK.observationCatalog })
     qc.invalidateQueries({ queryKey: QK.dataSources })
     qc.invalidateQueries({ queryKey: QK.capabilityMatrix })
     qc.invalidateQueries({ queryKey: QK.preferences })
@@ -702,7 +724,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   return (
     <div className="space-y-5 max-w-5xl">
       {/* ===== 上区: 能力路由 (能力为主视图, 点标签切换提供方) ===== */}
-      <CapabilityRoutingSection />
+      <CapabilityRoutingSection onConfigure={name => { setSelected(name); document.getElementById('data-source-details')?.focus() }} />
 
       {/* ===== 下区: 数据源 (源为主视图, 配置/接入) ===== */}
       <AnchorWrap highlight={highlight} anchor="data-sources">
@@ -765,7 +787,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             const declared = new Set(item.datasets)
             // TickFlow 展示注册表全量能力 (含档位锁定态); 其余源按声明过滤
             const chipCaps = isTf
-              ? matrixCaps
+              ? matrixCaps.filter(cap => cap.tf_tier !== null)
               : matrixCaps.filter(c => declared.has(c.id))
             return (
               <div
@@ -909,7 +931,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
       </AnchorWrap>
 
       {/* ===== 下方: 选中源的介绍 + 配置 (单一卡片布局) ===== */}
-      <AnimatePresence mode="wait">
+      <div id="data-source-details" tabIndex={-1}><AnimatePresence mode="wait">
         <motion.div
           key={selected}
           initial={{ opacity: 0, y: 6 }}
@@ -958,7 +980,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             />
           ) : null}
         </motion.div>
-      </AnimatePresence>
+      </AnimatePresence></div>
 
       {/* 删除确认弹窗 */}
       {confirmDelete && (
@@ -1069,6 +1091,7 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
                       <span className="ml-1.5 rounded bg-warning/15 px-1 py-px text-[9px] font-medium leading-none text-warning">积分</span>
                     )}
                     <span className="ml-1.5 text-[10px] text-muted/60">{cap.desc}</span>
+                    {cap.id === 'observation_daily' && plugin.observation_pack_labels?.length ? <p className="mt-1 whitespace-normal text-[11px] text-secondary">{plugin.observation_pack_labels.join('、')}</p> : null}
                   </div>
                   {serving ? (
                     <span className="w-[56px] text-right text-[10px] text-bear inline-flex items-center justify-end gap-0.5 shrink-0">
@@ -1094,7 +1117,7 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
 /** TickFlow 详情: 介绍 + 能力档位表 + Key/可用功能左右两栏。
  *  检测档位集群 (档位徽章 + ? 说明 + 重新检测 + 可用功能悬停) 挂在 API Key 标题行右侧。 */
 function TickFlowDetail({ active, matrix }: { active: boolean; matrix?: CapabilityMatrix }) {
-  const caps = matrix?.capabilities ?? []
+  const caps = matrix?.capabilities.filter(cap => cap.tf_tier !== null) ?? []
   const tier = matrix?.tickflow_tier
   const { data: tfCaps } = useCapabilities()
   const capEntries = tfCaps ? Object.entries(tfCaps.capabilities) : []
@@ -1201,7 +1224,7 @@ function TickFlowDetail({ active, matrix }: { active: boolean; matrix?: Capabili
                       <span className="text-xs text-foreground">{cap.label}</span>
                       <span className="ml-1.5 text-[10px] text-muted/60">{cap.desc}</span>
                     </div>
-                    <TierReqChip tier={cap.tf_tier} currentLabel={tier} />
+                    <TierReqChip tier={cap.tf_tier!} currentLabel={tier} />
                     {cap.tf_available ? (
                       <span className="w-[52px] text-right text-[10px] text-bear inline-flex items-center justify-end gap-0.5 shrink-0">
                         <Check className="h-2.5 w-2.5" />可用

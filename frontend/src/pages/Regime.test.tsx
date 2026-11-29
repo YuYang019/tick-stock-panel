@@ -89,6 +89,11 @@ async function click(text: string) {
 }
 const panel = () => host.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!
 const trendChart = () => fixtures.charts.find(chart => chart.option?.series?.some((series: any) => series.name === '综合分') && !chart.disposed)!
+it('leaves market observation to the dedicated workbench', async () => {
+  await render()
+  expect(host.querySelector('a[href="/observation-workbench"]')?.textContent).toContain('打开观测工作台')
+  expect(host.querySelector('[aria-label="市场观察"]')).toBeNull()
+})
 
 it('当前状态与分布直接显示真实数值, 切换范围同步刷新原有查询', async () => {
   await render()

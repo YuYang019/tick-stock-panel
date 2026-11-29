@@ -28,6 +28,7 @@ export const CATEGORY_OPTIONS: { key: string; label: string; desc: string; sensi
   { key: 'lots',               label: '批量持仓',       desc: '批量交易持仓记录' },
   { key: 'paper',              label: '模拟盘账户',     desc: '账户 / 持仓 / 成交台账' },
   { key: 'research_candidates', label: '挖掘候选',      desc: '挖掘入选清单' },
+  { key: 'observation_boards', label: '观测看板',       desc: '保存的看板及共享指标固定版本，不含行情和季报读数' },
   { key: 'data_sources',       label: '自定义数据源',   desc: '连接配置；API Key 需另选“密钥”' },
   { key: 'analysis_menus',     label: '分析菜单',       desc: '自定义分析入口' },
   { key: 'ext_pages',          label: '独立页面插件',   desc: '单独导入的页面产物；不含完整包的配套页面' },
@@ -61,6 +62,7 @@ export const INVALIDATE_KEYS: readonly (readonly unknown[])[] = [
   QK.factorColumns,
   QK.resourceCatalog,
   QK.positionPolicies,
+  QK.observationBoards,
   ...STRATEGY_LIBRARY_QUERY_KEYS,
   ['alerts'],
   // 参数化键按前缀失效 (与 Screener/FactorEditor 的既有做法一致)

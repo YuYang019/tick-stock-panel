@@ -206,7 +206,9 @@ factor_value_exprs(available_cols) -> dict[str, pl.Expr | None]
 | `winsorize(x,k)` | 截尾至 μ±kσ（k ∈ [1,6] 常量，默认 3） | 截面口径 |
 | `group_rank(x,g)` / `group_zscore(x,g)` / `group_mean(x,g)`【已实现】 | 按日期 × 分组键的组内百分位 ∈ (0,1] / z 分 / 等权均值 | `g` 必须是分组键标识符（当前仅 `industry` = 同花顺二级行业，`ext_hy_ths.所属同花顺行业` 按 "-" 取第 2 级）；组内有效成员 < 5 或组键缺失 → null；`over(["date", 组键])`；与 `rank` 同属截面算子，不得嵌入时序窗口（E009）；非法分组键 E003 |
 
-**分组键点时口径【已实现】**：行业归属为快照表，写入快照时同步归档 `data/ext_data/ext_hy_ths/history/date=YYYY-MM-DD/part.parquet`（当前快照按文件北京日期视作一份归档）；bar 日期取最近一份 `as_of ≤ date` 的归属；早于首份归档回退到最早归属，因子检验结果 `warnings` 携带「行业归属使用当前快照, 存在未来函数偏差」。实现见 `backend/app/factors/relative_strength.py`。
+**分组键点时口径【已实现】**。写入行业快照时同步归档到 `data/ext_data/ext_hy_ths/history/date=YYYY-MM-DD/part.parquet`。每条 K 线按标的查找日期不晚于该 K 线的最近一份归档。无匹配归档时，行业分组因子留空。因子检验在缺少归档或区间早于首份归档时提示。实现见 `backend/app/factors/relative_strength.py`。
+
+**全市场 RPS【已实现】**。逐日计算当前股票维表中已上市且有 K 线的标的覆盖率。覆盖率至少 80% 且符合排名资格的样本至少 30 只时，计算当日全市场分位。维表缺失或覆盖不足时分位留空。名称和股票池使用当前维表，历史结果仍有幸存者偏差和 ST 状态偏差。`rps_ind_*` 和 `industry_rps_*` 已下线。行业涨幅轮动按当前成分汇总历史涨幅，供页面展示。
 
 **算术/工具**：`+ − * /`（除零 → null）、`log abs sign sqrt min max power(x,c) clamp(x,lo,hi)`、三元 `if_else(cond, a, b)`、比较与逻辑 `> >= < <= == != and or not`（产出布尔，配合 if_else）。
 
@@ -345,7 +347,7 @@ class NeutralizationSpec:
 - `industry_zscore`：组内标准化 `f' = (f − μ_ind)/σ_ind`（σ=0 组 → null）。
 - `regression_industry_size`：`f ~ 1 + 行业哑变量 + log_float_mv` 的残差（逐日 OLS，Polars 表达式实现，n<30 或共线 → 回退 demean + 注记）。
 - 固定管线顺序：`宇宙过滤 → winsorize → 中性化 → 标准化(zscore 或 rank)`；顺序进 spec 哈希。
-- **行业快照局限**（当前归属回填历史）写入 `degraded` 注记并在报告显示；点时行业表到位后（§9）仅切换数据源，spec 不变。
+- 历史行业中性化依赖点时归属（§9）。缺少点时归属的截面留空并在报告提示。
 
 ### 5.3 报告口径并列【设计】
 
@@ -512,7 +514,7 @@ class CompositeMember:
 | --- | --- | --- | --- |
 | `st_history` | 点时风险警示状态 | 历史涨跌停幅度修正、宇宙 ST 点时过滤 | 涨跌停用当前名推断 + 注记（现状） |
 | `delisted_kline` | 退市标的日 K + 退市维表 | 幸存者偏差修复（宇宙回补） | 报告永久幸存者注记 |
-| `industry_pit` | 点时行业归属 | 中性化升级为点时 | 行业快照 + 注记（现状） |
+| `industry_pit` | 点时行业归属 | 中性化升级为点时 | DSL 使用日期归档，缺少当时的归属则留空 |
 | `index_ext` | 扩展指数日 K | 基准升级（当前限核心四只，index_const.py:12-15【现状】） | 基准限核心四只 |
 
 各 dataset 完整字段 schema（provider 归一后落 Parquet，命名对齐现有 normalized 契约）：
@@ -758,7 +760,7 @@ researchUniverses()
 | PR-7/8 复合/DSL | 无（纯新增能力） | 无 | 注入列模式，custom_signals 先例 |
 | 数据契约 | 无 | 退市股回补后回测数字变化（修复） | 独立 dataset，无源时明确降级注记 |
 
-剩余风险：~~① ts_rank 的 Polars 原生可用性需实现期确认~~【已解决：§17 验证 polars 1.40.1 `Expr.rolling_rank` 存在且行为正确】；② 行业快照回填历史的偏差在点时表到位前无法消除（注记透明化）；③ 幸存者偏差的根本修复依赖数据源，代码侧已尽（注记 + 回补接口预留）；④ ST 非点时在 st_history dataset 到位前仅能注记；⑤ 统计函数运行时零新增第三方依赖（后端当前无 scipy/statsmodels，已验证），NW/BH-FDR/DSR 以 numpy 手写实现，statsmodels 仅允许加入 uv dev 依赖组做测试对拍，不进运行时。
+剩余风险：~~① ts_rank 的 Polars 原生可用性需实现期确认~~【已解决：§17 验证 polars 1.40.1 `Expr.rolling_rank` 存在且行为正确】；② 行业分组的历史覆盖取决于归档起始日和采集频率；③ 幸存者偏差的根本修复依赖数据源，代码侧已尽（注记 + 回补接口预留）；④ ST 非点时在 st_history dataset 到位前仅能注记；⑤ 统计函数运行时零新增第三方依赖（后端当前无 scipy/statsmodels，已验证），NW/BH-FDR/DSR 以 numpy 手写实现，statsmodels 仅允许加入 uv dev 依赖组做测试对拍，不进运行时。
 
 ---
 

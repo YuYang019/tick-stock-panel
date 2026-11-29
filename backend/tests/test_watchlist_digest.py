@@ -79,7 +79,7 @@ def test_sorted_by_alert_score_and_truncated(patched):
     assert len(out["detail"]) == 1
 
 
-def test_role_and_gate_labels(patched):
+def test_price_action_labels(patched):
     df = _df([
         {"symbol": "600001.SH", "consecutive_limit_ups": 3},
         {"symbol": "600002.SH", "close": 11.9},  # 60日区间高位
@@ -116,7 +116,7 @@ def test_table_contains_columns_and_truncation_note():
             {"symbol": "600001.SH", "name": "名称1", "change_pct": 0.02, "rs5": 0.01,
              "strength_rating": "极强", "strength_tag": "逆势强势",
              "excess_index": {"20": 0.068}, "excess_sector": {"20": 0.031},
-             "trend": "多头", "role": "首板·热门", "sector_gate": "板块强势",
+             "trend": "多头", "role": "首板·热门", "sector": "电池",
              "consensus": "中性", "signals": ["放量"]},
         ],
         "truncated": 2,
@@ -128,6 +128,7 @@ def test_table_contains_columns_and_truncation_note():
     assert "5日相对强弱" in table and "相对强度" in table and "20日超额(指/板)" in table
     assert "极强·逆势强势" in table
     assert "+6.80%/+3.10%" in table
+    assert "电池" in table and "心法标签" not in table
     assert "另有 2 只" in table
     assert wd.format_table({"rows": []}) == ""
 
@@ -166,7 +167,7 @@ async def test_recap_second_stage_skips_when_no_watchlist(monkeypatch):
 
     monkeypatch.setattr("app.services.ai_provider.stream_ai_text", fake_stream)
     events = [
-        e async for e in market_recap._watchlist_section_stream(None, {"as_of": "2026-10-19"}, None, "2026-10-19")
+        e async for e in market_recap._watchlist_section_stream(None, {"as_of": "2026-10-19"}, "2026-10-19")
     ]
     assert len(events) == 1
     assert "本次跳过" in events[0]
@@ -184,7 +185,7 @@ async def test_recap_second_stage_failure_appends_note(monkeypatch):
 
     monkeypatch.setattr("app.services.watchlist_digest.build_watchlist_digest", boom)
     events = [
-        e async for e in market_recap._watchlist_section_stream(None, {"as_of": "2026-10-19"}, None, "2026-10-19")
+        e async for e in market_recap._watchlist_section_stream(None, {"as_of": "2026-10-19"}, "2026-10-19")
     ]
     assert "自选股复盘生成失败" in events[0]
 
@@ -199,7 +200,7 @@ async def test_recap_second_stage_streams_header_and_llm(monkeypatch):
         "as_of": "2026-10-19",
         "total": 1,
         "rows": [{"symbol": "600001.SH", "name": "名称1", "change_pct": 0.02, "rs5": None,
-                  "trend": "多头", "role": "—", "sector_gate": "—", "consensus": "中性",
+                  "trend": "多头", "role": "—", "consensus": "中性",
                   "signals": []}],
         "detail": [{"symbol": "600001.SH", "name": "名称1", "change_pct": 0.02}],
         "news": {},
@@ -209,11 +210,12 @@ async def test_recap_second_stage_streams_header_and_llm(monkeypatch):
     )
 
     async def fake_stream(messages, **kwargs):
+        assert "情绪周期" not in str(messages)
         yield "解读正文"
 
     monkeypatch.setattr("app.services.ai_provider.stream_ai_text", fake_stream)
     events = [
-        e async for e in market_recap._watchlist_section_stream(None, {"as_of": "2026-10-19"}, None, "2026-10-19")
+        e async for e in market_recap._watchlist_section_stream(None, {"as_of": "2026-10-19"}, "2026-10-19")
     ]
     kinds = [__import__("json").loads(e)["type"] for e in events]
     assert kinds == ["section_start", "delta", "delta"]
@@ -221,9 +223,37 @@ async def test_recap_second_stage_streams_header_and_llm(monkeypatch):
     assert "解读正文" in events[2]
 
 
-def test_sector_gate_matches_engine_semantics():
-    assert wd._sector_gate(None) == "—"
-    assert wd._sector_gate({"rs_pct": 0.9, "phase": "冰点"}) == "板块强势·冰点"
-    assert wd._sector_gate({"rs_pct": 0.5, "phase": "退潮"}) == "板块走弱·退潮"
-    assert wd._sector_gate({"rs_pct": 0.1, "phase": None}) == "板块走弱"
-    assert wd._sector_gate({"rs_pct": 0.5, "phase": "修复"}) == "板块中性·修复"
+def test_digest_uses_report_date_and_passes_only_eligible_sector_memberships(patched, monkeypatch):
+    from app.services import market_overview_builder, preferences, watchlist_strength
+
+    report_date = date(2026, 10, 16)
+    old_snapshot = _df([{"symbol": "600001.SH", "change_pct": 0.03}, {"symbol": "600002.SH"}])
+    repo = _Repo(_df([{"symbol": "600003.SH"}]))
+    monkeypatch.setattr(repo, "get_enriched_range", lambda start, end: old_snapshot if start == end == report_date else None)
+    monkeypatch.setattr(preferences, "get_mainline_filter_config", lambda: {
+        "min_members": 4, "max_members": 600, "blacklist": ["大标签"],
+    })
+    monkeypatch.setattr(market_overview_builder, "symbol_sector_map", lambda repo, kind, level: {
+        "600001": ["大标签", "电池", "芯片"],
+    } if kind == "concept" else {})
+
+    def rank(rows, repo, kind, level):
+        assert rows[0]["change_pct"] == 0.03
+        return [{"name": name, "count": 20} for name in ("大标签", "电池", "芯片")]
+
+    def strength(repo, as_of, symbols, sectors):
+        assert as_of == report_date and symbols == ["600001.SH", "600002.SH"]
+        assert sectors == {"600001.SH": {"name": "电池", "kind": "concept"}}
+        return {"stocks": {
+            "600001.SH": {"excess_index": {"20": 0.06}, "excess_sector": {"20": 0.03}},
+            "600002.SH": {"excess_index": {"20": 0.02}},
+        }}
+
+    monkeypatch.setattr(market_overview_builder, "dimension_rank_all", rank)
+    monkeypatch.setattr(watchlist_strength, "build_strength", strength)
+    result = wd.build_watchlist_digest(repo, report_date, config={"news_top": 0})
+    by_symbol = {row["symbol"]: row for row in result["rows"]}
+    assert result["as_of"] == report_date.isoformat()
+    assert by_symbol["600001.SH"]["excess_sector"] == {"20": 0.03}
+    assert by_symbol["600002.SH"]["excess_index"] == {"20": 0.02}
+    assert by_symbol["600002.SH"]["excess_sector"] == {}

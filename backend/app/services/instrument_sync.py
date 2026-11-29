@@ -77,6 +77,7 @@ def sync_instruments(data_dir: Path) -> int:
     """全量同步标的维表 → data/instruments/instruments.parquet。
 
     返回写入的行数。
+    TickFlow 任一交易所未返回标的时拒绝发布部分结果。
     """
     all_rows = _fetch_instruments_via_provider()
     if all_rows is None:
@@ -88,11 +89,12 @@ def sync_instruments(data_dir: Path) -> int:
         for ex in _EXCHANGES:
             try:
                 items = tf.exchanges.get_instruments(ex, instrument_type="stock")
-                if items:
-                    all_rows.extend(_flatten_instruments(items, current_limits=current_limits))
-                    logger.info("instruments %s: %d stocks", ex, len(items))
-            except Exception as e:
-                logger.warning("get_instruments(%s) failed: %s", ex, e)
+            except Exception as exc:
+                raise RuntimeError(f"{ex} 股票名单拉取失败，保留已有标的维表") from exc
+            if not items:
+                raise RuntimeError(f"{ex} 股票名单为空，保留已有标的维表")
+            all_rows.extend(_flatten_instruments(items, current_limits=current_limits))
+            logger.info("instruments %s: %d stocks", ex, len(items))
 
     if not all_rows:
         return 0

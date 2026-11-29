@@ -258,7 +258,6 @@ def test_digest_payload_carries_benchmarks_and_coverage():
 
     digest = {
         "as_of": "2026-10-20",
-        "cycle_phase": "分歧",
         "total": 1,
         "detail": [{
             "symbol": "300209.SZ", "name": "行云科技", "change_pct": -0.0183,

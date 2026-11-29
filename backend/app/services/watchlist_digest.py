@@ -1,9 +1,9 @@
 """复盘·自选股事实包 —— 规则层先算好, 模型只解读。
 
 输出两类内容:
-- rows: 总表行 (代码/名称/涨跌/相对强弱/趋势/周期角色/树干/分歧状态/信号), 由代码
+- rows: 总表行 (代码/名称/涨跌/相对强弱/趋势/量价特征/分歧状态/信号), 由代码
   直接拼进 Markdown, 不让模型重排数字;
-- detail: 异动分最高的若干只, 附支撑压力位、板块阶段、近期新闻 (可选)。
+- detail: 异动分最高的若干只, 附技术指标与近期新闻 (可选)。
 
 数据来源与 /api/watchlist/enriched 同源 (enriched 最新日), 历史窗口只取自选标的,
 避免全市场扫描。
@@ -91,7 +91,7 @@ def _trend_label(row: dict) -> str:
 
 
 def _consensus_label(row: dict) -> str:
-    """分歧/一致状态 (简化规则, P4 由心法特征层接管)。"""
+    """根据当日量价描述分歧或一致。"""
     pct = _num(row.get("change_pct")) or 0.0
     turnover = _num(row.get("turnover_rate"))
     amplitude = _num(row.get("amplitude")) or 0.0
@@ -104,7 +104,7 @@ def _consensus_label(row: dict) -> str:
     return "中性"
 
 
-def _cycle_role(row: dict, hot_concepts: set[str], top_concepts: set[str]) -> str:
+def _price_action_label(row: dict, hot_concept_leaders: set[str]) -> str:
     boards = int(_num(row.get("consecutive_limit_ups")) or 0)
     high60 = _num(row.get("high_60d"))
     low60 = _num(row.get("low_60d"))
@@ -115,7 +115,7 @@ def _cycle_role(row: dict, hot_concepts: set[str], top_concepts: set[str]) -> st
     name = str(row.get("name") or "")
     if boards >= 2:
         return f"{boards}连板"
-    if boards == 1 and name in hot_concepts:
+    if boards == 1 and name in hot_concept_leaders:
         return "首板·热门"
     if pos is not None and pos >= 0.8:
         return "高位"
@@ -124,50 +124,24 @@ def _cycle_role(row: dict, hot_concepts: set[str], top_concepts: set[str]) -> st
     return "—"
 
 
-def _sector_gate(sector: dict | None) -> str:
-    """树干标签, 与心法引擎 sector_gate 同口径 (出厂: 退潮或强弱分位 < 0.2 为走弱)。
-
-    冰点不算走弱: 冰点板块当日可能已是全市场最强 (等待修复确认), 判走弱会与
-    个股分析的树干结论相互矛盾。阶段作为后缀如实展示。
-    """
-    if not sector:
-        return "—"
-    pct = sector.get("rs_pct")
-    phase = sector.get("phase")
-    if phase == "退潮" or (pct is not None and pct < 0.2):
-        label = "板块走弱"
-    elif phase in {"发酵", "高潮"} or (pct is not None and pct >= 0.8):
-        label = "板块强势"
-    else:
-        label = "板块中性"
-    return f"{label}·{phase}" if phase else label
-
-
-def _sector_context_map(repo, symbols: list[str], cycle_cfg: dict | None) -> dict[str, dict]:
-    """为每只自选确定主板块 (归属板块中当日排名最高的一个) 与其强弱分位/周期阶段。
-
-    扩展数据一次性反查 + 全量排名一次 + 只对涉及到的板块算板块周期,
-    避免按股循环重复扫描。归属缺失的标的不出现在结果里。
-    """
-    from app.services import sentiment_cycle
+def _sector_context_map(repo, symbols: list[str], snapshot: pl.DataFrame) -> dict[str, dict]:
+    """为每只自选选择归属板块中当日排名分位最高的一个。"""
+    from app.services.market_mainline import _resolve_filter_config
     from app.services.market_overview_builder import dimension_rank_all, symbol_sector_map
 
-    df_latest, _ = repo.get_enriched_latest()
-    if df_latest is None or df_latest.is_empty():
-        return {}
-    cols = [c for c in ("symbol", "name", "change_pct", "amount") if c in df_latest.columns]
-    rows = df_latest.select(cols).to_dicts()
+    settings = _resolve_filter_config(None)
+    columns = [name for name in ("symbol", "name", "change_pct", "amount") if name in snapshot.columns]
+    rows = snapshot.select(columns).to_dicts()
 
     best: dict[str, tuple[float, str, str]] = {}
     for kind, level in (("concept", None), ("industry", 2)):
         mapping = symbol_sector_map(repo, kind, level)
         if not mapping:
             continue
-        from app.services.stock_analyzer import _member_count_ok
-
         ranked = [
-            it for it in dimension_rank_all(rows, repo, kind, level=level)
-            if sentiment_cycle.tradable_sector(str(it.get("name")), None) and _member_count_ok(it)
+            item for item in dimension_rank_all(rows, repo, kind, level=level)
+            if item["name"] not in settings["blacklist"]
+            and settings["min_members"] <= (item.get("count") or 0) <= settings["max_members"]
         ]
         n = len(ranked)
         if n < 2:
@@ -182,22 +156,7 @@ def _sector_context_map(repo, symbols: list[str], cycle_cfg: dict | None) -> dic
             if sym not in best or pct > best[sym][0]:
                 best[sym] = (pct, name, kind)
 
-    out: dict[str, dict] = {}
-    for kind in ("concept", "industry"):
-        wanted = sorted({name for pct, name, k in best.values() if k == kind})
-        if not wanted:
-            continue
-        cycles = sentiment_cycle.get_sector_cycles(repo, None, cycle_cfg, sectors=wanted, kind=kind)
-        for sym, (pct, name, k) in best.items():
-            if k != kind:
-                continue
-            out[sym] = {
-                "name": name,
-                "kind": kind,
-                "rs_pct": round(pct, 3),
-                "phase": (cycles.get(name) or {}).get("phase"),
-            }
-    return out
+    return {symbol: {"name": name, "kind": kind} for symbol, (_, name, kind) in best.items()}
 
 
 def build_watchlist_digest(
@@ -205,7 +164,6 @@ def build_watchlist_digest(
     as_of: date | None,
     *,
     overview: dict | None = None,
-    cycle: dict | None = None,
     config: dict | None = None,
 ) -> dict:
     """返回 {enabled, as_of, rows, detail, stats, news, reason}。
@@ -231,6 +189,9 @@ def build_watchlist_digest(
 
     try:
         df_e, latest = repo.get_enriched_latest()
+        if as_of is not None and latest != as_of:
+            df_e = repo.get_enriched_range(as_of, as_of)
+            latest = as_of
     except Exception as e:  # noqa: BLE001
         logger.warning("watchlist digest: enriched unavailable: %s", e)
         return {"enabled": True, "as_of": None, "rows": [], "detail": [], "reason": str(e)}
@@ -253,13 +214,10 @@ def build_watchlist_digest(
     # 名称与所属行业 (行业归属取自扩展数据配置, 缺失则为空)
     name_map = repo.get_name_map(stock_symbols)
     try:
-        from app.services import preferences
-
-        sector_map = _sector_context_map(repo, stock_symbols, preferences.get_sentiment_cycle_config())
-    except Exception as e:  # noqa: BLE001 — 板块信息缺失只影响树干列
+        sector_map = _sector_context_map(repo, stock_symbols, df_e)
+    except Exception as e:  # noqa: BLE001 — 板块信息缺失只影响板块超额
         logger.info("watchlist digest: sector context unavailable: %s", e)
         sector_map = {}
-    ta_eval_map = _evaluate_method(repo, latest, stock_symbols, cycle, sector_map)
     rows_raw = df.to_dicts()
 
     # 多周期相对强度: 个体收益 + 对同板块指数/所属板块的超额 + 评级 (5/20/60/120 日)
@@ -269,16 +227,13 @@ def build_watchlist_digest(
     strength_stocks = strength.get("stocks") or {}
 
     # 概念热度: 当日概念榜前 10 的名称与领涨股名
-    hot_concepts: set[str] = set()
-    top_concepts: set[str] = set()
+    hot_concept_leaders: set[str] = set()
     if overview:
         for it in ((overview.get("concept_rank") or {}).get("leading") or [])[:10]:
-            top_concepts.add(str(it.get("name")))
             leader = it.get("leader") or {}
             if leader.get("name"):
-                hot_concepts.add(str(leader["name"]))
+                hot_concept_leaders.add(str(leader["name"]))
 
-    cycle_phase = (cycle or {}).get("phase")
     rows: list[dict] = []
     for row in rows_raw:
         symbol = str(row.get("symbol"))
@@ -294,7 +249,7 @@ def build_watchlist_digest(
         sector = sector_map.get(symbol)
         consensus = _consensus_label(row)
         signals = [label for key, label in _SIGNAL_LABELS.items() if row.get(key) is True]
-        alert = _alert_score(row, signals, cycle_phase, consensus, ret5,
+        alert = _alert_score(row, signals, consensus, ret5,
                              strength_score=st.get("score"), tag=st.get("tag"))
         rows.append({
             "symbol": symbol,
@@ -319,13 +274,10 @@ def build_watchlist_digest(
             "index_name": st.get("index_name"),
             "sector_members": st.get("sector_members"),
             "trend": _trend_label(row),
-            "role": _cycle_role(row, hot_concepts, top_concepts),
-            "sector_gate": _sector_gate(sector),
+            "role": _price_action_label(row, hot_concept_leaders),
             "sector": None if not sector else sector["name"],
-            "sector_phase": None if not sector else sector.get("phase"),
             "consensus": consensus,
             "signals": signals[:4],
-            "ta": ta_eval_map.get(symbol),
             "alert_score": alert,
             "_row": row,
         })
@@ -351,7 +303,6 @@ def build_watchlist_digest(
     return {
         "enabled": True,
         "as_of": str(latest) if latest else None,
-        "cycle_phase": cycle_phase,
         "rows": kept,
         "detail": detail,
         "total": total,
@@ -386,50 +337,7 @@ def _select_detail(rows: list[dict], limit: int) -> list[dict]:
     return picked
 
 
-def _evaluate_method(repo, latest: date | None, symbols: list[str],
-                     cycle: dict | None, sector_map: dict[str, dict]) -> dict[str, dict]:
-    """按心法对自选股做规则层评估 (brief 场景); 失败返回空字典。"""
-    if not latest or not symbols:
-        return {}
-    try:
-        from app.analysis import engine as ta_engine
-        from app.analysis import method as ta_method
-        from app.services import preferences
-
-        data_dir = getattr(getattr(repo, "store", None), "data_dir", None)
-        if data_dir is None:
-            return {}
-        loaded = ta_method.resolve_for_scenario(
-            data_dir, "watchlist_review", preferences.get_ta_method_selection(),
-        )
-        df = repo.get_enriched_range(
-            latest - timedelta(days=200), latest, symbols=symbols,
-        )
-        if df is None or df.is_empty():
-            return {}
-        out: dict[str, dict] = {}
-        for key, sub in df.sort(["symbol", "date"]).group_by("symbol"):
-            sym = str(key[0] if isinstance(key, tuple) else key)
-            sector = sector_map.get(sym) or {}
-            ev = ta_engine.evaluate(
-                loaded, sub, cycle=cycle,
-                sector_phase=sector.get("phase"), sector_rs_pct=sector.get("rs_pct"),
-            )
-            out[sym] = {
-                "composite": ev.get("composite"),
-                "label": ev.get("rule_label"),
-                "confidence": ev.get("confidence"),
-                "tree": ev.get("tree_label"),
-                "hits": [c["tag"] for c in ev.get("principle_checks") or []
-                         if c["result"] == "hit" and c.get("tag")],
-            }
-        return out
-    except Exception as e:  # noqa: BLE001 — 心法评估失败不阻断自选股章节
-        logger.warning("watchlist ta evaluation failed: %s", e)
-        return {}
-
-
-def _alert_score(row: dict, signals: list[str], cycle_phase: str | None,
+def _alert_score(row: dict, signals: list[str],
                  consensus: str, ret5: float | None, *,
                  strength_score: float | None = None,
                  tag: str | None = None) -> float:
@@ -439,8 +347,6 @@ def _alert_score(row: dict, signals: list[str], cycle_phase: str | None,
     score += min(turnover, 20) * 0.5
     if ret5 is not None and abs(ret5) > 0.1:
         score += 10
-    if cycle_phase == "退潮" and (_num(row.get("consecutive_limit_ups")) or 0) >= 2:
-        score += 15
     if consensus in {"分歧转弱", "一致加速"}:
         score += 8
     # 长周期相对强度极端的标的即使当日平静也值得详述 (逆势强势 / 极弱)
@@ -485,8 +391,8 @@ def format_table(digest: dict) -> str:
     if not rows:
         return ""
     lines = [
-        "| 代码 | 名称 | 涨跌 | 5日相对强弱 | 相对强度 | 20日超额(指/板) | 趋势 | 周期角色 | 树干 | 分歧/一致 | 规则标签 | 心法标签 | 今日信号 |",
-        "|---|---|---:|---:|---|---:|---|---|---|---|---|---|---|",
+        "| 代码 | 名称 | 涨跌 | 5日相对强弱 | 相对强度 | 20日超额(指/板) | 趋势 | 量价特征 | 所属板块 | 分歧/一致 | 今日信号 |",
+        "|---|---|---:|---:|---|---:|---|---|---|---|---|",
     ]
     for r in rows:
         rs = _fmt_pp(r.get("rs5"))
@@ -495,13 +401,11 @@ def format_table(digest: dict) -> str:
             rating = f"{rating}·{r['strength_tag']}"
         excess_20 = f"{_fmt_pp((r.get('excess_index') or {}).get('20'))}/{_fmt_pp((r.get('excess_sector') or {}).get('20'))}"
         signals = "、".join(r.get("signals") or []) or "—"
-        ta = r.get("ta") or {}
-        ta_tags = "、".join(ta.get("hits") or []) or "—"
         lines.append(
             f"| {r['symbol']} | {r['name']} | {_fmt_pct(r.get('change_pct'))} | {rs} | "
             f"{rating} | {excess_20} | "
-            f"{r.get('trend', '—')} | {r.get('role', '—')} | {r.get('sector_gate', '—')} | "
-            f"{r.get('consensus', '—')} | {ta.get('label', '—')} | {ta_tags} | {signals} |"
+            f"{r.get('trend', '—')} | {r.get('role', '—')} | {r.get('sector') or '—'} | "
+            f"{r.get('consensus', '—')} | {signals} |"
         )
     if digest.get("truncated"):
         lines.append(f"\n> 另有 {digest['truncated']} 只自选未展开（按异动分截断）。")

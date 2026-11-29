@@ -17,10 +17,14 @@ import logging
 import math
 from datetime import date
 from pathlib import Path
+from threading import RLock
 
 import polars as pl
 
 from app.market_time import cn_today
+from app.services import market_breadth
+from app.services.daily_health import DailyIntegrityError
+from app.services.daily_readiness import ready_stock_dates
 from app.services.fs_utils import atomic_write_parquet
 
 logger = logging.getLogger(__name__)
@@ -329,34 +333,45 @@ def _aggregate_daily(df: pl.DataFrame, index_pct_map: dict | None = None) -> pl.
 # 全量回填分批参数(控制内存峰值) —— 实际值从用户偏好读取(preferences.get_regime_*),
 # 这里的常量仅作 fallback(偏好读取失败时)和文档说明:
 # - batch_days: 每批目标交易日数。越小内存越省、批次越多越慢; ma20 需 20 交易日。
-# - warmup_days: 每批前缀预热天数(日历日), 必须 > ma20 的 20 交易日(≈28 日历日)。
+# - warmup_days: 初次读取范围的下限，实际按交易日和个股历史补足。
 _REGIME_BATCH_DAYS_DEFAULT = 60
 _REGIME_WARMUP_DAYS_DEFAULT = 40
 
 
 def _compute_batch(repo, enriched_dir, instruments, historical_shares,
                    batch_start: date, batch_end: date, warmup_days: int) -> pl.DataFrame:
-    """单批: 读 [batch_start-warmup, batch_end] → 算指标 → 截断回 [batch_start, batch_end]。
-
-    warmup 前缀保证每批边界的滚动窗口指标(ma20)正确, 不依赖相邻批次。
-    返回目标区间(不含 warmup)的含指标列 DataFrame。
-    """
+    """单批按个股补前 19 根日线，然后回到目标区间。"""
     from datetime import timedelta
+
     from app.indicators.pipeline import compute_indicators, compute_limit_signals
     warmup_start = batch_start - timedelta(days=warmup_days)
-    df = pl.scan_parquet(enriched_dir / "**" / "*.parquet").filter(
+    scan = pl.scan_parquet(enriched_dir / "**" / "*.parquet")
+    df = scan.filter(
         (pl.col("date") >= warmup_start) & (pl.col("date") <= batch_end)
     ).collect()
     if df.is_empty():
         return pl.DataFrame()
+    symbols = df.filter(pl.col("date") >= batch_start).select("symbol").unique()
+    counts = df.filter(pl.col("date") < batch_start).group_by("symbol").len()
+    short = symbols.join(counts, on="symbol", how="left").with_columns(
+        (19 - pl.col("len").fill_null(0).cast(pl.Int32)).alias("needed"),
+    ).filter(pl.col("needed") > 0).select("symbol", "needed")
+    if short.height:
+        older = (scan.filter(pl.col("date") < warmup_start)
+                 .join(short.lazy(), on="symbol", how="inner")
+                 .with_columns(pl.col("date").rank("ordinal", descending=True).over("symbol").alias("rank"))
+                 .filter(pl.col("rank") <= pl.col("needed"))
+                 .select(df.columns).collect())
+        df = pl.concat([older, df], how="vertical_relaxed")
     # 新评分模型只需 change_pct(赚钱/抗跌维) + ma20(趋势维); 不再需要 vol_ratio_5d
     # (compute_limit_signals 文档虽提及但函数体未实际使用, 已验证可安全省去 → 省内存)
     df = compute_indicators(df, needed={"change_pct", "ma20"})
     if instruments is not None and not instruments.is_empty():
+        needed = {"signal_limit_up", "signal_limit_down", "signal_broken_limit_up"}
+        if "raw_close" in df.columns:
+            needed.update({"limit_up_price", "limit_down_price"})
         df = compute_limit_signals(
-            df, instruments,
-            needed={"signal_limit_up", "signal_limit_down", "signal_broken_limit_up"},
-            historical_shares=historical_shares,
+            df, instruments, needed=needed, historical_shares=historical_shares,
         )
     # 晋级率需要昨日连板数: 在裁掉 warmup 之前先按 symbol 平移,
     # 保证每批首日的 _prev_consec 来自 warmup 的最后一个交易日而非 null。
@@ -370,6 +385,17 @@ def _filter_excluded_symbols(df: pl.DataFrame, excluded_symbols: list[str]) -> p
     if excluded_symbols and "symbol" in df.columns:
         return df.filter(~pl.col("symbol").str.to_uppercase().is_in(excluded_symbols))
     return df
+
+
+def _aggregate_regime_batch(df, index_pct_map, excluded_symbols, data_dir) -> pl.DataFrame:
+    regime = _aggregate_daily(_filter_excluded_symbols(df, excluded_symbols), index_pct_map)
+    if regime.is_empty():
+        return regime
+    breadth = market_breadth.aggregate_daily(df)
+    if not breadth.is_empty():
+        ready = ready_stock_dates(data_dir, breadth["date"].to_list())
+        breadth = breadth.filter(pl.col("date").is_in(ready))
+    return regime.join(breadth, on="date", how="left").sort("date")
 
 
 def _scan_enriched_fallback(
@@ -420,8 +446,7 @@ def _scan_enriched_fallback(
                                 target_dates[0], target_dates[-1], warmup_days)
             if df.is_empty():
                 return None
-            df = _filter_excluded_symbols(df, excluded_symbols)
-            result = _aggregate_daily(df, index_pct_map)
+            result = _aggregate_regime_batch(df, index_pct_map, excluded_symbols, repo.store.data_dir)
             return result if not result.is_empty() else None
 
         # 大范围: 每批个股明细立即压缩为日级行, 只保留小型聚合结果。
@@ -436,8 +461,7 @@ def _scan_enriched_fallback(
             df = _compute_batch(repo, enriched_dir, instruments, historical_shares, bs, be, warmup_days)
             if df.is_empty():
                 continue
-            df = _filter_excluded_symbols(df, excluded_symbols)
-            daily = _aggregate_daily(df, index_pct_map)
+            daily = _aggregate_regime_batch(df, index_pct_map, excluded_symbols, repo.store.data_dir)
             if not daily.is_empty():
                 daily_parts.append(daily)
         if not daily_parts:
@@ -458,6 +482,72 @@ def _load_index_pct(repo, start: date, end: date, symbol: str = "000001.SH") -> 
     except Exception as e:  # noqa: BLE001
         logger.warning("regime load_index_pct failed: %s", e)
         return {}
+
+
+def _load_index_observations(repo, dates: list[date], pair: market_breadth.IndexPair, *, confirmed_only: bool = False) -> pl.DataFrame:
+    bars = []
+    columns = ["date", "close", "quote_ts"] if confirmed_only else ["date", "close"]
+    for symbol in (pair.symbol, pair.benchmark):
+        try:
+            frame = repo.get_index_daily(symbol, dates[0], dates[-1], columns=columns)
+        except (AttributeError, DailyIntegrityError, OSError, ValueError) as exc:
+            logger.warning("regime index observation unavailable for %s: %s", symbol, exc)
+            frame = pl.DataFrame()
+        if confirmed_only and "quote_ts" in frame.columns:
+            stamp = pl.from_epoch("quote_ts", time_unit="ms").dt.replace_time_zone("UTC").dt.convert_time_zone("Asia/Shanghai")
+            frame = frame.filter(pl.col("quote_ts").is_null() | (
+                (stamp.dt.date() == pl.col("date")) & (stamp.dt.hour() >= 15)
+            ))
+        bars.append(frame)
+    return market_breadth.index_observations(dates, *bars)
+
+
+def _attach_index_observations(repo, rows: pl.DataFrame, start: date, end: date) -> pl.DataFrame:
+    if rows.is_empty() or "breadth_sample_count" not in rows.columns:
+        return rows
+    market_dates = market_breadth.market_trading_dates(repo.store.data_dir)
+    prior = [day for day in market_dates if day < start][-(market_breadth.INDEX_HISTORY_SESSIONS - 1):]
+    dates = prior + [day for day in market_dates if start <= day <= end]
+    if not dates:
+        return rows
+    pair = market_breadth.IndexPair(market_breadth.TECH_INDEX, market_breadth.TECH_BENCHMARK)
+    observations = _load_index_observations(repo, dates, pair)
+    confirmed = rows.filter(pl.col("breadth_sample_count").is_not_null()).select("date")
+    return rows.join(observations.join(confirmed, on="date", how="semi"), on="date", how="left")
+
+
+def index_observation_choices(repo) -> dict:
+    default = {"index_symbol": market_breadth.TECH_INDEX, "benchmark_symbol": market_breadth.TECH_BENCHMARK}
+    frame = repo.get_instruments_asset("index")
+    indices = {market_breadth.TECH_INDEX: "科创芯片", market_breadth.TECH_BENCHMARK: "沪深 300"}
+    if {"symbol", "name"}.issubset(frame.columns):
+        indices.update({symbol: name or symbol for symbol, name in frame.select("symbol", "name").drop_nulls("symbol").iter_rows()})
+    return {"default": default, "indices": [{"symbol": symbol, "name": name} for symbol, name in sorted(indices.items())]}
+
+
+def load_scoped_index_history(
+    repo, pair: market_breadth.IndexPair, start: date, end: date, *,
+    history: pl.DataFrame | None = None, market_dates: list[date] | None = None,
+) -> pl.DataFrame:
+    if start > end:
+        raise ValueError("开始日期不能晚于结束日期")
+    data_dir = repo.store.data_dir
+    if history is None:
+        history = load_regime_history(data_dir)
+    if history.is_empty() or "breadth_sample_count" not in history.columns:
+        return pl.DataFrame()
+    dates = market_dates if market_dates is not None else market_breadth.market_trading_dates(data_dir)
+    prior = [day for day in dates if day < start][-(market_breadth.INDEX_HISTORY_SESSIONS - 1):]
+    dates = prior + [day for day in dates if start <= day <= end]
+    if not dates:
+        return pl.DataFrame()
+    confirmed = history.filter(
+        pl.col("date").is_in(dates) & pl.col("breadth_sample_count").is_not_null(),
+    )
+    if confirmed.is_empty():
+        return pl.DataFrame()
+    observations = _load_index_observations(repo, dates, pair, confirmed_only=True)
+    return market_breadth.scoped_index_metrics(confirmed, observations, dates).filter(pl.col("date") >= start)
 
 
 def run_regime_batch(repo, start: date, end: date) -> pl.DataFrame:
@@ -502,18 +592,15 @@ def run_regime_batch(repo, start: date, end: date) -> pl.DataFrame:
         if result is None or result.is_empty():
             logger.info("regime batch: no enriched data for [%s~%s]", start, end)
             return pl.DataFrame()
-        return result
-
-    df = _filter_excluded_symbols(df, excluded_symbols)
-    if df.is_empty():
-        return pl.DataFrame()
-
-    return _aggregate_daily(df, index_pct_map)
+    else:
+        result = _aggregate_regime_batch(df, index_pct_map, excluded_symbols, repo.store.data_dir)
+    return _attach_index_observations(repo, result, start, end)
 
 
 # ───────────────────────── 持久化(upsert) ─────────────────────────
 
 REGIME_DIR = "regime_history"
+_REGIME_WRITE_LOCK = RLock()
 
 
 def regime_path(data_dir: Path) -> Path:
@@ -526,13 +613,35 @@ _REGIME_HISTORY_CACHE: pl.DataFrame | None = None
 _REGIME_HISTORY_SIG: tuple[str, int, int] | None = None
 
 
+def regime_history_signature(data_dir: Path) -> tuple[str, int, int] | None:
+    path = regime_path(data_dir)
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return str(path), stat.st_mtime_ns, stat.st_size
+
+
+def index_history_signature(data_dir: Path, end: date) -> tuple:
+    files = (data_dir / "kline_index_enriched").glob("date=*/*.parquet")
+    signatures = []
+    for path in files:
+        if path.parent.name[5:] > end.isoformat():
+            continue
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            continue
+        signatures.append((path.parent.name, path.name, stat.st_mtime_ns, stat.st_size))
+    return tuple(sorted(signatures))
+
+
 def load_regime_history(data_dir: Path) -> pl.DataFrame:
     """读取全部 regime 时序; 不存在返回空 DataFrame (带 mtime 签名缓存)。"""
     global _REGIME_HISTORY_CACHE, _REGIME_HISTORY_SIG
     p = regime_path(data_dir)
-    try:
-        sig = (str(p), p.stat().st_mtime_ns, p.stat().st_size)
-    except OSError:
+    sig = regime_history_signature(data_dir)
+    if sig is None:
         return pl.DataFrame()
     if _REGIME_HISTORY_CACHE is not None and sig == _REGIME_HISTORY_SIG:
         return _REGIME_HISTORY_CACHE
@@ -547,6 +656,11 @@ def load_regime_history(data_dir: Path) -> pl.DataFrame:
 
 
 def refresh_phase_labels(data_dir: Path, *, start: date | None = None) -> int:
+    with _REGIME_WRITE_LOCK:
+        return _refresh_phase_labels(data_dir, start=start)
+
+
+def _refresh_phase_labels(data_dir: Path, *, start: date | None = None) -> int:
     """对全量 regime 时序重标情绪周期阶段(冰点/启动/主升/高潮/退潮/修复)。
 
     阶段判定需要完整日序(EMA 平滑 + 持续性确认), 不能在单批内完成,
@@ -572,13 +686,19 @@ def refresh_phase_labels(data_dir: Path, *, start: date | None = None) -> int:
 
 def replace_regime_range(data_dir: Path, start: date, end: date, new_rows: pl.DataFrame) -> None:
     """历史修正允许删除已不再存在的统计行, 不保留旧的假结果。"""
-    old = load_regime_history(data_dir)
-    kept = old.filter(~pl.col("date").is_between(start, end)) if not old.is_empty() else old
-    combined = pl.concat([kept, new_rows], how="diagonal_relaxed").sort("date")
-    atomic_write_parquet(combined, regime_path(data_dir))
+    with _REGIME_WRITE_LOCK:
+        old = load_regime_history(data_dir)
+        kept = old.filter(~pl.col("date").is_between(start, end)) if not old.is_empty() else old
+        combined = pl.concat([kept, new_rows], how="diagonal_relaxed").sort("date")
+        _write_regime_history(data_dir, combined)
 
 
 def upsert_regime_history(data_dir: Path, new_rows: pl.DataFrame) -> None:
+    with _REGIME_WRITE_LOCK:
+        _upsert_regime_history(data_dir, new_rows)
+
+
+def _upsert_regime_history(data_dir: Path, new_rows: pl.DataFrame) -> None:
     """按 date 覆盖(upsert): 重算的天覆盖旧行, 新天追加。
 
     读旧 → anti-join 掉 new_rows 的天 → concat new_rows → 排序 → 写回。
@@ -598,7 +718,7 @@ def upsert_regime_history(data_dir: Path, new_rows: pl.DataFrame) -> None:
         # schema 对齐: 以 new_rows 的列名+顺序为权威, 旧数据补缺失列(null),
         # 并按相同列顺序 select, 确保 concat 不报 "schema names/lengths differ"。
         # 这样旧 parquet 首次重写时自动迁移到新 schema(新列在旧日期为 null)。
-        target_cols = new_rows.columns
+        target_cols = new_rows.columns + [c for c in kept.columns if c.startswith("breadth_") and c not in new_rows.columns]
         keep_exprs = []
         for c in target_cols:
             if c in kept.columns:
@@ -606,11 +726,17 @@ def upsert_regime_history(data_dir: Path, new_rows: pl.DataFrame) -> None:
             else:
                 keep_exprs.append(pl.lit(None).alias(c))
         kept = kept.select(keep_exprs)
-        new_rows = new_rows.select(target_cols)
+        new_rows = new_rows.select([pl.col(c) if c in new_rows.columns else pl.lit(None).alias(c) for c in target_cols])
         combined = pl.concat([kept, new_rows], how="vertical_relaxed")
     combined = combined.sort("date").unique(subset=["date"], keep="last")
     # 原子写: 半截文件会让 load_regime_history 返回空表, 下一次 upsert 只写回本批新行
-    atomic_write_parquet(combined, p)
+    _write_regime_history(data_dir, combined)
+
+
+def _write_regime_history(data_dir: Path, frame: pl.DataFrame) -> None:
+    if "breadth_net_advances" in frame.columns:
+        frame = market_breadth.with_breadth_history(frame, market_breadth.market_trading_dates(data_dir))
+    atomic_write_parquet(frame, regime_path(data_dir))
 
 
 def get_regime_coverage(data_dir: Path) -> dict:
@@ -626,37 +752,25 @@ def get_regime_coverage(data_dir: Path) -> dict:
 
 
 def detect_stale_dates(data_dir: Path, repo) -> list[date]:
-    """检测 regime 已有但需要重算的天(enriched 被覆写)。
-
-    用 mtime 比对: enriched 分区 parquet 的 mtime > regime parquet 的 mtime
-    → 该日 enriched 更新过, regime 需重算。
-    """
+    """检测股票或指数 enriched 覆写后已有但过期的观察日期。"""
     regime_p = regime_path(data_dir)
     if not regime_p.exists():
         return []
     regime_mtime = regime_p.stat().st_mtime
-    enriched_dir = repo.store.data_dir / "kline_daily_enriched"
-    if not enriched_dir.exists():
-        return []
     stale: list[date] = []
     existing = load_regime_history(data_dir)
     if existing.is_empty():
         return []
     existing_dates = set(existing["date"].to_list())
-    for part in enriched_dir.glob("date=*/part.parquet"):
-        try:
-            ds = part.parent.name.replace("date=", "")
-            d = date.fromisoformat(ds)
-        except (ValueError, OSError):
-            continue
-        if d not in existing_dates:
-            continue
-        try:
-            if part.stat().st_mtime > regime_mtime:
-                stale.append(d)
-        except OSError:
-            continue
-    return sorted(stale)
+    for directory in ("kline_daily_enriched", "kline_index_enriched"):
+        for part in (data_dir / directory).glob("date=*/part.parquet"):
+            try:
+                day = date.fromisoformat(part.parent.name.removeprefix("date="))
+                if day in existing_dates and part.stat().st_mtime > regime_mtime:
+                    stale.append(day)
+            except (OSError, ValueError):
+                continue
+    return sorted(set(stale))
 
 
 def latest_phase_transition(data_dir: Path) -> tuple[str, str, str] | None:
@@ -691,16 +805,24 @@ def compute_regime_incremental(repo, data_dir: Path, *, today: date | None = Non
     missing = sorted(d for d in enriched_dates if d not in existing_dates and d <= today)
 
     # stale: enriched 覆写过
-    stale = detect_stale_dates(data_dir, repo)
+    stale = [day for day in detect_stale_dates(data_dir, repo) if day <= today]
 
-    to_compute = sorted(set(missing) | set(stale))
+    pending = []
+    if not existing.is_empty() and "breadth_sample_count" in existing.columns:
+        latest = existing.sort("date").tail(1)
+        if latest["breadth_sample_count"][0] is None:
+            pending = ready_stock_dates(data_dir, latest["date"].to_list())
+    to_compute = sorted(set(missing) | set(stale) | set(pending))
     if not to_compute:
         logger.debug("regime incremental: nothing to compute")
         return pl.DataFrame()
 
     logger.info("regime incremental: compute %d days (missing=%d, stale=%d)",
                 len(to_compute), len(missing), len(stale))
-    new_rows = run_regime_batch(repo, start=to_compute[0], end=to_compute[-1])
+    end = to_compute[-1]
+    if stale:
+        end = max((day for day in enriched_dates if end < day <= today), default=end)
+    new_rows = run_regime_batch(repo, start=to_compute[0], end=end)
     if not new_rows.is_empty():
         upsert_regime_history(data_dir, new_rows)
         refresh_phase_labels(data_dir)

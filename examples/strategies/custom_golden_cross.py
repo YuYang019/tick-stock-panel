@@ -27,7 +27,7 @@ META = {
         {"id": "above_zero", "label": "要求 MACD 零轴上 (DIF>0)", "type": "bool", "default": False},
         {"id": "require_ma60", "label": "要求收盘在 MA60 之上", "type": "bool", "default": True},
     ],
-    "scoring": {"vol_ratio_5d": 0.4, "rps_ind_60": 0.3, "momentum_20d": 0.3},
+    "scoring": {"vol_ratio_5d": 0.4, "rps_60": 0.3, "momentum_20d": 0.3},
     "order_by": "score",
     "descending": True,
     "limit": 100,

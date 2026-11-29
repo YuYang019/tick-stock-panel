@@ -1,10 +1,4 @@
-"""情绪周期择时 (REGIME_PHASES / regime_filter.phases)。
-
-- 回测 mask: 按 T-1 阶段白名单过滤开仓日, 与 states/min_score 取交集
-- 策略加载: REGIME_PHASES 只接受 market_phase 已定义的阶段 (fail-closed)
-- 选股: T-1 阶段不在白名单 → 清空候选并给出原因; 卖出信号不受影响
-- 回测默认: 未显式传 regime_filter 时以策略 REGIME_PHASES 为默认, 显式 {} 关闭
-"""
+"""显式回测环境过滤与旧策略择时迁移。"""
 from __future__ import annotations
 
 from datetime import date
@@ -13,8 +7,8 @@ import polars as pl
 import pytest
 
 from app.backtest.regime_alignment import build_regime_filter_mask, regime_filter_active
-from app.services import regime_builder
 from app.strategy.engine import StrategyDataContext, StrategyEngine
+from app.strategy.legacy_migrate import archive_unloadable_strategies
 
 LABELS = ("2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08")
 REGIME = {
@@ -71,17 +65,6 @@ def _engine(tmp_path, phases: str) -> StrategyEngine:
     return StrategyEngine(strategy_dirs=[custom])
 
 
-def _write_regime(tmp_path, rows: dict[str, str]) -> None:
-    path = regime_builder.regime_path(tmp_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame({
-        "date": [date.fromisoformat(d) for d in rows],
-        "state": ["range"] * len(rows),
-        "score": [50.0] * len(rows),
-        "phase": list(rows.values()),
-    }).write_parquet(path)
-
-
 def _context(as_of: date) -> StrategyDataContext:
     return StrategyDataContext(
         asset_type="stock", timeframe="1d", as_of=as_of,
@@ -94,33 +77,46 @@ def _context(as_of: date) -> StrategyDataContext:
     )
 
 
-def test_strategy_loading_rejects_unknown_phase(tmp_path):
-    engine = _engine(tmp_path, '["rally", "moon"]')
+@pytest.mark.parametrize("phases", ['["rally", "ignite"]', '["rally", "moon"]'])
+def test_legacy_gate_is_rejected_without_blocking_other_strategies(tmp_path, phases):
+    engine = _engine(tmp_path, phases)
     assert not engine.has("custom_phase_gate")
-    assert any("REGIME_PHASES" in e["error"] for e in engine.load_errors())
-
-
-@pytest.mark.parametrize("prev_phase, blocked", [("ebb", True), ("rally", False)])
-def test_screener_blocks_entries_by_previous_day_phase(tmp_path, prev_phase, blocked):
-    engine = _engine(tmp_path, '["rally", "ignite"]')
-    assert engine.get("custom_phase_gate").regime_phases == ("rally", "ignite")
-    # as_of 当天阶段是 rally, 但开仓只看 T-1 (01-08)
-    _write_regime(tmp_path, {"2026-01-08": prev_phase, "2026-01-09": "rally"})
-
-    result = engine.run("custom_phase_gate", _context(date(2026, 1, 9)),
-                        overrides={"basic_filter": {"enabled": False}})
-    if blocked:
-        assert result.rows == [] and result.total == 0
-        assert result.regime_blocked and "退潮" in result.regime_blocked
-        # 卖出信号照常返回: 持仓离场不受情绪阶段影响
-        assert [h["symbol"] for h in result.exit_signal_hits] == ["000001.SZ"]
-    else:
-        assert result.total == 2 and result.regime_blocked is None
+    custom = tmp_path / "strategies" / "custom"
+    legacy_code = (custom / "custom_phase_gate.py").read_text(encoding="utf-8")
+    safe_code = _strategy_code("[]").replace("custom_phase_gate", "custom_normal")
+    (custom / "custom_normal.py").write_text(safe_code, encoding="utf-8")
+    engine.reload()
+    assert engine.has("custom_normal") and not engine.has("custom_phase_gate")
+    assert any("REGIME_PHASES" in error["error"] and "因子" in error["error"] for error in engine.load_errors())
+    assert (custom / "custom_phase_gate.py").read_text(encoding="utf-8") == legacy_code
 
 
 def test_no_regime_phases_means_no_gate(tmp_path):
     engine = _engine(tmp_path, "[]")
-    _write_regime(tmp_path, {"2026-01-08": "ebb"})
     result = engine.run("custom_phase_gate", _context(date(2026, 1, 9)),
                         overrides={"basic_filter": {"enabled": False}})
-    assert result.total == 2 and result.regime_blocked is None
+    assert result.total == 2
+    assert [hit["symbol"] for hit in result.exit_signal_hits] == ["000001.SZ"]
+
+
+def test_reload_disables_legacy_gate_and_dependent_composite_in_place(tmp_path):
+    engine = _engine(tmp_path, "[]")
+    custom = tmp_path / "strategies" / "custom"
+    composite = custom / "custom_composite.py"
+    composite.write_text('''
+META = {
+    "id": "custom_composite", "asset_types": ["stock"], "timeframes": ["1d"],
+    "children": [{"strategy_id": "custom_phase_gate", "weight": 1.0}],
+}
+EXECUTION_BACKEND = "composite"
+''', encoding="utf-8")
+    engine.reload()
+    assert engine.has("custom_composite")
+
+    (custom / "custom_phase_gate.py").write_text(_strategy_code('["rally"]'), encoding="utf-8")
+    engine.reload()
+    assert not engine.has("custom_phase_gate")
+    assert not engine.has("custom_composite")
+    assert len(engine.load_errors()) == 2
+    assert archive_unloadable_strategies(engine.load_errors()) == []
+    assert composite.exists()

@@ -103,9 +103,18 @@ def start_backend_extensions(
             logger.warning("backend extension startup failed %s: %s", module_name, exc)
 
 
-def current_extension_context(*, data_dir, repository) -> ExtensionContext:
+def current_extension_context(*, data_dir, repository, scheduler=None) -> ExtensionContext:
+    def register_interval(job_id, minutes, callback):
+        from datetime import timedelta
+
+        from app.market_time import cn_now
+
+        scheduler.add_job(callback, 'interval', minutes=minutes, id=f'extension:{job_id}',
+                          next_run_time=cn_now() + timedelta(seconds=30), max_instances=1, coalesce=True)
+
     return ExtensionContext(
         api_version=BACKEND_EXTENSION_API_VERSION,
         data_dir=data_dir,
         repository=repository,
+        register_interval=register_interval if scheduler is not None else None,
     )

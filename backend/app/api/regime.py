@@ -10,10 +10,11 @@ from datetime import date
 from typing import Annotated, Any
 
 import polars as pl
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.market_time import cn_today
 from app.services import regime_builder
+from app.services.market_breadth import METRICS, IndexPair, metric_definitions
 
 router = APIRouter(prefix="/api/regime", tags=["regime"])
 
@@ -43,8 +44,30 @@ def _df_to_records(df) -> list[dict]:
     for r in df.to_dicts():
         if "date" in r and r["date"] is not None:
             r["date"] = str(r["date"])
+        if "breadth_sample_count" in r:
+            r["market_metrics"] = {metric.id: r.pop(metric.id, None) for metric in METRICS}
         records.append(r)
     return records
+
+
+@router.get("/metrics")
+def regime_metrics():
+    return {"metrics": metric_definitions()}
+
+
+@router.get("/observation-indices")
+def regime_observation_indices(request: Request):
+    return regime_builder.index_observation_choices(request.app.state.repo)
+
+
+@router.get("/index-observation")
+def regime_index_observation(request: Request, index_symbol: str, benchmark_symbol: str, start: date, end: date):
+    try:
+        pair = IndexPair(index_symbol, benchmark_symbol)
+        frame = regime_builder.load_scoped_index_history(request.app.state.repo, pair, start, end)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"rows": _df_to_records(frame)}
 
 
 @router.get("/history")
@@ -56,7 +79,7 @@ def regime_history(
 ):
     """历史环境时序(含状态/指标)。默认最近 N 天。"""
     global _cache, _cache_ts
-    cache_key = f"hist|{start}|{end}|{limit}"
+    cache_key = (str(_data_dir(request)), regime_builder.regime_history_signature(_data_dir(request)), start, end, limit)
     with _cache_lock:
         if (
             _cache is not None

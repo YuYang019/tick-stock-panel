@@ -21,6 +21,7 @@ import yaml
 from packaging.version import Version
 
 from app.config import settings
+from app.data_providers import observation
 from app.services.fs_utils import atomic_write_text
 from app.services.package_archive import MAX_EXPANDED as MAX_EXPANDED
 from app.services.package_archive import MAX_UPLOAD as MAX_UPLOAD
@@ -29,7 +30,7 @@ from app.services.package_archive import compatibility, read_code_archive
 NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:[a-zA-Z0-9.+-]*)\Z")
 ENTRY = re.compile(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*:[a-zA-Z_]\w*\Z")
-DATASETS = {"daily", "adj_factor", "minute", "full_minute", "realtime", "depth5", "financial"}
+DATASETS = {"daily", "adj_factor", "minute", "full_minute", "realtime", "depth5", "financial", *observation.FIELDS}
 # Once per process: never activate a staged update during a settings reload.
 _started: set[str] = set()
 
@@ -113,6 +114,7 @@ def validate_manifest(doc: dict):
     datasets = doc.get("datasets")
     if not isinstance(datasets, list) or not datasets or any(not isinstance(x, str) or x not in DATASETS for x in datasets):
         raise ValueError("datasets 必须声明已支持的数据集")
+    observation.validate(doc)
     for key in ("display_name", "description", "api_key_env", "homepage", "key_manage_url", "author", "billing", "billing_note", "install_hint"):
         if key in doc and (not isinstance(doc[key], str) or len(doc[key]) > 4000):
             raise ValueError(f"{key} 必须是文本且不超过 4000 字符")
@@ -210,6 +212,11 @@ def build_provider(doc: dict):
             raise ValueError("Provider 名称/能力声明与清单不一致")
         required = {"daily": "get_daily", "adj_factor": "get_adj_factors", "minute": "get_minute", "realtime": "get_realtime", "depth5": "get_depth_batch", "financial": "get_financials"}
         for dataset in doc["datasets"]:
+            if dataset in observation.FIELDS:
+                issue = observation.runtime_issue(doc, provider, dataset, provider.config.datasets)
+                if issue:
+                    raise ValueError(issue)
+                continue
             methods = ("get_intraday_batch", "get_minute") if dataset == "full_minute" else (required[dataset],)
             if not any(callable(getattr(provider, method, None)) for method in methods):
                 raise ValueError(f"缺少 {dataset} 数据方法")
@@ -268,7 +275,8 @@ def install(data: bytes, digest: str, revision: str | None = None) -> dict:
         try:
             provider, reason = build_provider(doc)
         except Exception as exc:
-            raise ValueError("插件加载失败，请检查开发文档中的 Provider 契约") from exc
+            detail = str(exc) if isinstance(exc, ValueError) and str(exc).startswith(('当前插件缺少', 'observation_packs')) else '请检查开发文档中的 Provider 契约'
+            raise ValueError(f"插件加载失败，{detail}") from exc
         try:
             write_state(name, {"schema": 1, "active": version, "hashes": {version: digest}, "enabled": True})
         except OSError:

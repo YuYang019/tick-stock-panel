@@ -88,6 +88,23 @@ def test_cached_summary_omits_rows_and_counts_realtime_expirations(monkeypatch, 
     assert "rows" not in payload["results"]["strategy_a"]
 
 
+def test_cache_endpoints_hide_unloaded_strategies_without_altering_cache(tmp_path):
+    as_of = "2026-07-20"
+    result = {"as_of": as_of, "total": 1, "rows": [{"symbol": "000001.SZ"}]}
+    screener_api.strategy_cache.write_cache(tmp_path, as_of, {"active": result, "retired": result})
+    request = _request(tmp_path, monitor_results={"retired": result})
+    request.app.state.strategy_engine = SimpleNamespace(has=lambda sid: sid == "active")
+
+    payload = screener_api.get_cached(request, ext_columns=None)
+    for key in ("results", "today_ever_rows", "today_ever_matched"):
+        assert set(payload[key]) == {"active"}
+    assert set(screener_api.get_cached_summary(request)["results"]) == {"active"}
+    assert screener_api.get_cached_result("retired", request, ext_columns=None)["result"] is None
+    active = screener_api.get_cached_result("active", request, ext_columns=None)
+    assert active["strategy_ids_by_symbol"] == {"000001.SZ": ["active"]}
+    assert set(screener_api.strategy_cache.read_cache(tmp_path)["results"]) == {"active", "retired"}
+
+
 def test_cached_result_returns_only_requested_rows_with_ext_and_strategy_membership(monkeypatch, tmp_path):
     cached = {
         "as_of": "2026-07-20",

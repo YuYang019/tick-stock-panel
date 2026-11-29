@@ -296,16 +296,17 @@ function maInfoRowHTML(
   d: OHLC,
   maLines: readonly MaKey[],
   showBoll: boolean,
+  digits: number,
   overlayOutputs: readonly AlignedOutput[] = [],
   idx = -1,
 ): string {
   let html = `<div style="display:flex;align-items:center;gap:10px;padding:0 8px;font:11px 'JetBrains Mono',monospace;select:none;min-height:20px;flex-wrap:wrap">`
   for (const ma of MA_OUTPUTS) {
     const v = d[ma.key]
-    if (maLines.includes(ma.key) && v != null) html += `<span style="color:${ma.color}">${ma.label}:${Number(v).toFixed(2)}</span>`
+    if (maLines.includes(ma.key) && v != null) html += `<span style="color:${ma.color}">${ma.label}:${Number(v).toFixed(digits)}</span>`
   }
   if (showBoll && d.boll_upper != null) {
-    html += `<span style="color:#E879F9">BOLL:${Number(d.boll_upper).toFixed(2)}/${Number(d.ma20).toFixed(2)}/${Number(d.boll_lower).toFixed(2)}</span>`
+    html += `<span style="color:#E879F9">BOLL:${Number(d.boll_upper).toFixed(digits)}/${Number(d.ma20).toFixed(digits)}/${Number(d.boll_lower).toFixed(digits)}</span>`
   }
   if (idx >= 0) {
     for (const item of overlayInfoItems(overlayOutputs, idx)) {
@@ -444,6 +445,7 @@ function buildOption(
   activeSubDefs: readonly SubChartDef[],
   mainOverlay: readonly AlignedOutput[],
   digits = 2,
+  invertPriceScale = false,
 ): EChartsOption {
   const candleData = data.map(d => [d.open, d.close, d.low, d.high])
 
@@ -458,19 +460,21 @@ function buildOption(
       const d = data[idx]
       const isBuy = m.kind === 'buy'
       const isSell = m.kind === 'sell'
+      const topPrice = invertPriceScale ? d.low : d.high
+      const bottomPrice = invertPriceScale ? d.high : d.low
 
       if (m.above) {
         const dotColor = m.color ?? (isBuy ? '#FACC15' : CT().text)
         if (compact) {
           markPointData.push({
-            name: m.date, coord: [m.date, d.high],
+            name: m.date, coord: [m.date, topPrice],
             symbol: 'circle', symbolSize: 4, symbolOffset: [0, -10],
             itemStyle: { color: dotColor, cursor: 'pointer' },
             label: { show: false }, z: 100, zlevel: 10,
           })
         } else {
           markPointData.push({
-            name: m.date, coord: [m.date, d.high],
+            name: m.date, coord: [m.date, topPrice],
             symbol: 'circle', symbolSize: 12, symbolOffset: [0, -2],
             itemStyle: { color: 'transparent' },
             label: {
@@ -484,7 +488,7 @@ function buildOption(
       } else {
         markPointData.push({
           name: m.label ?? '',
-          coord: [m.date, isBuy ? d.low : d.high],
+          coord: [m.date, isBuy ? bottomPrice : topPrice],
           symbol: 'arrow', symbolSize: 12,
           symbolRotate: isBuy ? 0 : 180,
           symbolOffset: isBuy ? [0, '60%'] : [0, '-60%'],
@@ -545,6 +549,7 @@ function buildOption(
   })
   yAxes.push({
     scale: true,
+    inverse: invertPriceScale,
     minInterval: 10 ** -digits,
     axisPointer: { label: { formatter: (p: { value: number }) => Number(p.value).toFixed(digits) } },
     min: axisMin,
@@ -686,7 +691,7 @@ function buildOption(
       type: 'custom',
       xAxisIndex: 0, yAxisIndex: 0,
       silent: true, animation: false, z: 3,
-      data: [[addedIdx, data[addedIdx].low]],
+      data: [[addedIdx, invertPriceScale ? data[addedIdx].high : data[addedIdx].low]],
       renderItem: (params: any, api: any) => {
         const cs = params.coordSys
         const [x, lowY] = api.coord([api.value(0), api.value(1)])
@@ -837,6 +842,7 @@ export function EChartsCandlestick({
   showMA = true,
   maLines = DEFAULT_MA_LINES,
   showInfoBar = true,
+  invertPriceScale = false,
   showMarkers: showMarkersProp = true,
   onToggleMarkers: _onToggleMarkers,
   stockInfo,
@@ -1003,11 +1009,11 @@ export function EChartsCandlestick({
 
     // 第二行: MA + BOLL + 主图自定义指标
     if (showMA || mainOverlay.length > 0) {
-      html += maInfoRowHTML(d, showMA ? maLines : [], showMA && activeIndicators.includes('boll'), mainOverlay, idx)
+      html += maInfoRowHTML(d, showMA ? maLines : [], showMA && activeIndicators.includes('boll'), digits, mainOverlay, idx)
     }
 
     return html
-  }, [data, stockInfo, showMA, maLines, activeIndicators, mainOverlay])
+  }, [data, stockInfo, showMA, maLines, activeIndicators, mainOverlay, digits])
   getInfoBarHTMLRef.current = getInfoBarHTML
 
   // data/symbol 变化时重置 infoIdx:
@@ -1151,18 +1157,20 @@ export function EChartsCandlestick({
       const d = data[idx]
       const isBuy = m.kind === 'buy'
       const isSell = m.kind === 'sell'
+      const topPrice = invertPriceScale ? d.low : d.high
+      const bottomPrice = invertPriceScale ? d.high : d.low
       if (m.above) {
         const dotColor = m.color ?? (isBuy ? '#FACC15' : CT().text)
         if (compact) {
           markPointData.push({
-            name: m.date, coord: [m.date, d.high],
+            name: m.date, coord: [m.date, topPrice],
             symbol: 'circle', symbolSize: 4, symbolOffset: [0, -10],
             itemStyle: { color: dotColor, cursor: 'pointer' },
             label: { show: false }, z: 100, zlevel: 10,
           })
         } else {
           markPointData.push({
-            name: m.date, coord: [m.date, d.high],
+            name: m.date, coord: [m.date, topPrice],
             symbol: 'circle', symbolSize: 12, symbolOffset: [0, -2],
             itemStyle: { color: 'transparent' },
             label: {
@@ -1176,7 +1184,7 @@ export function EChartsCandlestick({
       } else {
         markPointData.push({
           name: m.label ?? '',
-          coord: [m.date, isBuy ? d.low : d.high],
+          coord: [m.date, isBuy ? bottomPrice : topPrice],
           symbol: 'arrow', symbolSize: 12,
           symbolRotate: isBuy ? 0 : 180,
           symbolOffset: isBuy ? [0, '60%'] : [0, '-60%'],
@@ -1225,6 +1233,7 @@ export function EChartsCandlestick({
       activeSubDefs,
       mainOverlay,
       digits,
+      invertPriceScale,
     )
 
     chart.setOption(option, true)
@@ -1242,7 +1251,7 @@ export function EChartsCandlestick({
     if (infoEl) {
       infoEl.innerHTML = getInfoBarHTML()
     }
-  }, [data, markers, ranges, priceLines, linkedPrice, showMA, maLines, showMarkersProp, activeIndicators, volumeCompare, addedDate, chartHeight, dates, dateIndexMap, initialZoom, getInfoBarHTML, theme, activeSubDefs, mainOverlay])
+  }, [data, markers, ranges, priceLines, linkedPrice, showMA, maLines, showMarkersProp, activeIndicators, volumeCompare, addedDate, chartHeight, dates, dateIndexMap, initialZoom, getInfoBarHTML, theme, activeSubDefs, mainOverlay, digits, invertPriceScale])
 
   // 渲染信息栏容器 (内容由 JS 直接写入)
   const initialHTML = useMemo(() => {
@@ -1273,7 +1282,7 @@ export function EChartsCandlestick({
       html += `<span style="color:${CT().text}">${turnoverRate.toFixed(2)}%</span>`
     }
     html += `</div>`
-    if (showMA) html += maInfoRowHTML(d, maLines, activeIndicators.includes('boll'))
+    if (showMA) html += maInfoRowHTML(d, maLines, activeIndicators.includes('boll'), digits)
     return html
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

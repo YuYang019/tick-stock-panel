@@ -3908,9 +3908,11 @@ _MATRIX_COMPUTED_FEATURES = frozenset({
 
 
 def matrix_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
+    from app.factors import relative_strength as _rs
+
+    _rs.reject_retired_factors((name,))
     if name in {"open", "high", "low", "close", "volume"} or name in market.fields:
         return market.field(name)
-    from app.factors import relative_strength as _rs
 
     if _rs.is_rs_factor(name):
         # 相对强度族: 全帧截面/基准 join, 与 panel 评分路径共用同一计算 (relative_strength.matrix_values)
@@ -3944,16 +3946,20 @@ def matrix_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
 
 
 def _registered_matrix_feature(market: MarketDataMatrix, name: str) -> np.ndarray:
+    from app.factors.dsl import compile_formula_cached
     from app.factors.registry import factor_calculation_order, get_factor
     from app.strategy.scoring import materialize_scoring_columns
 
     ordered = factor_calculation_order([name])
     definitions = []
     inputs = []
+    uses_group = False
     for fid in ordered:
         spec = get_factor(fid)
         if spec is not None and spec.kind in {"custom", "composite"}:
             definitions.append((fid, spec.version, spec.lang, spec.formula_text, spec.components))
+            if spec.kind == "custom" and spec.lang == "dsl":
+                uses_group |= bool(compile_formula_cached(spec.formula_text).group_keys)
         elif fid not in {"symbol", "date"}:
             inputs.append(fid)
     arrays = tuple(matrix_feature(market, fid) for fid in inputs)
@@ -3976,6 +3982,8 @@ def _registered_matrix_feature(market: MarketDataMatrix, name: str) -> np.ndarra
         result[times, assets] = frame[name].cast(pl.Float32).to_numpy()
         return result
 
+    if uses_group:
+        return compute()
     # 把全部依赖的定义与输入纳入键, 子因子改公式后父因子也必须重新计算。
     return _cached_matrix_operation(
         "registered_factor", (market.close, *arrays),

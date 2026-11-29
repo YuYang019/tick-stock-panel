@@ -596,6 +596,14 @@ def _cached_with_realtime(request: Request) -> dict:
             import time as _time
             cached["updated_at"] = int(_time.time() * 1000)
 
+    engine = getattr(request.app.state, "strategy_engine", None)
+    if engine is not None:
+        for key in ("results", "today_ever_rows", "today_ever_matched"):
+            entries = cached.get(key) or {}
+            available = {sid: item for sid, item in entries.items() if engine.has(sid)}
+            if len(available) != len(entries):
+                cached = {**cached, key: available}
+
     return cached
 
 

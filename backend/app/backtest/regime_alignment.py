@@ -6,6 +6,8 @@ from typing import Any
 
 import numpy as np
 
+from app.services.market_breadth import IndexPair, MarketCondition, parse_market_conditions
+
 RegimePoint = tuple[str, float]
 
 REGIME_THREE_LEVEL_MAP = {
@@ -36,9 +38,13 @@ def _normalize_regime_point(value: Any) -> RegimePoint:
 
 
 def regime_filter_active(regime_filter: Mapping[str, Any] | None) -> bool:
-    """过滤是否实际启用: states / min_score / phases (情绪周期阶段) 任一非空。"""
+    """过滤是否实际启用。"""
     if not regime_filter:
         return False
+    return _legacy_filter_active(regime_filter) or regime_filter.get("market_conditions") not in (None, [])
+
+
+def _legacy_filter_active(regime_filter: Mapping[str, Any]) -> bool:
     return bool(
         regime_filter.get("states")
         or regime_filter.get("min_score") is not None
@@ -62,7 +68,7 @@ def clamp_formal_start_for_regime(
     """
     if not regime_filter or required_start is None:
         return required_start
-    if not regime_filter_active(regime_filter):
+    if not _legacy_filter_active(regime_filter):
         return required_start
     if len(labels) < 2:
         return required_start
@@ -139,6 +145,9 @@ def build_regime_filter_mask(
     *,
     required_start: date | None = None,
     required_end: date | None = None,
+    market_dates: Sequence[date] = (),
+    entry_fill: str = "close_t",
+    index_history: Mapping[IndexPair, Mapping[date, Mapping[str, Any]]] | None = None,
 ) -> np.ndarray | None:
     """Build a T-1 regime filter mask from caller-supplied regime data.
 
@@ -162,6 +171,12 @@ def build_regime_filter_mask(
         for phase in (regime_filter.get("phases") or [])
     }
     min_score = regime_filter.get("min_score")
+    conditions = parse_market_conditions(regime_filter.get("market_conditions"))
+    mask = _market_metric_mask(
+        labels, conditions, regime_by_date, market_dates, entry_fill, required_start, required_end, index_history or {},
+    ) if conditions else np.ones(len(labels), dtype=bool)
+    if not (allowed_states or allowed_phases or min_score is not None):
+        return mask
 
     aligned = align_regime_t_minus_one(
         labels,
@@ -174,7 +189,6 @@ def build_regime_filter_mask(
         for key, value in regime_by_date.items()
         if isinstance(value, Mapping)
     }
-    mask = np.ones(len(labels), dtype=bool)
     for index, point in enumerate(aligned):
         if point is None:
             continue
@@ -186,5 +200,55 @@ def build_regime_filter_mask(
         if keep and allowed_phases:
             # aligned[index] 有值即前一交易日环境存在; 阶段缺失 (旧数据未重标) 视为不满足
             keep = phase_by_date.get(_date_text(labels[index - 1]), "") in allowed_phases
-        mask[index] = keep
+        mask[index] &= keep
+    return mask
+
+
+def _market_metric_mask(
+    labels: Sequence[str],
+    conditions: list[MarketCondition],
+    regime_by_date: Mapping[object, Any],
+    market_dates: Sequence[date],
+    entry_fill: str,
+    required_start: date | None,
+    required_end: date | None,
+    index_history: Mapping[IndexPair, Mapping[date, Mapping[str, Any]]],
+) -> np.ndarray:
+    dates = sorted(set(market_dates))
+    prior_date = dict(zip(dates[1:], dates[:-1], strict=True))
+    sessions = set(dates)
+    rows = {_date_text(key): value for key, value in regime_by_date.items()}
+    mask = np.ones(len(labels), dtype=bool)
+    available = set()
+    checked = False
+    for index, label in enumerate(labels):
+        signal_day = date.fromisoformat(_date_text(label))
+        if (required_start and signal_day < required_start) or (required_end and signal_day > required_end):
+            continue
+        observation_day = signal_day if entry_fill == "open_t+1" else prior_date.get(signal_day)
+        row = rows.get(str(observation_day))
+        if signal_day not in sessions or not isinstance(row, Mapping) or row.get("breadth_sample_count") is None:
+            missing_day = observation_day or signal_day
+            raise ValueError(f"市场宽度数据覆盖不完整: {missing_day} 缺少已确认的收盘数据，请先补算对应区间")
+        checked = True
+        for condition in conditions:
+            source = row
+            if condition.pair is not None:
+                source = index_history.get(condition.pair, {}).get(observation_day, {})
+            value = source.get(condition.metric_id)
+            has_value = value is not None and np.isfinite(value)
+            if has_value and condition.pair is not None:
+                available.add((condition.pair, condition.metric_id))
+            if not has_value or not (
+                value >= condition.threshold if condition.op == ">=" else value <= condition.threshold
+            ):
+                mask[index] = False
+    if checked:
+        for condition in conditions:
+            pair = condition.pair
+            if pair is not None and (pair, condition.metric_id) not in available:
+                raise ValueError(
+                    f"指数观察数据不足：{pair.symbol} / {pair.benchmark} 在回测区间没有可用的 {condition.metric_id}，"
+                    "请同步两个指数的收盘日线并检查预热窗口"
+                )
     return mask

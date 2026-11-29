@@ -329,6 +329,8 @@ export interface QuoteFreshness {
   max_age_ms: number
 }
 
+export type KlinePeriod = '1w' | '1mo'
+
 export interface KlineDailyResponse {
   symbol: string
   asset_type?: 'stock' | 'etf' | 'index'
@@ -449,8 +451,6 @@ export interface ScreenerResult {
   rows: any[]
   total: number
   elapsed_ms: number
-  /** 情绪周期择时拦截原因 (策略声明 REGIME_PHASES 且前一交易日阶段不在白名单) */
-  regime_blocked?: string | null
 }
 
 export interface ScreenerResultSummary {
@@ -594,6 +594,220 @@ export const REGIME_STATE_COLORS: Record<RegimeState, string> = {
   weak: '#10b981',        // 绿(弱)
 }
 
+export interface MarketMetricDefinition {
+  id: string
+  label: string
+  unit: string
+  description: string
+  op: '>=' | '<=' | null
+  index_scoped?: boolean
+  legacy?: boolean
+}
+
+export interface MarketIndexPair {
+  index_symbol: string
+  benchmark_symbol: string
+}
+
+export type ObservationSource =
+  | { kind: 'market'; field: string }
+  | { kind: 'series'; field: string }
+  | { kind: 'index' | 'stock' | 'etf'; field: 'close'; symbol: string }
+
+export interface ObservationClause {
+  label: string
+  left: string
+  op: '<' | '<=' | '>' | '>=' | '==' | '!='
+  right: string | number
+}
+
+export type ObservationSeries = {
+  id: string
+  name: string
+  inputs: Record<string, ObservationSource>
+  note?: string
+} & (
+  | { style: 'line'; formula: string; unit: string }
+  | { style: 'condition'; match: 'all' | 'any'; clauses: ObservationClause[] }
+)
+
+export interface ObservationPanel {
+  id: string
+  title: string
+  size: 'main' | 'aux'
+  axis: 'raw' | 'base100'
+  series: string[]
+  references: { value: number; label: string }[]
+}
+
+export interface ObservationPreviewRequest {
+  days: 60 | 120 | 250 | 500
+  start?: string
+  end?: string
+  series: ObservationSeries[]
+}
+
+export interface ObservationView extends ObservationPreviewRequest {
+  panels: ObservationPanel[]
+  studies?: { condition: string; symbol: string; horizon: number }[]
+}
+
+export interface ObservationEvents {
+  cases: { date: string; status: string; return_pct: number | null; adverse_pct: number | null }[]
+  events: { count: number; up: number; median: number | null; worst: number | null }
+  baseline: ObservationEvents['events']
+}
+
+export interface ObservationReadingFact {
+  name: string
+  unit: string
+  values: (number | null)[]
+  source_dates?: (string | null)[]
+  time_basis?: string
+  status?: 'available' | 'missing' | 'error'
+  latest_day?: string | null
+  current_source_day?: string | null
+  lag_sessions?: number | null
+  change_5?: number | null
+  history_count?: number
+  history_window?: number
+  percentile?: number | null
+  history_low?: number | null
+  history_high?: number | null
+  research?: { horizon: number; symbol: string; events: ObservationEvents['events']; baseline: ObservationEvents['baseline'] }
+}
+
+export interface ObservationReport {
+  day: string
+  status: string
+  assessment?: '偏强' | '偏弱' | '分歧' | '等待确认'
+  facts: Record<string, ObservationReadingFact>
+  findings: { topic: string; text: string; evidence: string[] }[]
+}
+
+export interface ObservationBoardLibrary {
+  schema_version: 3
+  revision: number
+  boards: { id: string; name: string; view: ObservationView }[]
+}
+
+export interface ObservationSyncRun {
+  id: number; key: string; provider: string; trigger: string; outcome: string; message: string | null
+  started: string; finished: string | null; due: string | null
+  latest?: string | null; target?: string | null; missing?: number; expected?: number; generation?: string
+  request_start?: string; request_end?: string; calendar_source?: string | null
+}
+export interface ObservationDataset {
+  has_snapshot?: boolean
+  remaining?: number | null
+  active_provider?: string | null; preparing?: boolean
+  key: string; title: string; provider: string | null; sources: string[]; owners: string[]; enabled: boolean
+  latest: string | null; target: string | null; expected: number; missing: number; freshness: string
+  gaps: string[]; generation: string; last: ObservationSyncRun | null; last_success: string | null
+  last_failure?: ObservationSyncRun | null; calendar_source?: string | null; rate_limit_until?: string | null
+}
+export interface ObservationSyncStatus {
+  items: ObservationDataset[]; history: ObservationSyncRun[]; next_tick: string | null
+  memory_block?: string | null
+}
+
+export interface ObservationCatalog {
+  fund_disclosure_sources?: string[]
+  metrics: (MarketMetricDefinition & { pack?: string; pack_title?: string; flow?: boolean; synced?: boolean; providers?: string[] })[]
+  indices: { symbol: string; name: string }[]
+  functions: { name: string; parameters: string[] }[]
+}
+
+export interface ObservationFundKey { symbol: string; provider: string; period: string }
+export interface PublishedObservation { root: string; series: ObservationSeries[] }
+export interface CrowdingKey { provider: string; period: string; as_of: string; cohort: 'active-sample-v1' }
+export interface CrowdingPoint { status: 'outside_cohort' | 'not_synced' | 'not_disclosed' | 'disclosed'; ann_date: string | null; reported_count: number | null; top10_complete: boolean }
+export interface CrowdingReport extends CrowdingKey {
+  snapshot: string; previous_period: string; expected: number; disclosed: number; usable: number; paired: number
+  common_slot_pct: number | null; top20_value_pct: number | null; distinct_stocks: number; nav_count: number; nav_median_pct: number | null
+  paired_common_slot_delta_pp: number | null; paired_top20_delta_pp: number | null
+  paired_current_pct: number | null; paired_previous_pct: number | null
+  members: { symbol: string; name: string; aliases: string[]; source_url: string; current: CrowdingPoint; previous: CrowdingPoint }[]
+  ranking: { symbol: string; holders: number; holder_pct: number }[]
+  paired_changes: { symbol: string; before: number; after: number; delta: number }[]
+}
+export interface CrowdingReading { status: string; snapshot: string; findings: { id: string; fact: string; text?: string }[] }
+export interface ObservationFundReport extends ObservationFundKey {
+  as_of: string; status: 'not_synced' | 'not_disclosed' | 'disclosed'; ann_date: string | null; nav_ann_date: string | null
+  holdings: { symbol: string; market_value_yuan: number }[]; concentration_pct: number | null
+  history: { period: string; ann_date: string | null; status: ObservationFundReport['status']; concentration_pct: number | null }[]
+}
+
+export type ObservationRecipeId = 'raw' | 'change' | 'delta' | 'mean' | 'zscore' | 'ratio' | 'relative'
+
+export interface ObservationAiDraft {
+  title: string
+  axis: ObservationPanel['axis']
+  curves: { source: string; recipe: ObservationRecipeId; period?: number; benchmark?: string }[]
+}
+
+export interface ObservationAiClarification {
+  question: string
+  needs_source: boolean
+}
+
+export interface ObservationAiRequest {
+  prompt: string
+  max_curves: number
+  selected: ObservationSource[]
+  previous?: ObservationAiDraft
+  clarification?: ObservationAiClarification
+  answer?: string
+}
+
+export type ObservationAiResult = { type: 'draft'; draft: ObservationAiDraft; sources: Record<string, ObservationSource> }
+  | ({ type: 'clarification' } & ObservationAiClarification)
+  | { type: 'unsupported'; message: string }
+
+export interface ObservationFormulaError {
+  code: string
+  message: string
+  offset: number
+}
+
+export interface ObservationFormulaCheck {
+  ok: boolean
+  errors: ObservationFormulaError[]
+  warmup_bars: number
+}
+
+export interface ObservationPreview {
+  dates: string[]
+  market_confirmation?: { date: string; samples: number; limit_down_samples: number | null }
+  market_segment_starts?: string[]
+  series: {
+    id: string
+    status: 'ok' | 'empty' | 'error'
+    message?: string
+    needs_recompute?: boolean
+    samples?: (number | null)[]
+    counts?: Record<string, (number | null)[]>
+    history_window?: number
+    history_count?: number[]
+    source_dates?: (string | null)[]
+    time_basis?: string
+    eligible_samples?: (number | null)[]
+    sample_unit?: string
+    values: (number | null)[]
+    warmup_bars?: number
+    errors?: (ObservationFormulaError & { where: string })[]
+    clauses?: { left: (number | null)[]; right: number | (number | null)[]; result: (number | null)[] }[]
+  }[]
+}
+
+export interface MarketMetricCondition {
+  metric_id: string
+  op: NonNullable<MarketMetricDefinition['op']>
+  threshold: number
+  index_symbol?: string
+  benchmark_symbol?: string
+}
+
 export interface RegimeRow {
   date: string
   state: RegimeState
@@ -610,6 +824,11 @@ export interface RegimeRow {
   above_ma20_pct: number
   total_amount: number
   avg_turnover: number
+  market_metrics?: Record<string, number | null>
+  breadth_sample_count?: number | null
+  breadth_limit_down_sample_count?: number | null
+  breadth_net_advances?: number | null
+  breadth_segment_start?: boolean | null
   // 4 个子维度分(0-100, 重算后才有; 旧数据可能缺) — 综合分的加权来源
   avg_pct?: number
   median_pct?: number
@@ -1637,6 +1856,8 @@ export interface IndicatorSeriesOutput extends IndicatorOutputMeta {
 
 export interface IndicatorSeriesEntry {
   outputs: IndicatorSeriesOutput[]
+  history_bars?: number
+  warmup_bars?: number
 }
 
 export interface IndicatorSeriesResponse {
@@ -2323,6 +2544,7 @@ export type ImportCenterPreview =
   | { kind: 'page'; preview: { filename: string; size: number; digest: string; source: boolean; suggested_id: string } }
 
 export interface PluginDataSourceItem {
+  observation_pack_labels?: string[]
   can_test?: boolean
   origin?: 'builtin' | 'external'
   version?: string
@@ -2359,9 +2581,12 @@ export type ProviderField =
   | 'depth5_data_provider'
   | 'realtime_data_provider'
   | 'financial_data_provider'
+  | 'observation_daily_provider'
+  | 'fund_disclosure_provider'
 
 /** 能力路由矩阵中的一个候选源 (candidates 只含当前确实可提供该能力的源) */
 export interface CapabilityCandidate {
+  observation_packs?: string[]
   name: string
   display: string
   kind: 'builtin' | 'plugin' | 'custom'
@@ -2377,7 +2602,7 @@ export interface CapabilityRoute {
   desc: string
   field: ProviderField | null                    // null = 不可路由能力 (仅 TickFlow 提供)
   default: string
-  tf_tier: string                                  // TickFlow 所需最低订阅档位
+  tf_tier: string | null
   tf_available: boolean                            // 当前 TickFlow 档位是否提供该能力
   usable: boolean                                  // 生效源当前能否真正提供 (各页能力门控的统一判定)
   current: string                                  // 原始偏好值
@@ -2595,6 +2820,8 @@ export interface Preferences {
   depth5_data_provider?: string
   realtime_data_provider?: string
   financial_data_provider?: string
+  observation_daily_provider?: string
+  fund_disclosure_provider?: string
   data_source_job_timeout_s: number
   data_source_long_job_timeout_s: number
   minute_batch_compress: boolean
@@ -2925,167 +3152,12 @@ export interface LabReport {
 }
 
 // ===== API surface =====
-export interface TaBenchmark {
-  symbol?: string | null
-  name?: string | null
-  matched?: boolean
-  ret20?: number | null
-  ret60?: number | null
-}
-
-export interface TaEval {
-  method_id: string
-  cycle_phase?: string | null
-  extreme?: string | null
-  market_style?: string | null
-  market_gate?: { label?: string; passed?: boolean }
-  sector_gate?: { label?: string; passed?: boolean; phase?: string | null }
-  tree_label?: string
-  effective_weights?: Record<string, number>
-  modules?: Record<string, { score: number | null; features: { id: string; state: string }[] }>
-  composite?: number
-  rule_label?: string
-  confidence?: number
-  principle_checks?: { id: string; title: string; level: string; result: string; tag?: string }[]
-  logic_quality?: { quadrant?: string | null }
-  benchmark?: TaBenchmark | null
-}
-
-export interface TaFeature {
-  id: string
-  label: string
-  module: string
-  params: Record<string, number>
-  factor: boolean
-}
-
-export interface TaMethodSummary {
-  id: string
-  name: string
-  version: number
-  factory: boolean
-  module_count: number
-  maxim_count: number
-  description: string
-}
-
-export interface TaMethodModule {
-  id: string
-  name: string
-  scope: 'market' | 'stock'
-  role?: string
-  enabled: boolean
-  weight: number
-  features: { id: string; params?: Record<string, number> }[]
-  principles: string
-  checklist: string[]
-  phase_overrides?: Record<string, { weights?: Record<string, number>; note?: string }>
-}
-
-export interface TaMaxim {
-  id: string
-  title: string
-  level: 'worldview' | 'method' | 'structure' | 'market' | 'sector' | 'stock'
-  enabled: boolean
-  explanation: string
-  prompt_principle: string
-  checklist: string[]
-  scenarios: string[]
-  hooks?: {
-    source: string
-    when: Record<string, unknown>
-    require?: string[]
-    tag?: string
-    confidence_mul?: number
-  }[]
-}
-
-export interface TaMethod {
-  id: string
-  name: string
-  version: number
-  based_on?: string | null
-  modules: TaMethodModule[]
-  maxims: TaMaxim[]
-  gates?: Record<string, unknown>
-  logic_quality?: Record<string, unknown>
-  underlying_logic_questions?: string[]
-  synthesis?: Record<string, unknown>
-  scenarios?: Record<string, unknown>
-}
-
-export interface TaSelection {
-  active: string | null
-  per_scenario: Record<string, string | null>
-}
-
-export interface TaPreview {
-  method_id: string
-  evaluation: Record<string, unknown>
-  prompt: { system: string; user: string }
-}
-
 export interface ReviewWatchlistPrefs {
   enabled: boolean
   group_ids: string[]
   max_rows: number
   max_detail: number
   news_top: number
-}
-
-export interface SentimentCycleState {
-  available: boolean
-  reason?: string
-  as_of: string
-  phase: string
-  pending: string | null
-  confidence: number
-  days_in_phase: number
-  evidence: string[]
-  next_watch: Record<string, string>
-  metrics: Record<string, number | null>
-  extreme: string
-  extreme_items: string[]
-  history: { date: string; phase: string }[]
-}
-
-export interface SectorCycleState {
-  name: string
-  phase: string
-  pending: string | null
-  confidence: number
-  days_in_phase: number
-  members: number
-  limit_up?: number | null
-  max_height?: number | null
-  avg_pct?: number | null
-  evidence: string[]
-  history: string[]
-}
-
-export interface MarketStyleState {
-  available: boolean
-  reason?: string
-  as_of: string
-  style: string
-  style_label: string
-  spread: number
-  spread_pct: number | null
-  spread_trend3: number | null
-  inst_ret: number
-  small_ret: number
-  inst_breadth: number | null
-  small_breadth: number | null
-  market_ret: number
-  note: string
-}
-
-export interface SentimentCycleConfig {
-  config: Record<string, unknown>
-  phases: string[]
-  transitions: Record<string, string[]>
-  factory: Record<string, unknown>
-  customized: boolean
 }
 
 export interface WebSearchUsage {
@@ -3201,63 +3273,6 @@ export const api = {
     request<{ ok: boolean; count?: number; sample?: { title: string; url: string }[]; usage?: WebSearchUsage; error?: string; error_type?: string }>('/api/settings/web-search/test', {
       method: 'POST',
       body: JSON.stringify({ query: query || 'A股 收盘 综述' }),
-    }),
-
-  /** 技术面心法库 */
-  taMethods: () => request<{ methods: TaMethodSummary[]; selection: TaSelection }>('/api/ta-methods'),
-
-  taFeatures: () => request<{ features: TaFeature[] }>('/api/ta-methods/features'),
-
-  taMethod: (id: string) =>
-    request<{ method: TaMethod; factory: boolean }>(`/api/ta-methods/${encodeURIComponent(id)}`),
-
-  saveTaMethod: (id: string, method: TaMethod) =>
-    request<{ method: TaMethod }>(`/api/ta-methods/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ method }),
-    }),
-
-  deleteTaMethod: (id: string) =>
-    request<{ ok: boolean }>(`/api/ta-methods/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-
-  /** newId 留空时后端生成未占用的副本 id (同名冲突返回 409, 不覆盖已有心法) */
-  copyTaMethod: (sourceId: string, newId?: string, name?: string) =>
-    request<{ method: TaMethod }>('/api/ta-methods/copy', {
-      method: 'POST',
-      body: JSON.stringify({ source_id: sourceId, new_id: newId ?? null, name }),
-    }),
-
-  updateTaSelection: (selection: TaSelection) =>
-    request<TaSelection>('/api/ta-methods/selection', {
-      method: 'PUT',
-      body: JSON.stringify(selection),
-    }),
-
-  previewTaMethod: (symbol: string, methodId?: string) =>
-    request<TaPreview>('/api/ta-methods/preview', {
-      method: 'POST',
-      body: JSON.stringify({ symbol, method_id: methodId }),
-    }),
-
-  /** 情绪周期 (规则层) */
-  sentimentCycle: (asOf?: string) =>
-    request<SentimentCycleState>(`/api/sentiment-cycle${asOf ? `?as_of=${asOf}` : ''}`),
-
-  marketStyle: (asOf?: string) =>
-    request<MarketStyleState>(`/api/sentiment-cycle/style${asOf ? `?as_of=${asOf}` : ''}`),
-
-  sentimentCycleConfig: () =>
-    request<SentimentCycleConfig>('/api/sentiment-cycle/config'),
-
-  sectorCycles: (kind: 'concept' | 'industry' = 'concept') =>
-    request<{ available: boolean; reason?: string; kind?: string; sectors: SectorCycleState[] }>(
-      `/api/sentiment-cycle/sectors?kind=${kind}`,
-    ),
-
-  saveSentimentCycleConfig: (config: Record<string, unknown> | null) =>
-    request<SentimentCycleConfig>('/api/sentiment-cycle/config', {
-      method: 'PUT',
-      body: JSON.stringify({ config }),
     }),
 
   upgradeGuardStatus: () => request<UpgradeGuardStatus>('/api/upgrade-guard/status'),
@@ -3792,6 +3807,11 @@ export const api = {
     request<KlineDailyLatestResponse>(
       `/api/kline/daily/latest?symbol=${encodeURIComponent(symbol)}`,
     ),
+
+  klinePeriod: (symbol: string, timeframe: KlinePeriod, range: { start: string; end: string }) => {
+    const qs = new URLSearchParams({ symbol, timeframe, start_date: range.start, end_date: range.end })
+    return request<KlineDailyResponse>(`/api/kline/period?${qs}`, { quiet: true })
+  },
   klineDailyBatch: (symbols: string[], days = 12) =>
     request<{ data: Record<string, KlineRow[]> }>('/api/kline/daily-batch', {
       method: 'POST',
@@ -4083,6 +4103,97 @@ export const api = {
     request<RpsRotationData>(`/api/rps/rotation?days=${days}${kind ? `&kind=${kind}` : ''}${level ? `&level=${level}` : ''}`),
 
   // 市场环境(Regime)
+  regimeMetrics: () => request<{ metrics: MarketMetricDefinition[] }>('/api/regime/metrics'),
+  observationCatalog: () => request<ObservationCatalog>('/api/observation-workbench/catalog', { quiet: true }),
+  observationSyncStatus: () => request<ObservationSyncStatus>('/api/observation-workbench/sync-status', { quiet: true }),
+  saveObservationSubscriptions: (changes: Record<string, boolean>) => request<{ saved: string[] }>('/api/observation-workbench/subscriptions', { method: 'PATCH', body: JSON.stringify({ changes }), quiet: true }),
+  subscribeObservation: (key: string, provider: string, enabled: boolean) => request<{ enabled: boolean }>(
+    `/api/observation-workbench/subscriptions/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify({ provider, enabled }), quiet: true }),
+  subscribeObservationSelection: (selections: Record<string, string>) => request<{ enabled: string[] }>(
+    '/api/observation-workbench/subscriptions', { method: 'PUT', body: JSON.stringify({ selections }), quiet: true }),
+  checkObservationDataset: (key: string) => request<unknown>(
+    `/api/observation-workbench/sync-status/${encodeURIComponent(key)}/check`, { method: 'POST', body: '{}', quiet: true, timeoutMs: 300_000 }),
+  observationPublications: () => request<PublishedObservation[]>('/api/observation-workbench/publications', { quiet: true }),
+  publishObservation: (body: PublishedObservation) => request<PublishedObservation>('/api/observation-workbench/publications', {
+    method: 'POST', body: JSON.stringify(body), quiet: true }),
+  observationCrowding: ({ cohort, period, as_of }: CrowdingKey, signal: AbortSignal) => request<CrowdingReport>(
+    `/api/observation-workbench/fund-crowding?${new URLSearchParams({ cohort, period, as_of })}`, { quiet: true, signal }),
+  interpretCrowding: ({ cohort, period, as_of }: CrowdingKey) => request<CrowdingReading>('/api/observation-workbench/fund-crowding/interpret', {
+    method: 'POST', body: JSON.stringify({ cohort, period, as_of }), timeoutMs: 85_000, quiet: true }),
+  observationFundReport: ({ symbol, period }: ObservationFundKey, day: string, signal: AbortSignal) => request<ObservationFundReport>(
+    `/api/observation-workbench/fund-disclosures?${new URLSearchParams({ symbol, period, as_of: day })}`, { quiet: true, signal }),
+  syncObservationFund: (key: ObservationFundKey) => request<{ batches: number }>('/api/observation-workbench/fund-disclosures/sync', {
+    method: 'POST', body: JSON.stringify({ period: key.period, symbol: key.symbol }), quiet: true, timeoutMs: 120_000 }),
+  observationSyncPack: (pack: string, days: number) => request<{ rows: number; sessions: number; latest: string }>(
+    `/api/observation-workbench/data-packs/${encodeURIComponent(pack)}/sync`, { method: 'POST', body: JSON.stringify({ days }), quiet: true, timeoutMs: 300_000 }),
+  async observationAiDraft(body: ObservationAiRequest, signal: AbortSignal): Promise<ObservationAiResult> {
+    const response = await fetch(`${BASE}/api/observation-workbench/ai/draft`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+    })
+    if (!response.ok) {
+      const detail = await response.json().then(value => value.detail, () => undefined)
+      throw new ApiError(typeof detail === 'string' ? detail : '无法启动 AI 画图，请检查服务连接后重试。', response.status)
+    }
+    if (!response.body) throw new Error('AI 服务未返回草稿。')
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = ''
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += value
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) {
+          if (!line.trim()) continue
+          const event = JSON.parse(line)
+          switch (event.type) {
+            case 'draft': case 'clarification': case 'unsupported': return event
+            case 'error': throw new Error(event.message)
+          }
+        }
+      }
+    } finally {
+      void reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
+    throw new Error('AI 连接提前结束，请重试。')
+  },
+  observationCheck: (inputs: string[], formulas: string[], signal: AbortSignal) => request<{ formulas: ObservationFormulaCheck[] }>(
+    '/api/observation-workbench/check', { method: 'POST', body: JSON.stringify({ inputs, formulas }), signal, quiet: true },
+  ),
+  observationPreview: async (view: ObservationPreviewRequest, signal: AbortSignal) => {
+    const ctl = new AbortController()
+    const abort = () => ctl.abort()
+    if (signal.aborted) abort()
+    signal.addEventListener('abort', abort, { once: true })
+    const timeout = window.setTimeout(abort, DEFAULT_REQUEST_TIMEOUT_MS)
+    try {
+      return await request<ObservationPreview>('/api/observation-workbench/preview', {
+        method: 'POST', body: JSON.stringify(view), signal: ctl.signal, quiet: true,
+      })
+    } catch (error) {
+      if (ctl.signal.aborted && !signal.aborted) throw new ApiError('预览超时，请缩短日期范围或减少曲线。', 0)
+      throw error
+    } finally {
+      window.clearTimeout(timeout)
+      signal.removeEventListener('abort', abort)
+    }
+  },
+  observationBoards: () => request<ObservationBoardLibrary>('/api/observation-workbench/boards', { quiet: true }),
+  observationModel: () => request<{ model: string }>('/api/observation-workbench/ai/model', { quiet: true }),
+  observationEvents: (preview: ObservationPreviewRequest, condition: string, symbol: string, horizon: number, signal: AbortSignal) =>
+    request<ObservationEvents>('/api/observation-workbench/events', { method: 'POST', body: JSON.stringify({ preview, condition, symbol, horizon }), signal, quiet: true }),
+  observationInterpret: (preview: ObservationPreviewRequest, day: string, selected: string[], question: string, signal: AbortSignal, study?: NonNullable<ObservationView['studies']>[number]) =>
+    request<ObservationReport>('/api/observation-workbench/ai/interpret', { method: 'POST', body: JSON.stringify({ preview, day, selected, question, study }), signal, quiet: true }),
+  saveObservationBoards: (library: ObservationBoardLibrary) => request<ObservationBoardLibrary>(
+    '/api/observation-workbench/boards', { method: 'PUT', body: JSON.stringify(library), quiet: true },
+  ),
+  regimeObservationIndices: () => request<{ default: MarketIndexPair; indices: { symbol: string; name: string }[] }>('/api/regime/observation-indices'),
+  regimeIndexObservation: (pair: MarketIndexPair, start: string, end: string) => {
+    const params = new URLSearchParams({ ...pair, start, end })
+    return request<{ rows: ({ date: string } & Record<string, number | string | null>)[] }>(`/api/regime/index-observation?${params}`)
+  },
   regimeHistory: (start?: string, end?: string, limit?: number) => {
     const params = new URLSearchParams()
     if (start) params.set('start', start)
@@ -4286,10 +4397,12 @@ export const api = {
     symbol: string,
     ids: readonly string[],
     range?: { start?: string; end?: string },
+    timeframe?: KlinePeriod,
   ) => {
     const qs = new URLSearchParams({ symbol, ids: ids.join(',') })
     if (range?.start) qs.set('start_date', range.start)
     if (range?.end) qs.set('end_date', range.end)
+    if (timeframe) qs.set('timeframe', timeframe)
     return request<IndicatorSeriesResponse>(`/api/indicators/series?${qs.toString()}`, { quiet: true })
   },
 
@@ -5043,7 +5156,6 @@ export const api = {
     close?: number | null
     content?: string
     message?: string
-    ta_eval?: TaEval | null
   }> {
     const res = await fetch('/api/stock-analysis/analyze', {
       method: 'POST',
@@ -5864,6 +5976,7 @@ export interface PullConfig {
   last_status?: string | null
   last_message?: string | null
   last_rows?: number | null
+  run_history?: { at: string; status: string | null; trigger: string; rows: number | null; date: string | null }[]
   next_run?: string | null
   time_window_start?: string | null
   time_window_end?: string | null

@@ -551,6 +551,8 @@ class MinuteSyncPrefs(BaseModel):
 
 
 class DataProvidersIn(BaseModel):
+    observation_daily_provider: str | None = None
+    fund_disclosure_provider: str | None = None
     daily_data_provider: str | None = None
     adj_factor_provider: str | None = None
     minute_data_provider: str | None = None
@@ -654,6 +656,7 @@ def get_preferences() -> dict:
         "depth5_data_provider": preferences.get_depth5_data_provider(),
         "realtime_data_provider": preferences.get_realtime_data_provider(),
         "financial_data_provider": preferences.get_financial_provider(),
+        **preferences.observation_providers(),
         "data_source_job_timeout_s": preferences.get_data_source_job_timeout_s(),
         "data_source_long_job_timeout_s": preferences.get_data_source_long_job_timeout_s(),
         "minute_batch_compress": preferences.get_minute_batch_compress(),
@@ -750,6 +753,7 @@ def get_capability_matrix() -> dict:
             "depth5_data_provider": preferences.get_depth5_data_provider(),
             "adj_factor_provider": preferences.get_adj_factor_provider(),
             "financial_data_provider": preferences.get_financial_provider(),
+            **preferences.observation_providers(),
         },
         tickflow_tier=policy.base_tier_name(),
     )
@@ -790,6 +794,8 @@ def save_plugin_key(req: PluginKeyIn) -> dict:
                 secrets_store.save({f"{name}_api_key": previous})
             return {"ok": False, "error": "插件初始化失败，已保留原配置"}
     status = next((p for p in custom_sources.list_plugins() if p["name"] == name), None)
+    from app.services import preferences
+    preferences.initialize_observation_routes()
     return {
         "ok": True,
         "api_key_masked": secrets_store.mask(key),
@@ -823,6 +829,8 @@ def reload_data_sources() -> dict:
     """重新加载 data_sources/*.yaml。"""
     from app.data_providers import custom as custom_sources
     custom_sources.load_all()
+    from app.services import preferences
+    preferences.initialize_observation_routes()
     return list_data_sources()
 
 
@@ -976,6 +984,10 @@ def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
         if any(provider.lower() in removing for provider in updates.values()):
             raise HTTPException(400, "该插件正在等待卸载，请选择其他数据源")
         if updates:
+            from app.data_providers import observation
+            for capability, field in observation.FIELDS.items():
+                if updates.get(field) and updates[field] not in observation.plugins_for(capability):
+                    raise HTTPException(400, '请选择支持该能力且已就绪的插件')
             preferences.save(updates)
         # 与插件卸载共用写锁，避免并发请求重新引用已移除的数据源。
         request.app.state.capabilities = detect_capabilities()
@@ -987,6 +999,7 @@ def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
         "depth5_data_provider": preferences.get_depth5_data_provider(),
         "realtime_data_provider": preferences.get_realtime_data_provider(),
         "financial_data_provider": preferences.get_financial_provider(),
+        **preferences.observation_providers(),
     }
 
 
@@ -2362,69 +2375,6 @@ def api_tokens_revoke(token_id: str, request: Request) -> dict:
     if not svc.revoke_token(request.app.state.repo.store.data_dir, token_id):
         raise HTTPException(status_code=404, detail=f"Token '{token_id}' 不存在")
     return {"status": "revoked", "id": token_id}
-
-
-# ================================================================
-# 联网搜索 (DeepSeek Search/Fetch)
-# ================================================================
-
-
-class WebSearchSettingsIn(BaseModel):
-    enabled: bool = False
-    api_key: str | None = None          # None=保持原值, 空串=清除专用 key
-    daily_budget: int = 200
-    min_score: float = 1.0
-    sites: list[str] = Field(default_factory=list)
-    use_in: dict = Field(default_factory=dict)
-
-
-class WebSearchTestIn(BaseModel):
-    query: str = "A股 收盘 综述"
-
-
-@router.get("/web-search")
-def get_web_search_settings() -> dict:
-    """联网搜索配置: 当前值 + 密钥来源 + 今日用量。
-
-    前端表单完全由本接口渲染; 不返回明文 key。
-    """
-    from app.services import web_search
-
-    return web_search.status()
-
-
-@router.put("/web-search")
-def update_web_search_settings(req: WebSearchSettingsIn) -> dict:
-    """保存联网搜索配置。api_key 为 None 时保持原值, 空串表示清除专用 key。"""
-    from app.services import preferences, web_search
-
-    if req.api_key is not None:
-        key = req.api_key.strip()
-        if key:
-            secrets_store.save({"web_search_api_key": key})
-        else:
-            secrets_store.clear("web_search_api_key")
-
-    cfg = web_search.normalize_config(req.model_dump(exclude={"api_key"}))
-    preferences.save({"web_search": cfg})
-    return web_search.status()
-
-
-@router.post("/web-search/test")
-def test_web_search_settings(req: WebSearchTestIn) -> dict:
-    """按已保存配置跑一次搜索, 验证 key 与连通性。错误保留 200 包体。"""
-    from app.services import web_search
-
-    try:
-        results = web_search.search(req.query, count=3, purpose="settings_test")
-    except Exception as exc:  # noqa: BLE001 — 连通性测试: 任何异常都转为结果回报
-        return {"ok": False, "error": str(exc) or repr(exc), "error_type": type(exc).__name__}
-    return {
-        "ok": True,
-        "count": len(results),
-        "sample": [{"title": r["title"], "url": r["url"]} for r in results[:3]],
-        "usage": web_search.today_usage(),
-    }
 
 
 class ReviewWatchlistIn(BaseModel):

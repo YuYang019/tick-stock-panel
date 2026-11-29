@@ -75,6 +75,7 @@ export interface DailyChartProps {
   height?: number
   showMA?: boolean
   showInfoBar?: boolean
+  invertPriceScale?: boolean
   showMarkers?: boolean
   markerStyle?: DailyMarkerStyle
   onToggleMarkers?: () => void

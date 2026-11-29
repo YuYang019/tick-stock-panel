@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, type IndicatorItem, type KlineRow } from '@/lib/api'
-import { klineDailyQueryOptions, klineDateRange } from '@/lib/kline'
+import { api, type IndicatorItem, type KlineDailyResponse, type KlinePeriod, type KlineRow } from '@/lib/api'
+import { cnToday, klineDailyQueryOptions, klineDateRange, klinePeriodQueryOptions } from '@/lib/kline'
 import { QK } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
 import {
@@ -31,6 +31,7 @@ import {
 } from '@/components/EChartsCandlestick'
 import type { ChartRenderer, DailyMarkerStyle } from '@/lib/chart-types'
 import { CHART_LAYOUT, dailyChartHeight } from '@/lib/chart-layout'
+import { ChartPill, KlineInversionToggle } from '@/components/charts/ChartPill'
 
 const EChartsCandlestick = lazy(() => import('./EChartsCandlestick').then(m => ({ default: m.EChartsCandlestick })))
 const LightweightDaily = lazy(() => import('./charts/LightweightDaily').then(m => ({ default: m.LightweightDaily })))
@@ -67,6 +68,7 @@ function normalizeVolumeCompare(config: VolumeCompareConfig): VolumeCompareConfi
 
 interface Props {
   symbol: string
+  timeframe?: KlinePeriod
   renderer?: ChartRenderer
   height?: number
   className?: string
@@ -152,36 +154,6 @@ function buildLimitMarkers(rows: KlineRow[], includeLimitDown: boolean): ChartMa
 
 export function getDefaultRange(): { start: string; end: string } {
   return klineDateRange()
-}
-
-/** 工具栏小胶囊开关（指标与标注开关共用一套尺寸/关闭态样式，激活色由调用方给字面量）。 */
-function ChartPill({
-  active, label, activeClass, title, onClick, buttonRef, ariaProps,
-}: {
-  active: boolean
-  label: string
-  activeClass: string
-  title?: string
-  onClick: () => void
-  buttonRef?: React.Ref<HTMLButtonElement>
-  /** 覆盖默认 aria-pressed (如下拉触发器用 aria-haspopup/aria-expanded) */
-  ariaProps?: React.AriaAttributes
-}) {
-  return (
-    <button
-      ref={buttonRef}
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      title={title}
-      {...(ariaProps ?? { 'aria-pressed': active })}
-      className={`inline-flex h-5 items-center px-2 rounded text-[10px] leading-none font-mono cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
-        active ? activeClass : 'bg-elevated text-muted hover:text-secondary'
-      }`}
-    >
-      {label}
-    </button>
-  )
 }
 
 /** 主图叠加指标下拉: 逐条输出线勾选 (内置 MA/BOLL 在前, pane=main 的自定义指标在后) */
@@ -307,6 +279,7 @@ function MainIndicatorMenu({
 
 export function StockDailyKChart({
   symbol,
+  timeframe,
   renderer = 'echarts',
   height = 520,
   className,
@@ -345,6 +318,7 @@ export function StockDailyKChart({
     [layout],
   )
   const [showMarkers, setShowMarkers] = useState(true)
+  const [invertPriceScale, setInvertPriceScale] = useState(false)
   const [markerStyle, setMarkerStyle] = useState<DailyMarkerStyle>(() => {
     const saved = storage.stockDailyMarkerStyle.get('label')
     return saved === 'candle' ? 'candle' : 'label'
@@ -355,9 +329,16 @@ export function StockDailyKChart({
     normalizeVolumeCompare(storage.stockVolumeCompare.get(DEFAULT_VOLUME_COMPARE)),
   )
   const dateRange = externalDateRange ?? getDefaultRange()
+  const today = cnToday()
+  const periodRefresh = timeframe && dateRange.start <= today && today <= dateRange.end ? 60_000 : false
+  const chartLabel = timeframe === '1w' ? '周 K' : timeframe === '1mo' ? '月 K' : '日 K'
 
   // 查询配置统一来自 klineDailyQueryOptions, 与 StockPanel 信息条/邻近预取共享同一 cache key (只发一次请求)
-  const kline = useQuery({ ...klineDailyQueryOptions(symbol, dateRange, extColumns), enabled: !!symbol })
+  const kline = useQuery<KlineDailyResponse>({
+    ...(timeframe ? klinePeriodQueryOptions(symbol, timeframe, dateRange) : klineDailyQueryOptions(symbol, dateRange, extColumns)),
+    enabled: !!symbol,
+    refetchInterval: periodRefresh,
+  })
 
   const rows = useMemo(() => toOHLC(kline.data?.rows ?? []), [kline.data?.rows])
   const stockInfo = kline.data?.stock_info
@@ -394,13 +375,24 @@ export function StockDailyKChart({
   }, [layoutIds, indicatorById, layout])
 
   const series = useQuery({
-    queryKey: QK.indicators.series(symbol, visibleIds, dateRange.start, dateRange.end),
-    queryFn: () => api.indicatorSeries(symbol, visibleIds, dateRange),
+    queryKey: timeframe
+      ? QK.indicators.periodSeries(symbol, timeframe, dateRange.start, dateRange.end, visibleIds)
+      : QK.indicators.series(symbol, visibleIds, dateRange.start, dateRange.end),
+    queryFn: () => timeframe
+      ? api.indicatorSeries(symbol, visibleIds, dateRange, timeframe)
+      : api.indicatorSeries(symbol, visibleIds, dateRange),
     enabled: !!symbol && visibleIds.length > 0,
     // 勾选变化/刷新时保留上一份 (同 symbol) 叠加线, 避免闪烁; 切股不透传上一只的线
-    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === symbol ? prev : undefined),
+    placeholderData: (prev, prevQuery) => {
+      const previous = prevQuery?.queryKey
+      if (previous?.[2] !== symbol) return undefined
+      if (!timeframe) return previous[1] === 'series' ? prev : undefined
+      return previous[1] === 'period-series' && previous[3] === timeframe
+        && previous[4] === dateRange.start && previous[5] === dateRange.end ? prev : undefined
+    },
     staleTime: 30_000,
     retry: 1,
+    refetchInterval: periodRefresh,
   })
 
   const overlays = useMemo<IndicatorOverlay[]>(() => {
@@ -425,6 +417,16 @@ export function StockDailyKChart({
       .filter(([id]) => visibleIds.includes(id))
       .map(([id, msg]) => `${indicatorById.get(id)?.name ?? id}: ${msg}`)
   }, [series.data, symbol, visibleIds, indicatorById])
+
+  const shortHistoryOutputs = useMemo(() => {
+    if (!timeframe || series.data?.symbol !== symbol) return []
+    return overlays.flatMap(overlay => {
+      const entry = series.data?.indicators[overlay.id]
+      if (entry?.history_bars == null || entry.warmup_bars == null || entry.history_bars >= entry.warmup_bars) return []
+      return overlay.outputs.filter(output => output.values?.length && output.values.every(value => value == null))
+        .map(output => `${output.name}（${entry.history_bars}/${entry.warmup_bars} 根）`)
+    })
+  }, [timeframe, series.data, symbol, overlays])
 
   const toggleIndicator = useCallback((key: string) => {
     updateLayout(prev => toggleSub(prev, key))
@@ -464,8 +466,8 @@ export function StockDailyKChart({
   return (
     <div className={className} style={{ minHeight: chartHeight }}>
       {showIndicatorControls && rows.length > 0 && (
-        <div className={renderer === 'lightweight' ? 'flex min-h-10 flex-wrap items-center gap-1 border-b border-border/50 bg-elevated/20 px-3 py-1.5 xl:h-10 xl:flex-nowrap xl:py-0' : 'flex items-center gap-1.5 px-1 pb-0.5'}>
-          {renderer === 'lightweight' && <span className="mr-2 shrink-0 text-xs font-semibold text-foreground">日 K</span>}
+        <div className={renderer === 'lightweight' ? 'flex min-h-10 flex-wrap items-center gap-1 border-b border-border/50 bg-elevated/20 px-3 py-1.5 xl:h-10 xl:flex-nowrap xl:py-0' : 'flex flex-wrap items-center gap-1.5 px-1 pb-0.5'}>
+          {renderer === 'lightweight' && <span className="mr-2 shrink-0 text-xs font-semibold text-foreground">{chartLabel}</span>}
           <MainIndicatorMenu
             layout={layout}
             showMA={showMA}
@@ -524,13 +526,13 @@ export function StockDailyKChart({
                 className="h-5 rounded border border-border bg-base px-1 text-[10px] text-secondary outline-none disabled:opacity-40"
               >
                 {Array.from({ length: 20 }, (_, index) => index + 1).map(days => (
-                  <option key={days} value={days}>前{days}日均量</option>
+                  <option key={days} value={days}>前{days}{timeframe ? '根' : '日'}均量</option>
                 ))}
               </select>
             </div>
           )}
-          {/* 两个标注开关统一右对齐 */}
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <KlineInversionToggle active={invertPriceScale} onToggle={() => setInvertPriceScale(active => !active)} />
             {showMarkerToggle && showLimitMarkers && (
               <div className="flex items-center gap-1">
                 <ChartPill
@@ -574,13 +576,20 @@ export function StockDailyKChart({
         </div>
       )}
       {kline.isLoading && <div className="text-sm text-muted py-4">加载中…</div>}
-      {kline.isError && <div className="text-sm text-danger py-2">日K加载失败</div>}
+      {kline.isError && <div className="text-sm text-danger py-2">{timeframe ? `${chartLabel} 加载失败` : '日K加载失败'}</div>}
+      {timeframe && kline.isSuccess && kline.data.rows.length === 0 && (
+        <div className="text-sm text-muted py-4" role="status">所选区间暂无{chartLabel}数据</div>
+      )}
+      {rows.length > 0 && shortHistoryOutputs.length > 0 && (
+        <div className="px-3 pb-1 text-xs text-muted" role="status">历史不足 · {shortHistoryOutputs.join('；')}</div>
+      )}
       {!kline.isLoading && !kline.isError && (kline.data?.rows?.length ?? 0) > 0 && rows.length === 0 && (
         <div className="text-sm text-danger py-2">数据格式异常，请刷新页面</div>
       )}
       {rows.length > 0 && (
         <Suspense fallback={<div className="flex items-center justify-center text-xs text-muted" style={{ height }}>正在加载图表…</div>}>
         <Chart
+          key={timeframe ?? '1d'}
           data={rows}
           markers={allMarkers}
           ranges={ranges}
@@ -589,6 +598,7 @@ export function StockDailyKChart({
           showMA={showMA}
           maLines={maLines}
           showInfoBar={showInfoBar}
+          invertPriceScale={invertPriceScale}
           showMarkers={showMarkers}
           markerStyle={renderer === 'lightweight' ? markerStyle : undefined}
           stockInfo={stockInfo}

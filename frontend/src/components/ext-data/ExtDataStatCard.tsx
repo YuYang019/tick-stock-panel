@@ -1,12 +1,13 @@
 import { useRef, useState, useEffect } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Settings, Tag, Upload, Code, RefreshCw, CheckCircle2, Loader2, Pencil, ChevronDown, ChevronUp, AlertTriangle, Trash2 } from 'lucide-react'
+import { Tag, Upload, Code, RefreshCw, CheckCircle2, Loader2, Pencil, ChevronDown, ChevronUp, AlertTriangle, Trash2 } from 'lucide-react'
+import { DataProfileCard } from './DataProfileCard'
 import { api, type ExtDataConfig } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { invalidateExtDataQueries } from '@/lib/ext-data-cache'
 import { SettingsModal } from '@/components/data/SettingsModal'
-import { ExtDataPullPanel } from './ExtDataPullPanel'
+import { ExtDataPullPanel, fmtTime } from './ExtDataPullPanel'
 import { ExtDataApiPanel } from './ExtDataApiPanel'
 import { ExtConfigExportButton } from './ExtConfigTransfer'
 
@@ -101,50 +102,16 @@ export function ExtDataStatCard({ config, onDelete, deleting, onEdit }: {
 
   // 模式主色: 快照=蓝 / 时序=琥珀 (延续历史语义)。展示为三处层次而非整卡平涂:
   // 染色边框 + 顶部发光边线 + 自主色到卡底的纵向渐变 — 有色而不闹
-  const accent = config.mode === 'snapshot' ? {
-    border: 'border-blue-400/25 hover:border-blue-400/45',
-    bg: 'bg-gradient-to-b from-blue-400/[0.07] via-surface to-surface',
-    line: 'via-blue-400/60',
-  } : {
-    border: 'border-amber-400/25 hover:border-amber-400/45',
-    bg: 'bg-gradient-to-b from-amber-400/[0.07] via-surface to-surface',
-    line: 'via-amber-400/60',
-  }
-
   return (
-    <div className={`rounded-card border ${accent.border} ${accent.bg} relative flex flex-col transition-colors duration-300`}>
-      <div className={`pointer-events-none absolute inset-x-3 top-0 h-px bg-gradient-to-r from-transparent ${accent.line} to-transparent`} />
-      <div className="flex items-start justify-between gap-2 px-4 pt-4">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-medium text-foreground truncate" title={config.label}>
-            {config.label}
-          </h3>
-          <div className="flex items-center gap-1.5 mt-1.5">
-            <span className={`whitespace-nowrap text-[10px] leading-none font-medium px-1.5 py-1 rounded-md ${
-              config.mode === 'snapshot'
-                ? 'bg-blue-500/10 text-blue-400'
-                : 'bg-amber-500/10 text-amber-400'
-            }`}>
-              {config.mode === 'snapshot' ? '快照' : '时序'}
-            </span>
-            {config.mode === 'timeseries' && config.pull?.time_field && (
+    <DataProfileCard title={config.label} snapshot={config.mode === 'snapshot'} badge={config.mode === 'snapshot' ? '快照' : '时序'}
+      onSettings={() => setSettingsOpen(v => !v)} extra={config.mode === 'timeseries' && config.pull?.time_field && (
               <span
                 className="whitespace-nowrap text-[10px] leading-none font-medium px-1.5 py-1 rounded-md bg-emerald-500/10 text-emerald-500 dark:text-emerald-400"
                 title={`日内多盘 · 时间列 ${config.pull.time_field}`}
               >
                 多盘
               </span>
-            )}
-          </div>
-        </div>
-        <button
-          onClick={() => setSettingsOpen(v => !v)}
-          aria-label={`${config.label}设置`}
-          className="shrink-0 p-1.5 rounded-md hover:bg-elevated/70 transition-colors text-muted hover:text-secondary"
-        >
-          <Settings className="h-3.5 w-3.5" />
-        </button>
-      </div>
+            )}>
 
       {/* 描述固定两行: 行距由运行时实测 (见上方 descMaxH), 52px 为测量前的兜底 */}
       <div
@@ -204,7 +171,7 @@ export function ExtDataStatCard({ config, onDelete, deleting, onEdit }: {
           <span className="font-mono text-secondary/80 truncate" title={config.id}>{config.id}</span>
         </div>
         <div className="flex items-baseline justify-between gap-3">
-          <span className="text-muted shrink-0">最新</span>
+          <span className="text-muted shrink-0">最近写入日期</span>
           <span
             className="text-secondary/80 tabular-nums truncate"
             title={config.latest_sync_date ?? undefined}
@@ -212,6 +179,10 @@ export function ExtDataStatCard({ config, onDelete, deleting, onEdit }: {
             {config.latest_sync_date ?? '—'}
           </span>
         </div>
+        {config.pull && <div className="space-y-1 text-muted">
+          <p title={config.pull.last_message ?? undefined}>最近拉取：{config.pull.last_status === 'success' ? '成功' : config.pull.last_status === 'error' ? '失败' : config.pull.last_status === 'skipped' ? '跳过' : '无记录'} {fmtTime(config.pull.last_run)}</p>
+          <p>下次拉取：{config.pull.enabled ? fmtTime(config.pull.next_run) ?? '尚未安排' : '未启用'}</p>
+        </div>}
         {config.plate && (
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-muted shrink-0">盘次</span>
@@ -423,6 +394,6 @@ export function ExtDataStatCard({ config, onDelete, deleting, onEdit }: {
           </div>
         )}
       </AnimatePresence>
-    </div>
+    </DataProfileCard>
   )
 }

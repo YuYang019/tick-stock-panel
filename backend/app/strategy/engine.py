@@ -212,9 +212,6 @@ class StrategyDef:
     # 仅 minute_filter: META["daily_history_bars"] 声明需要的日线历史窗口 (0=不需要;
     # >0 时 filter_minute_history 必须接受 daily 关键字, 引擎注入 context.daily_history)
     minute_daily_bars: int = 0
-    # 情绪周期择时白名单 (market_phase 阶段 id); 空 = 不择时。选股按 T-1 阶段拦截,
-    # 回测未显式传 regime_filter 时以此为默认 (实盘与回测同一口径)
-    regime_phases: tuple[str, ...] = ()
     # 模块 SCORING 常量的因子键 (custom_factor_* 排名策略用; 策略包闭包消费)
     scoring_columns: tuple[str, ...] = ()
     # 模块 TAKE_PROFIT 常量（正收益比例, 如 0.10 = +10% 止盈）; 与 STOP_LOSS 对称,
@@ -233,25 +230,12 @@ class StrategyResult:
     scores: dict[str, float] = field(default_factory=dict)
     entry_signal_hits: list[dict] = field(default_factory=list)
     exit_signal_hits: list[dict] = field(default_factory=list)
-    # 情绪周期择时拦截原因 (策略声明 REGIME_PHASES 且 T-1 阶段不在白名单时非空)
-    regime_blocked: str | None = None
 
 
-def _parse_regime_phases(raw: object, path: Path | None) -> tuple[str, ...]:
-    """REGIME_PHASES 校验: 只接受 market_phase 已定义的阶段 id, 非法即加载失败 (fail-closed)。"""
-    if not raw:
-        return ()
-    from app.services.market_phase import PHASE_LABELS
-
-    if isinstance(raw, str) or not isinstance(raw, (list, tuple, set, frozenset)):
-        raise ValueError(f"{path}: REGIME_PHASES 必须是阶段 id 列表")
-    phases = tuple(dict.fromkeys(str(p) for p in raw))
-    unknown = [p for p in phases if p not in PHASE_LABELS]
-    if unknown:
-        raise ValueError(
-            f"{path}: REGIME_PHASES 含未知阶段 {unknown}; 可选 {sorted(PHASE_LABELS)}"
-        )
-    return phases
+class _RetiredRegimeGateError(ValueError):
+    def __init__(self, strategy_id: str) -> None:
+        super().__init__("REGIME_PHASES 已下线，请先用因子、信号或策略条件复现开仓限制，再移除该声明。")
+        self.strategy_id = strategy_id
 
 
 @dataclass
@@ -328,6 +312,8 @@ class StrategyEngine:
         candidates: dict[str, StrategyDef] = {}
         candidate_paths: dict[str, Path] = {}
         errors: list[dict] = []
+        retired: list[dict] = []
+        retired_ids: set[str] = set()
         duplicate_ids: set[str] = set()
         for d in self._strategy_dirs:
             if not d.exists():
@@ -356,6 +342,10 @@ class StrategyEngine:
                         continue
                     candidates[strategy_id] = s
                     candidate_paths[strategy_id] = f
+                except _RetiredRegimeGateError as exc:
+                    logger.warning("strategy %s requires migration: %s", f.name, exc)
+                    retired.append({"file": str(f), "error": str(exc)})
+                    retired_ids.add(exc.strategy_id)
                 except Exception as e:
                     logger.warning("load strategy %s failed: %s", f.name, e)
                     errors.append({"file": str(f), "error": str(e)})
@@ -369,6 +359,17 @@ class StrategyEngine:
             strategy = candidates[sid]
             if strategy.execution_backend != "composite" or strategy.composite is None:
                 continue
+            migration_child = next((
+                child.strategy_id for child in strategy.composite.children
+                if child.strategy_id in retired_ids and child.strategy_id not in candidates
+            ), None)
+            if migration_child is not None:
+                retired.append({
+                    "file": str(strategy.file_path) if strategy.file_path else sid,
+                    "error": f"请先迁移子策略 {migration_child!r} 的 REGIME_PHASES 声明。",
+                })
+                candidates.pop(sid)
+                continue
             error = self._validate_composite_references(sid, strategy, candidates)
             if error is not None:
                 errors.append({
@@ -378,7 +379,7 @@ class StrategyEngine:
                 candidates.pop(sid, None)
                 candidate_paths.pop(sid, None)
 
-        self._load_errors = errors
+        self._load_errors = errors + retired
         if errors and retain_previous_on_error:
             return False
 
@@ -487,6 +488,9 @@ class StrategyEngine:
                 for dependency_name in dependency_names:
                     sys.modules.pop(dependency_name, None)
                 spec.loader.exec_module(mod)
+                if getattr(mod, "REGIME_PHASES", None):
+                    metadata = dict(getattr(mod, "META", {}) or {})
+                    raise _RetiredRegimeGateError(str(metadata.get("id", path.stem)))
             except Exception:
                 if previous_module is None:
                     sys.modules.pop(spec.name, None)
@@ -659,12 +663,11 @@ class StrategyEngine:
             composite=composite_spec,
             filter_minute_history_fn=filter_minute_history_fn,
             minute_daily_bars=minute_daily_bars,
-            regime_phases=_parse_regime_phases(getattr(mod, "REGIME_PHASES", None), path),
             scoring_columns=scoring_columns,
         )
 
     def reload(self) -> None:
-        """原子热重载；任一策略失败时保留上一版注册表。"""
+        """原子热重载。旧择时声明单独停用，其他加载错误保留上一版注册表。"""
         if not self._load_all(retain_previous_on_error=True):
             details = "; ".join(
                 f"{item['file']}: {item['error']}" for item in self._load_errors
@@ -965,29 +968,6 @@ class StrategyEngine:
     # ================================================================
 
     def run(
-        self,
-        strategy_id: str,
-        context: StrategyDataContext,
-        pool: list[str] | None = None,
-        params: dict | None = None,
-        overrides: dict | None = None,
-    ) -> StrategyResult:
-        """执行策略 (含情绪周期择时), 见 _run_unfiltered。
-
-        择时只拦开仓候选: 结果行与买入信号清空并带 regime_blocked 原因;
-        卖出信号 (exit_signal_hits) 照常返回 —— 持仓离场不受情绪阶段影响。
-        """
-        result = self._run_unfiltered(strategy_id, context, pool, params, overrides)
-        reason = self.regime_block_reason(self.get(strategy_id), context.as_of)
-        if reason:
-            result.rows = []
-            result.total = 0
-            result.scores = {}
-            result.entry_signal_hits = []
-            result.regime_blocked = reason
-        return result
-
-    def _run_unfiltered(
         self,
         strategy_id: str,
         context: StrategyDataContext,
@@ -1917,36 +1897,6 @@ class StrategyEngine:
             if d.name == "custom" and d.parent.name == "strategies":
                 return d.parent.parent
         return None
-
-    def regime_block_reason(self, s: StrategyDef, as_of: date) -> str | None:
-        """情绪周期择时: as_of 之前最近一个交易日 (T-1) 的阶段不在 REGIME_PHASES 时返回原因。
-
-        与回测 build_regime_filter_mask 同口径: as_of 的开仓决策只看前一交易日收盘后
-        已确定的阶段, 不用当日 (盘中/当日收盘) 数据。阶段数据缺失时不拦截但给出原因
-        之外的放行 —— 与回测缺失日放行一致, 由数据页「市场环境」补算。
-        """
-        if not s.regime_phases:
-            return None
-        data_dir = self._user_data_dir()
-        if data_dir is None:
-            return None
-        from app.services import regime_builder
-        from app.services.market_phase import PHASE_LABELS
-
-        df = regime_builder.load_regime_history(data_dir)
-        if df.is_empty() or "phase" not in df.columns:
-            return None
-        prev = df.filter(pl.col("date") < as_of).sort("date").tail(1)
-        if prev.is_empty():
-            return None
-        phase = str(prev["phase"][0] or "")
-        if not phase or phase in s.regime_phases:
-            return None
-        allowed = "/".join(PHASE_LABELS.get(p, p) for p in s.regime_phases)
-        return (
-            f"情绪择时暂停: {prev['date'][0]} 阶段为「{PHASE_LABELS.get(phase, phase)}」, "
-            f"策略仅在 {allowed} 阶段开仓"
-        )
 
     def _inject_intraday_signal_columns(self, minute_df: pl.DataFrame) -> pl.DataFrame:
         """向当日分钟K帧注入自定义盘中信号列(csgi_, 当日条件上升沿)。

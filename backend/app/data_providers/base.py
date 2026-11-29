@@ -20,6 +20,22 @@ class ProviderRequestError(RuntimeError):
     """数据源明确请求失败; 调用方须标记失败, 不得转换成成功的空数据。"""
 
 
+class ProviderPermissionError(ProviderRequestError):
+    reason = 'permission'
+
+
+class ProviderRateLimitError(ProviderRequestError):
+    reason = 'rate_limit'
+
+
+class ProviderNoDataError(ProviderRequestError):
+    reason = 'no_data'
+
+
+class ProviderUnavailableError(ProviderRequestError):
+    reason = 'unavailable'
+
+
 @dataclass(frozen=True)
 class ProviderCapabilities:
     instruments: bool = False

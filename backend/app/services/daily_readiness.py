@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from datetime import time as dt_time
@@ -102,14 +103,20 @@ def _is_intraday_snapshot(day: date, part_dir: Path, q_max: int | None) -> bool:
 
 
 def _prev_rows(root: Path, dates: list[date], target: date) -> int | None:
-    prev = [d for d in dates if d < target]
-    if not prev:
+    index = bisect_left(dates, target)
+    if not index:
         return None
-    rows, _ = _rows_and_quote_ts(root / f"date={prev[-1].isoformat()}")
+    rows, _ = _rows_and_quote_ts(root / f"date={dates[index - 1].isoformat()}")
     return rows
 
 
-def check_ready(data_dir: Path, target: date, *, check_index: bool | None = None) -> Readiness:
+def check_ready(
+    data_dir: Path,
+    target: date,
+    *,
+    check_index: bool | None = None,
+    _dates: tuple[list[date], list[date], list[date]] | None = None,
+) -> Readiness:
     """判定 target 当日数据是否已完整落盘。只读, 不抛异常。"""
     from app.tickflow.repository import enriched_dirname
 
@@ -122,9 +129,9 @@ def check_ready(data_dir: Path, target: date, *, check_index: bool | None = None
     enriched_root = data_dir / enriched_dirname("stock")
     index_root = data_dir / "kline_index_daily"
 
-    daily_dates = _partition_dates(daily_root)
-    enriched_dates = _partition_dates(enriched_root)
-    index_dates = _partition_dates(index_root)
+    daily_dates, enriched_dates, index_dates = _dates or (
+        _partition_dates(daily_root), _partition_dates(enriched_root), _partition_dates(index_root),
+    )
 
     res = Readiness(
         target_date=target.isoformat(),
@@ -170,6 +177,23 @@ def check_ready(data_dir: Path, target: date, *, check_index: bool | None = None
 
     res.ready = not res.reasons
     return res
+
+
+def ready_stock_dates(data_dir: Path, dates: list[date]) -> list[date]:
+    from app.market_time import cn_now
+    from app.tickflow.repository import enriched_dirname
+
+    now = cn_now()
+    partitions = (
+        _partition_dates(data_dir / "kline_daily"),
+        _partition_dates(data_dir / enriched_dirname("stock")),
+        [],
+    )
+    return [
+        day for day in dates
+        if (day < now.date() or (day == now.date() and now.time() >= _TODAY_SNAPSHOT_CUTOFF))
+        and check_ready(data_dir, day, check_index=False, _dates=partitions).ready
+    ]
 
 
 # 上游探针样本: 沪深主板高流动性标的, 任一返回目标日即认为上游已发布

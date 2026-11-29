@@ -49,6 +49,7 @@ def test_dsl_group_ops_parse_and_metadata():
     assert compiled.ok and compiled.cross_sectional
     assert compiled.group_keys == frozenset({"industry"})
     assert compiled.dependencies == frozenset({"close"})  # industry 不是数据列依赖
+    assert compiled.input_windows == (("close", 0),)
     nested = compile_formula("group_zscore(ts_delta(close, 5), industry) + rank(rps_20)")
     assert nested.ok and nested.warmup_bars >= 21
     assert "rps_20" in nested.referenced_factors
@@ -99,6 +100,62 @@ def test_dsl_group_without_industry_data_is_null(monkeypatch):
     assert out[FACTOR_COLUMN].null_count() == out.height
 
 
+@pytest.mark.parametrize("operator", ["group_rank", "group_mean", "group_zscore"])
+def test_group_factors_do_not_use_membership_before_archive(monkeypatch, operator):
+    first = DAY0 + timedelta(days=2)
+    archive = _archive().with_columns(pl.lit(first).alias("as_of"))
+    monkeypatch.setattr(rs, "load_industry_archive", lambda *args: archive)
+    out = compile_formula(f"{operator}(close, industry)").frame_transform(_frame(n_days=4))
+    assert out.filter(pl.col("date") < first)[FACTOR_COLUMN].is_null().all()
+    assert out.filter(pl.col("date") == first)[FACTOR_COLUMN].is_not_null().any()
+
+
+def test_group_factor_recomputes_when_archive_changes(monkeypatch):
+    import numpy as np
+
+    from app.backtest.matrix import MatrixComputeCache, build_market_data_matrix, matrix_feature
+    from app.factors import materialize_cache
+    from app.factors.registry import unregister_factor
+    from app.factors.store import register_definition
+    from app.strategy.scoring import materialize_scoring_columns
+
+    name = "uf_test_pit_group"
+    archive = _archive()
+    monkeypatch.setattr(rs, "load_industry_archive", lambda *args: archive)
+    monkeypatch.setattr(materialize_cache, "cache_key", lambda *args: pytest.fail("industry archive missing from cache key"))
+    register_definition({"id": name, "label": name, "kind": "custom", "formula": "group_mean(close, industry)"})
+    try:
+        frame = _frame(n_days=3)
+        market = build_market_data_matrix(frame)
+        with MatrixComputeCache().activate(market):
+            assert materialize_scoring_columns(frame, [name])[name].is_not_null().any()
+            assert np.isfinite(matrix_feature(market, name)).any()
+            archive = archive.with_columns(pl.lit(DAY0 + timedelta(days=10)).alias("as_of"))
+            assert materialize_scoring_columns(frame, [name])[name].is_null().all()
+            assert np.isnan(matrix_feature(market, name)).all()
+    finally:
+        unregister_factor(name)
+
+
+@pytest.mark.parametrize("name", ["rps_ind_20", "industry_rps_60"])
+def test_retired_industry_rps_is_rejected_even_when_column_exists(name):
+    from app.backtest.matrix import build_market_data_matrix, matrix_feature
+    from app.strategy.scoring import materialize_scoring_columns, scoring_value_expr
+
+    frame = _frame(n_days=3).with_columns(pl.lit(100.0).alias(name))
+    market = build_market_data_matrix(frame, field_columns={name})
+    assert name in market.fields
+    with pytest.raises(ValueError, match="已下线"):
+        scoring_value_expr(frame.columns, name)
+    with pytest.raises(ValueError, match="已下线"):
+        materialize_scoring_columns(frame, [name])
+    with pytest.raises(ValueError, match="已下线"):
+        matrix_feature(market, name)
+    compiled = compile_formula(name)
+    assert not compiled.ok
+    assert "已下线" in compiled.errors[0].message
+
+
 # ───────────────────────────── 因子检验接入 ─────────────────────────────
 
 
@@ -114,20 +171,20 @@ class _Engine:
         )
 
 
-def test_factor_backtest_warmup_and_warnings(monkeypatch, fake_industry):
-    from app.backtest.factor import FactorBacktestService, FactorConfig
-
-    instruments = pl.DataFrame({
+def _instruments():
+    return pl.DataFrame({
         "symbol": [f"S{i:03d}" for i in range(40)], "name": ["正常"] * 40,
         "listing_date": [date(2020, 1, 1)] * 40,
     })
-    ctx = rs.RSContext(instruments=instruments, industry_archive=fake_industry)
-    monkeypatch.setattr(rs, "load_context", lambda *a, **k: ctx)
-    monkeypatch.setattr(rs, "load_industry_archive", lambda *a, **k: _archive().with_columns(
-        pl.lit(date(2025, 3, 1)).alias("as_of")))  # 首份归档晚于检验起点 → 快照偏差注记
+
+
+def test_factor_backtest_warmup_and_warnings(monkeypatch):
+    from app.backtest.factor import FactorBacktestService, FactorConfig
+
+    monkeypatch.setattr(rs, "load_instruments", lambda *args: _instruments())
     engine = _Engine(_frame())
     config = FactorConfig(
-        factor_name="rps_ind_20", symbols=None, start=date(2025, 2, 1), end=date(2025, 3, 31),
+        factor_name="rps_20", symbols=None, start=date(2025, 2, 1), end=date(2025, 3, 31),
         n_groups=3, rebalance="daily",
     )
     result = FactorBacktestService(engine).run(config)
@@ -137,13 +194,13 @@ def test_factor_backtest_warmup_and_warnings(monkeypatch, fake_industry):
     assert engine.calls[0]["start"] <= config.start - timedelta(days=120)
     long_start = FactorBacktestService(engine)._factor_load_start(config, ["rps_250"])
     assert (config.start - long_start).days >= int(251 * 1.6)
-    assert any(rs.WARN_INDUSTRY_SNAPSHOT in w for w in result.warnings)
+    assert rs.WARN_ST_NOT_PIT in result.warnings
 
 
-def test_factor_batch_item_carries_warnings(monkeypatch, fake_industry):
+def test_factor_batch_item_carries_warnings(monkeypatch):
     from app.backtest.factor import FactorBacktestService, FactorBatchConfig
 
-    monkeypatch.setattr(rs, "load_context", lambda *a, **k: rs.RSContext(industry_archive=fake_industry))
+    monkeypatch.setattr(rs, "load_instruments", lambda *args: _instruments())
     engine = _Engine(_frame())
     result = FactorBacktestService(engine).run_batch(FactorBatchConfig(
         factor_names=["rps_20", "momentum_5d"], symbols=None,

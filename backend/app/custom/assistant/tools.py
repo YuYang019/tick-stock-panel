@@ -591,30 +591,6 @@ def _get_regime(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return {"count": len(rows), "rows": rows}
 
 
-def _get_sentiment_cycle(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """当前情绪周期阶段 + 市场风格 (只读)。"""
-    from app.services import market_style, preferences, sentiment_cycle
-
-    if ctx.repo is None:
-        raise ValueError("数据仓库未就绪。")
-    cfg = preferences.get_sentiment_cycle_config()
-    style = market_style.get_style(ctx.repo, None, preferences.get_market_style_config())
-    cycle = sentiment_cycle.get_cycle(ctx.repo, None, cfg, style=(style or {}).get("style"))
-    if cycle is None and style is None:
-        return {"available": False, "note": "enriched 历史数据不足, 请先同步日 K。"}
-    sectors = sentiment_cycle.get_sector_cycles(ctx.repo, None, cfg)
-    return {
-        "available": True,
-        "cycle": cycle,
-        "style": style,
-        "sectors": [
-            {"name": name, **{k: v for k, v in st.items() if k != "history"}}
-            for name, st in list(sectors.items())[:15]
-        ],
-        "note": "阶段与风格为规则层判定; 回答时须以这些标签为准, 不得自行改写阶段。",
-    }
-
-
 def _get_abnormal(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     from app.services.abnormal_moves import build_intraday, build_overview
 
@@ -1457,7 +1433,6 @@ _LOCAL_TOOLS: dict[str, Callable[[dict[str, Any], ToolContext], Any]] = {
     "get_sector_rotation": _get_sector_rotation,
     "get_regime": _get_regime,
     "get_abnormal": _get_abnormal,
-    "get_sentiment_cycle": _get_sentiment_cycle,
     "get_lots": _get_lots,
     "list_signals": _list_signals,
     "run_strategy": _run_strategy,
@@ -1563,13 +1538,6 @@ def _local_tool_schemas() -> list[dict[str, Any]]:
             "get_regime",
             "市场环境(regime)时序: 最近 N 日的强弱状态、情绪分、连板高度、晋级率/封板率与情绪周期阶段。",
             {"days": {"type": "integer", "description": "最近 N 个交易日 (1-120, 默认 30)"}},
-            [],
-        ),
-        _schema(
-            "get_sentiment_cycle",
-            "查询当前 A 股情绪周期 (冰点/修复/发酵/高潮/分歧/退潮) 与市场风格 (题材主导/机构主导/普涨/普跌/切换中), "
-            "含判定依据、近 20 日阶段轨迹、极致效应预警, 以及当日领涨概念板块各自的板块周期阶段。",
-            {},
             [],
         ),
         _schema(
@@ -1819,10 +1787,6 @@ def summarize_tool_result(name: str, payload: dict[str, Any]) -> str:
         rows = result.get(key)
         return len(rows) if isinstance(rows, list) else int(result.get("count") or 0)
 
-    if name == "get_sentiment_cycle":
-        cycle = result.get("cycle") or {}
-        style = result.get("style") or {}
-        return f"情绪周期: {cycle.get('phase', '—')} · 风格: {style.get('style', '—')}"
     if name in {"web_search", "web_fetch"}:
         if name == "web_search":
             return f"检索到 {_count('results')} 条网页结果"

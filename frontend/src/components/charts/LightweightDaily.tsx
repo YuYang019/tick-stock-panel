@@ -4,8 +4,10 @@ import type { ChartMarker, DailyChartProps, OHLC } from '@/lib/chart-types'
 import { SUB_CHART_META, volMaN, volumeRatioAt } from '@/lib/chart-indicators'
 import { CHART_COLORS as C, lineData, validDailyRows, type PlotSeries } from '@/lib/lightweight-model'
 import { fmtVolume, fmtPct, pricePrecision } from '@/lib/format'
+import { alignOverlay, lineWidth, type IndicatorOverlay } from '@/lib/indicatorOverlay'
 import { CHART_LAYOUT, plotPaneHeights } from '@/lib/chart-layout'
-import { useTheme, type Theme } from '@/lib/theme'
+import { DEFAULT_MA_LINES, MA_OUTPUTS, type MaKey } from '@/lib/chartLayout'
+import { useChartTheme, useTheme, type Theme } from '@/lib/theme'
 import { FinancialPlot } from './FinancialPlot'
 import type { AnnotationData } from './ChartAnnotations'
 
@@ -22,10 +24,14 @@ const LINE_COLORS = {
   orange: { dark: '#F97316', light: '#C2410C' },
   pink: { dark: '#D58BDD', light: '#A21CAF' },
   cyan: { dark: '#22D3EE', light: '#0E7490' },
+  emerald: { dark: '#10B981', light: '#047857' },
+  magenta: { dark: '#EC4899', light: '#BE185D' },
   up: { dark: C.up, light: C.up },
   down: { dark: C.down, light: '#15803D' },
 } as const
-const maFields = [['ma5', 'gray'], ['ma10', 'blue'], ['ma20', 'orange'], ['ma60', 'purple']] as const
+const MA_COLORS: Record<MaKey, keyof typeof LINE_COLORS> = {
+  ma5: 'gray', ma10: 'blue', ma20: 'orange', ma30: 'emerald', ma60: 'purple', ma120: 'magenta',
+}
 const bollFields = [['boll_upper', '上轨', 'pink'], ['ma20', '中轨', 'orange'], ['boll_lower', '下轨', 'cyan']] as const
 
 const price = (v: number | null | undefined, digits = 2) => v != null && Number.isFinite(v)
@@ -48,12 +54,16 @@ const eventTextColor = (event: EventMarker, row: OHLC, theme: Theme) => event.ev
   ? EVENT_COLORS.limit_down_recovery[row.close > row.open ? 'bullLabel' : 'label'][theme]
   : event.event === 'limit_down' ? EVENT_COLORS.limit_down.label[theme] : eventBodyColor(event, row, theme)
 
-export function LightweightDaily({ data, assetType, symbol = '', height = 480, activeIndicators = [], showMA = true, showInfoBar = true,
-  markers = [], ranges, priceLines, showMarkers = true, markerStyle = 'label', volumeCompare = { enabled: true, days: 1 }, addedDate,
-  linkedPrice, onDateClick, onPriceDoubleClick, visibleBars, stockInfo }: DailyChartProps) {
+type Props = DailyChartProps & { maLines?: readonly MaKey[]; overlays?: readonly IndicatorOverlay[] }
+const EMPTY_MARKERS: ChartMarker[] = []
+
+export function LightweightDaily({ data, assetType, symbol = '', height = 480, activeIndicators = [], showMA = true, showInfoBar = true, invertPriceScale,
+  markers = EMPTY_MARKERS, ranges, priceLines, showMarkers = true, markerStyle = 'label', volumeCompare = { enabled: true, days: 1 }, addedDate,
+  linkedPrice, onDateClick, onPriceDoubleClick, visibleBars, stockInfo, maLines = DEFAULT_MA_LINES, overlays }: Props) {
   const rows = useMemo(() => validDailyRows(data), [data])
   const precision = pricePrecision(assetType)
   const theme = useTheme()
+  const themeText = useChartTheme().text
   const color = (key: keyof typeof LINE_COLORS) => LINE_COLORS[key][theme]
   const volumeMAs = useMemo(() => ({ 5: volMaN(rows, 5), 10: volMaN(rows, 10) }), [rows])
   const scope = `${symbol}:${rows[0]?.date ?? ''}:${ranges?.map(range => `${range.start}:${range.end}`).join(';') ?? ''}`
@@ -71,6 +81,17 @@ export function LightweightDaily({ data, assetType, symbol = '', height = 480, a
   }, [markers])
   const currentEvent = showMarkers && markerStyle === 'candle' && current ? events.get(current.date) : undefined
   const selected = useMemo(() => activeIndicators.filter(key => SUB_CHART_META.some(d => d.key === key)), [activeIndicators])
+  const visibleMA = useMemo(() => showMA ? MA_OUTPUTS.filter(({ key }) => maLines.includes(key)) : [], [showMA, maLines])
+  const mainLines = useMemo(() => {
+    const dates = rows.map(row => row.date)
+    let paletteStart = 0
+    return (overlays ?? []).flatMap(overlay => {
+      if (overlay.pane !== 'main') return []
+      const aligned = alignOverlay(overlay, dates, theme, themeText, paletteStart)
+      paletteStart += aligned.length
+      return aligned.filter(output => output.kind === 'line')
+    })
+  }, [overlays, rows, theme, themeText])
   const model = useMemo(() => {
     const series: PlotSeries[] = [{ id: 'price', type: 'Candlestick', pane: 0, data: rows.map(r => {
       const event = showMarkers && markerStyle === 'candle' ? events.get(r.date) : undefined
@@ -82,8 +103,18 @@ export function LightweightDaily({ data, assetType, symbol = '', height = 480, a
       options: Pick<PlotSeries, 'range' | 'precision' | 'priceFormat'> = {}) => {
       series.push({ id, type: 'Line', pane, data: values, color, ...options })
     }
-    if (showMA) for (const [key, token] of maFields) addLine(key, lineData(rows, key), color(token))
+    for (const { key } of visibleMA) addLine(key, lineData(rows, key), color(MA_COLORS[key]))
     if (activeIndicators.includes('boll')) for (const [key, , token] of bollFields) addLine(`boll:${key}`, lineData(rows, key), color(token))
+    for (const output of mainLines) {
+      series.push({
+        id: `indicator:${output.overlayId}:${output.key}`, type: 'Line', pane: 0, color: output.color,
+        lineWidth: lineWidth(output.thick) as PlotSeries['lineWidth'],
+        data: rows.map((row, index) => {
+          const value = output.values[index]
+          return value == null ? { time: row.date } : { time: row.date, value }
+        }),
+      })
+    }
     selected.forEach((key, offset) => {
       const pane = offset + 1
       if (key === 'vol') {
@@ -104,7 +135,7 @@ export function LightweightDaily({ data, assetType, symbol = '', height = 480, a
       }
     })
     return series
-  }, [rows, showMA, selected, activeIndicators, events, markerStyle, showMarkers, theme, volumeMAs])
+  }, [rows, visibleMA, selected, activeIndicators, events, markerStyle, showMarkers, theme, volumeMAs, mainLines])
   const plotHeight = Math.max(260, height - (showInfoBar ? CHART_LAYOUT.readout : 0))
   const paneHeights = useMemo(() => plotPaneHeights(plotHeight, selected.length), [plotHeight, selected.length])
   const chartMarkers = useMemo<SeriesMarker<Time>[]>(() => showMarkers ? markers
@@ -165,15 +196,18 @@ export function LightweightDaily({ data, assetType, symbol = '', height = 480, a
         {turnover != null && <span className="text-muted">换手 {fmtPct(turnover)}</span>}
       </div>
       <div className="mt-1 flex min-h-4 flex-wrap gap-x-4 gap-y-1 text-[10px]">
-        {showMA && maFields.map(([field, token]) => <span key={field} style={{ color: color(token) }}>{field.toUpperCase()} {price(current?.[field], precision)}</span>)}
+        {visibleMA.map(({ key, label }) => <span key={key} style={{ color: color(MA_COLORS[key]) }}>{label} {price(current?.[key], precision)}</span>)}
         {activeIndicators.includes('boll') && <span className="inline-flex flex-wrap gap-x-3" aria-label="BOLL 读数">
           <span className="text-muted">BOLL</span>
           {bollFields.map(([field, label, token]) => <span key={field} style={{ color: color(token) }}>{`${label} ${price(current?.[field], precision)}`}</span>)}
         </span>}
+        {mainLines.map(output => <span key={`${output.overlayId}:${output.key}`} style={{ color: output.color }}>
+          {output.name} {price(output.values[i], precision)}
+        </span>)}
         {index >= 0 && previous && <span className="text-secondary">至今 <span style={{ color: rows.at(-1)!.close >= previous.close ? C.up : C.down }}>{fmtPct(rows.at(-1)!.close / previous.close - 1)}</span> · 周期 {rows.length - index}</span>}
       </div>
     </div>}
-    <FinancialPlot scope={scope} series={model} height={plotHeight} paneHeights={paneHeights} pricePrecision={precision}
+    <FinancialPlot scope={scope} series={model} height={plotHeight} paneHeights={paneHeights} pricePrecision={precision} invertPriceScale={invertPriceScale}
       markers={chartMarkers} annotations={annotations} volumeLabels={volumeLabels} paneTitles={paneTitles} paneReadouts={paneReadouts}
       linkedPrice={linkedPrice} visibleBars={visibleBars} currentPrice={rows.at(-1)?.close}
       onHover={time => setHover(time ? { scope, time } : null)} onSelect={onDateClick} onPriceDoubleClick={onPriceDoubleClick} />

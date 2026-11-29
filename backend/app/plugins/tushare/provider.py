@@ -49,6 +49,7 @@ import polars as pl
 
 from app.data_providers.normalizer import DAILY_COLS, normalize_daily
 from app.plugins.tushare import client as tushare_client
+from app.plugins.tushare import observations
 from app.plugins.tushare.client import (
     TushareAuthError,
     TushareClient,
@@ -195,7 +196,11 @@ class _TushareConfig:
     @property
     def datasets(self) -> dict:
         self._owner._maybe_schedule_probe()
-        return self._owner._datasets
+        return self.cached_datasets
+
+    @property
+    def cached_datasets(self) -> dict:
+        return {**self._owner._datasets, 'observation_daily': None, 'fund_disclosure': None}
 
 
 class TushareProvider:
@@ -203,6 +208,14 @@ class TushareProvider:
 
     name = "tushare"
     builtin = True
+
+    observation_packs = tuple(observations.READERS)
+
+    def get_fund_disclosure(self, symbol, period):
+        return observations.fund_disclosure(self._get_client(), symbol, period)
+
+    def get_observation_daily(self, pack, start, end):
+        return observations.read(self._get_client(), pack, start, end)
 
     def __init__(self, client: TushareClient | None = None, *, auto_probe: bool = True) -> None:
         """client 可注入(测试); auto_probe=False 时只用缓存, 不自动起后台探测。不发任何请求。"""
@@ -641,8 +654,13 @@ class TushareProvider:
             d for d in (datetime.strptime(str(x), "%Y%m%d").date() for x in cal["cal_date"] if x)
         }
 
+    def get_observation_calendar(self, start: date, end: date) -> set[date]:
+        return observations.calendar(self._get_client(), start, end)
+
     # ---- 测试(设置页试拉) ----
     def test_dataset(self, dataset: str, symbols: list[str] | None = None) -> dict:
+        if dataset in ('observation_daily', 'fund_disclosure'):
+            return {'provider': self.name, 'dataset': dataset, 'rows': 0, 'error': '请在数据页选择具体观测项并检查缺口'}
         if dataset not in self.config.datasets:
             return {
                 "provider": self.name, "dataset": dataset, "rows": 0,

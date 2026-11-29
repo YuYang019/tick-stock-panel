@@ -32,12 +32,20 @@ _HEAVY_MIN_AVAILABLE_BYTES = _env_int("TICK_HEAVY_MIN_AVAILABLE_BYTES", 1024**3)
 _MEMORY_POLL_S = 5.0
 
 
-def _memory_admission_ok() -> bool:
+def memory_admission_block() -> str | None:
     if _HEAVY_MIN_AVAILABLE_BYTES <= 0:
-        return True
+        return None
     from app.services.memory_budget import memory_budget
 
-    return memory_budget().available_bytes >= _HEAVY_MIN_AVAILABLE_BYTES
+    available = memory_budget().available_bytes
+    if available >= _HEAVY_MIN_AVAILABLE_BYTES:
+        return None
+    return (f"可用内存不足（当前 {available / 1024**2:.0f} MiB，至少需要 "
+            f"{_HEAVY_MIN_AVAILABLE_BYTES / 1024**2:.0f} MiB），释放内存后可继续检查")
+
+
+def _memory_admission_ok() -> bool:
+    return memory_admission_block() is None
 
 
 class HeavyJobLimitTimeoutError(TimeoutError):

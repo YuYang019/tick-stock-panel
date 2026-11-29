@@ -24,6 +24,7 @@ usable 契约: 每个能力额外给出 usable = 生效源当前能否真正提�
 from __future__ import annotations
 
 from app.data_providers import custom as custom_sources
+from app.data_providers import observation
 
 CAPABILITY_REGISTRY: list[dict] = [
     {
@@ -87,6 +88,10 @@ CAPABILITY_REGISTRY: list[dict] = [
         # (插件实现 get_intraday_batch / 可选 get_intraday_latest, YAML 仅修复轮)
     },
 ]
+CAPABILITY_REGISTRY.extend([
+    dict(id=observation.DAILY, label='市场观测（日频）', desc='融资、估值等市场日包', field=observation.FIELDS[observation.DAILY], default='', tf_tier=None),
+    dict(id=observation.FUND, label='基金季报', desc='季度持仓与基金净资产', field=observation.FIELDS[observation.FUND], default='', tf_tier=None),
+])
 
 _TICKFLOW_CANDIDATE = {
     "name": "tickflow",
@@ -120,12 +125,14 @@ def _declared_sources() -> list[dict]:
             "available": bool(plugin.get("available")),
             "status": str(plugin.get("status") or ""),
             "kind": "plugin",
+            "observation_packs": plugin.get('observation_packs', []),
+            "issues": plugin.get('capability_issues', {}),
         })
     for source in custom_sources.list_sources():
         rows.append({
             "name": source["name"],
             "display": source.get("display_name") or source["name"],
-            "datasets": set(source.get("datasets") or []),
+            "datasets": set(source.get("datasets") or []) - observation.FIELDS.keys(),
             # 自定义源注册即已通过加载校验, 视为可用
             "available": True,
             "status": "ok",
@@ -163,7 +170,7 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
     for cap in CAPABILITY_REGISTRY:
         # field=None → 不可路由能力 (仅 TickFlow 提供, 无路由偏好), 生效源恒为默认
         effective = current.get(cap["field"], cap["default"]) if cap["field"] else cap["default"]
-        tf_available = tier_rank >= _TIER_RANK[cap["tf_tier"]]
+        tf_available = cap['tf_tier'] is not None and tier_rank >= _TIER_RANK[cap["tf_tier"]]
         candidates: list[dict] = []
         pending: list[dict] = []
         if tf_available:
@@ -179,7 +186,11 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
                 "status": s["status"],
                 "note": None if s["available"] else (s["status"] or "不可用"),
             }
-            (candidates if s["available"] else pending).append(entry)
+            if cap['id'] == observation.DAILY:
+                entry['observation_packs'] = s['observation_packs']
+            if issue := s.get('issues', {}).get(cap['id']):
+                entry.update(available=False, note=issue, status=issue)
+            (candidates if entry["available"] else pending).append(entry)
         usable = any(c["name"] == effective for c in candidates)
         capabilities.append({
             "id": cap["id"],
@@ -224,6 +235,7 @@ def _current_routing() -> dict[str, str]:
         "depth5_data_provider": preferences.get_depth5_data_provider(),
         "adj_factor_provider": preferences.get_adj_factor_provider(),
         "financial_data_provider": preferences.get_financial_provider(),
+        **preferences.observation_providers(),
     }
 
 
@@ -237,30 +249,19 @@ def resolve_capability_sources(tickflow_tier: str = "none") -> list[dict]:
 
     返回 [{id, label, field, source, source_display, usable, tf_available}]。
     """
-    tier_rank = _TIER_RANK.get(_tier_base(tickflow_tier), -1)
-    sources = _declared_sources()
-    current = _current_routing()
-
     rows: list[dict] = []
-    for cap in CAPABILITY_REGISTRY:
+    for cap in build_capability_matrix(_current_routing(), tickflow_tier)['capabilities']:
         field = cap.get("field")
         if not field:
             continue
-        effective = current.get(field, cap["default"])
-        tf_available = tier_rank >= _TIER_RANK[cap["tf_tier"]]
-        provider_names = {"tickflow"} if tf_available else set()
-        provider_names |= {
-            s["name"] for s in sources
-            if cap["id"] in s["datasets"] and s["available"]
-        }
         rows.append({
             "id": cap["id"],
             "label": cap["label"],
             "field": field,
-            "source": effective,
-            "source_display": _display_of(sources, effective),
-            "usable": effective in provider_names,
-            "tf_available": tf_available,
+            "source": cap['effective'],
+            "source_display": cap['effective_display'],
+            "usable": cap['usable'],
+            "tf_available": cap['tf_available'],
         })
     return rows
 

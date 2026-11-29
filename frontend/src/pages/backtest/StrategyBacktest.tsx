@@ -12,6 +12,7 @@ import {
   type StrategyParamDef,
   type ScoringDirection,
   type CustomSignalCondition,
+  type MarketMetricCondition, type MarketIndexPair,
   REGIME_STATE_LABELS,
   REGIME_STATE_COLORS,
 } from '@/lib/api'
@@ -38,6 +39,7 @@ import { StrategyNavChart } from './charts/StrategyNavChart'
 import { ReturnDistributionChart } from './charts/ReturnDistributionChart'
 import { TradeKlineModal, type TradeNavSource } from './components/TradeKlineModal'
 import { PicksSymbolKlineModal } from './components/PicksSymbolKlineModal'
+import { MarketIndexPicker, useMarketIndexChoices } from '@/components/MarketIndexPicker'
 import { SignalTriggerActions } from '@/components/signals/SignalTriggerActions'
 import { ConditionEditor } from '@/components/signals/ConditionEditor'
 import { WatchlistGroupMenu } from '@/components/WatchlistAddMenu'
@@ -1012,6 +1014,17 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
   // 市场环境过滤(空=不过滤)
   const [regimeStates, setRegimeStates] = useState<string[]>(saved?.regimeStates ?? [])
   const [regimeMinScore, setRegimeMinScore] = useState<number | ''>(saved?.regimeMinScore ?? '')
+  const [marketConditions, setMarketConditions] = useState<MarketMetricCondition[]>(saved?.marketConditions ?? [])
+  const marketMetricsQuery = useQuery({
+    queryKey: QK.regimeMetrics, queryFn: () => api.regimeMetrics(), staleTime: Infinity,
+  })
+  const marketMetrics = marketMetricsQuery.data?.metrics ?? []
+  const [selectedMarketPair, setSelectedMarketPair] = useState<MarketIndexPair>()
+  const indexChoices = useMarketIndexChoices(marketMetrics.some(metric => metric.index_scoped))
+  const marketPair = selectedMarketPair ?? indexChoices.data?.default
+  const hasActiveScope = (condition: MarketMetricCondition) => condition.index_symbol == null || (
+    condition.index_symbol === marketPair?.index_symbol && condition.benchmark_symbol === marketPair?.benchmark_symbol
+  )
   const [settingsOpen, setSettingsOpen] = useState(false)
   // 分钟K成交价细化: 不改变信号日或成交日, 依赖分钟K批量数据
   const { data: caps } = useCapabilities()
@@ -1072,9 +1085,11 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
     if (rf && typeof rf === 'object' && !Array.isArray(rf)) {
       setRegimeStates(Array.isArray(rf.states) ? rf.states.map(String) : [])
       setRegimeMinScore(rf.min_score != null ? Number(rf.min_score) : '')
+      setMarketConditions(Array.isArray(rf.market_conditions) ? rf.market_conditions : [])
     } else {
       setRegimeStates([])
       setRegimeMinScore('')
+      setMarketConditions([])
     }
     toast(`已载入「${loadCandidate.name}」配置，可直接复测`, 'success')
     onLoadConsumed?.()
@@ -1244,6 +1259,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
         minuteFill: isMinuteStrategy ? false : highGranularity,
         regimeStates,
         regimeMinScore,
+        marketConditions,
         params: strategyParams,
         overrides,
         strategyConfigSignature: strategyDetail.data
@@ -1256,6 +1272,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
 
   const handleRun = (force = false) => {
     if (!selectedStrategy || backtestDataUnavailable) return
+    const activeMarketConditions = !isMinuteStrategy ? marketConditions : []
     const requestOverrides = detail
       ? normalizeStrategyOverrides(detail, overrides)
       : overrides
@@ -1283,10 +1300,11 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
       mode: simMode,
       holding_days: Number(holdingDays) || 5,
       minute_fill: isMinuteStrategy ? false : highGranularity,
-      regime_filter: regimeStates.length > 0 || regimeMinScore !== ''
+      regime_filter: regimeStates.length > 0 || regimeMinScore !== '' || activeMarketConditions.length > 0
         ? {
             ...(regimeStates.length > 0 ? { states: regimeStates } : {}),
             ...(regimeMinScore !== '' ? { min_score: Number(regimeMinScore) } : {}),
+            ...(activeMarketConditions.length > 0 ? { market_conditions: activeMarketConditions } : {}),
           }
         : null,
       force,
@@ -1302,6 +1320,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
       return m?.[1] ?? start
     }
     if (msg.includes('市场环境数据为空')) return start
+    if (msg.includes('市场宽度数据覆盖不完整')) return msg.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? start
     return null
   }, [backtestTask?.error, result?.error, start])
 
@@ -1656,6 +1675,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
   const resultRegimeFilter = result?.config?.regime_filter as {
     states?: string[]
     min_score?: number
+    market_conditions?: MarketMetricCondition[]
   } | null | undefined
   const resultRegimeSummary = resultRegimeFilter
     ? [
@@ -1663,6 +1683,11 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
           ? resultRegimeFilter.states.map(state => REGIME_STATE_LABELS[state as keyof typeof REGIME_STATE_LABELS] ?? state).join('/')
           : null,
         resultRegimeFilter.min_score != null ? `最低 ${resultRegimeFilter.min_score} 分` : null,
+        ...((resultRegimeFilter.market_conditions ?? []).map(condition => {
+          const metric = marketMetrics.find(item => item.id === condition.metric_id)
+          const scope = condition.index_symbol ? `（${condition.index_symbol} / ${condition.benchmark_symbol}）` : ''
+          return `${metric?.label ?? condition.metric_id}${scope} ${condition.op} ${condition.threshold}${metric?.unit ?? ''}`
+        })),
       ].filter(Boolean).join(' · ')
     : ''
   const selectionStats = result?.stats?.selection as Record<string, number | boolean> | undefined
@@ -2277,11 +2302,54 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed }: {
                 </button>
               )
             })}
-            {(regimeStates.length > 0 || regimeMinScore !== '') && (
-              <button onClick={() => { setRegimeStates([]); setRegimeMinScore('') }}
+            {(regimeStates.length > 0 || regimeMinScore !== '' || marketConditions.length > 0) && (
+              <button onClick={() => { setRegimeStates([]); setRegimeMinScore(''); setMarketConditions([]) }}
                 className="text-[10px] text-muted hover:text-danger px-1">清除</button>
             )}
           </div>
+          {!isMinuteStrategy && <>
+            <div className="text-[11px] text-muted">
+              市场观察仅过滤开仓 · {entryFill === 'open_t+1' ? '次日开盘使用信号日收盘指标' : '当日收盘使用前一交易日指标'}
+            </div>
+            {marketMetricsQuery.isError && <button type="button" onClick={() => marketMetricsQuery.refetch()} className="text-xs text-danger">市场指标加载失败，重试</button>}
+            {marketMetrics.some(metric => metric.index_scoped) && <>
+              <MarketIndexPicker pair={marketPair} onChange={setSelectedMarketPair} choices={indexChoices} />
+              <p className="text-[11px] text-muted">指数条件按填写阈值时的指数与基准保存。多个条件同时生效。</p>
+            </>}
+            <div className="flex flex-wrap gap-2">
+              {marketMetrics.map(({ id, label, op, unit, description, index_scoped: indexScoped, legacy }) => {
+                const activeCondition = marketConditions.find(item => item.metric_id === id && hasActiveScope(item))
+                if (!op || (!activeCondition && (legacy || id === 'breadth_trin'))) return null
+                return (
+                <label key={id} title={description} className="flex items-center gap-1 text-[11px] text-secondary">
+                  {label} {op === '>=' ? '≥' : '≤'}
+                  <input type="number" step="any" aria-label={`${label}${op === '>=' ? '下限' : '上限'}`}
+                    value={activeCondition?.threshold ?? ''} placeholder="不限" disabled={indexScoped && !marketPair}
+                    onChange={event => {
+                      const value = event.target.value
+                      const threshold = event.target.valueAsNumber
+                      setMarketConditions(previous => {
+                        const rest = previous.filter(item => item.metric_id !== id || !hasActiveScope(item))
+                        if (!value || !Number.isFinite(threshold)) return rest
+                        if (indexScoped && !marketPair) return previous
+                        return [...rest, { metric_id: id, op, threshold, ...(indexScoped ? marketPair : {}) }]
+                      })
+                    }}
+                    className="h-6 w-20 rounded border border-border bg-base px-1 text-foreground" />
+                  {unit}
+                </label>
+                )
+              })}
+              {marketConditions.filter(condition => !hasActiveScope(condition)).map(condition => (
+                <button type="button" key={`${condition.metric_id}/${condition.index_symbol}/${condition.benchmark_symbol}`}
+                  className="rounded border border-border px-2 text-[11px] text-secondary hover:text-danger"
+                  onClick={() => setMarketConditions(previous => previous.filter(item => item !== condition))}>
+                  {marketMetrics.find(metric => metric.id === condition.metric_id)?.label ?? condition.metric_id}
+                  {' '}{condition.index_symbol} / {condition.benchmark_symbol} {condition.op} {condition.threshold} · 移除
+                </button>
+              ))}
+            </div>
+          </>}
         </div>
 
         {result?.error && (

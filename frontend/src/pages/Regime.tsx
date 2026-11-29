@@ -652,6 +652,8 @@ export function Regime() {
       toast(r.computed > 0 ? `重算完成 · 新增 ${r.computed} 天` : '重算完成 · 数据已是最新', 'success')
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['regime-history'] }),
+        qc.invalidateQueries({ queryKey: QK.regimeIndexObservationPrefix }),
+        qc.invalidateQueries({ queryKey: QK.observationPreviewPrefix }),
         qc.invalidateQueries({ queryKey: ['regime-states'] }),
         qc.invalidateQueries({ queryKey: ['regime-latest'] }),
         qc.invalidateQueries({ queryKey: ['regime-phases'] }),
@@ -1124,6 +1126,10 @@ export function Regime() {
             </section>
           </div>
         )}
+
+        <a href="/observation-workbench" className="inline-flex min-h-9 items-center gap-1.5 text-xs text-accent hover:underline">
+          <Activity className="h-4 w-4" aria-hidden="true" />打开观测工作台
+        </a>
 
         {calendarMonths.length > 0 && (
           <section className={cardCls}>

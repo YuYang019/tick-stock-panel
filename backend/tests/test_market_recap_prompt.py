@@ -107,6 +107,35 @@ async def test_stream_passes_custom_prompt_to_llm(monkeypatch, tmp_path):
     assert captured[-1][0]["content"].endswith(_SYSTEM_PROMPT)
 
 
+@pytest.mark.parametrize("prefetched", [False, True])
+async def test_stream_keeps_news_sources_with_or_without_prefetch(monkeypatch, tmp_path, prefetched):
+    from app.services import market_recap
+
+    news = [{"title": "收盘快讯", "url": "https://example.com/market"}]
+    monkeypatch.setattr(market_recap, "build_market_overview", lambda *args: {"as_of": "2026-10-21"})
+    monkeypatch.setattr("app.services.dragon_tiger.build_recap_context", lambda data_dir: "")
+    monkeypatch.setattr("app.services.auction_benchmark.build_recap_context", lambda data_dir: "")
+    monkeypatch.setattr(preferences, "get_review_watchlist", lambda: {"enabled": False})
+
+    async def collect_news(*args):
+        assert not prefetched
+        return news
+
+    async def stream_text(messages, **kwargs):
+        assert "1. 收盘快讯" in messages[1]["content"]
+        yield "市场正文 [1]"
+
+    monkeypatch.setattr("app.services.recap_news.collect_recap_news", collect_news)
+    monkeypatch.setattr("app.services.ai_provider.stream_ai_text", stream_text)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    events = [json.loads(event) async for event in market_recap.recap_market_stream(
+        repo, news=news if prefetched else None,
+    )]
+    assert [event["type"] for event in events] == ["meta", "delta", "delta", "done"]
+    assert "cycle_phase" not in events[0]
+    assert "1. [收盘快讯](https://example.com/market)" in events[2]["content"]
+
+
 # ---------------------------------------------------------------- API 端点
 def _client() -> TestClient:
     from app.api.settings import router

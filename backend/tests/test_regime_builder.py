@@ -262,7 +262,8 @@ def test_run_regime_batch_aggregates_fallback_per_batch(tmp_path, monkeypatch):
     assert result["up_count"].to_list() == [0, 0, 0, 0]
     assert result["down_count"].to_list() == [1, 1, 1, 1]
     assert result["limit_up"].sum() == 0
-    assert_frame_equal(result.sort("date"), expected.sort("date"))
+    assert_frame_equal(result.select(expected.columns).sort("date"), expected.sort("date"))
+    assert result["breadth_sample_count"].null_count() == len(target_dates)
 
 
 # ───────────────────────── 持久化(upsert) ─────────────────────────

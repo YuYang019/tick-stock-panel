@@ -45,11 +45,24 @@ async function click(label: string) {
   await act(async () => button!.click())
 }
 
+function mockAiTest(fetcher: (url: string, init?: RequestInit) => Promise<Response>) {
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url === '/api/settings/web-search') {
+      return Promise.resolve(Response.json({
+        config: { enabled: false, daily_budget: 200, min_score: 1, sites: [], use_in: {} },
+        key: { configured: false, source: '', masked: '', can_reuse_ai_key: false },
+        usage: { calls: 0, cached: 0, budget: 200 },
+      }))
+    }
+    return fetcher(url, init)
+  })
+}
+
 it('both test buttons show the complete routing error and clear it after a successful retry', async () => {
   const fetcher = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Method Not Allowed' }), { status: 405 }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, model: 'codex_cli', response: 'OK' })))
-  vi.stubGlobal('fetch', fetcher)
+  mockAiTest(fetcher)
   await setup()
   await click('测试连接')
   expect(host.querySelector('[role=alert]')?.textContent).toContain('前后端版本一致')
@@ -67,7 +80,7 @@ it('both test buttons show the complete routing error and clear it after a succe
 
 it('shows the full CLI login guidance without replacing it with a deployment error', async () => {
   const error = 'Codex CLI 调用失败: 401 Unauthorized\n请执行 codex login'
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error }))))
+  mockAiTest(vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error }))))
   await setup()
   await click('测试')
   expect(host.querySelector('[role=alert]')?.textContent).toBe(error)

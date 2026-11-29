@@ -90,6 +90,7 @@ def src_env(tmp_path, monkeypatch):
     _write(root / "paper" / "accounts" / "acc1" / "fills.jsonl", '{"seq": 1}\n{"seq": 2}\n')
     _write(root / "paper" / "accounts" / "acc1" / "nav" / "daily.jsonl", '{"nav": 100000}\n')
     _write(root / "user_data" / "research_candidates.json", '[{"id": "rc1"}]')
+    _write(root / "user_data" / "observation_research_boards.json", '{"schema_version": 3, "revision": 2, "boards": []}')
     _write(root / "ext_pages" / "mypage" / "page.json", '{"id": "mypage", "title": "p"}')
     _write(root / "ext_pages" / "mypage" / "bundle.js", "export default function P() { return null }")
     _write(root / "sound_packs" / "ding.mp3", b"ID3fakeaudio")
@@ -264,6 +265,7 @@ def test_export_contains_all_categories_and_manifest(src_env):
         "paper/accounts/acc1/fills.jsonl",
         "paper/accounts/acc1/nav/daily.jsonl",
         "user_data/research_candidates.json",
+        "user_data/observation_research_boards.json",
         "data_sources/my_src.yaml",
         "analysis_menus/am_demo.json",
         "ext_pages/mypage/page.json",
@@ -439,9 +441,9 @@ def test_inspect_reports_counts_conflicts_and_secrets(src_env):
     data, _ = config_backup.build_backup(categories=config_backup.CATEGORY_KEYS)
     summary = config_backup.inspect_archive(data)
     assert summary["has_secrets"] is True
-    # 23 个常规配置文件 + secrets + auth
-    assert summary["total_files"] == 25
-    assert summary["conflict_files"] == 25 - 2  # 除偏好/密钥 (merge 语义) 外全部同名冲突
+    # 24 个常规配置文件 + secrets + auth
+    assert summary["total_files"] == 26
+    assert summary["conflict_files"] == 26 - 2  # 除偏好/密钥 (merge 语义) 外全部同名冲突
     cats = {c["key"]: c for c in summary["categories"]}
     assert cats["strategies"]["count"] == 3
     assert cats["strategies"]["conflicts"] == 3
@@ -534,6 +536,7 @@ def test_apply_into_fresh_env_roundtrip(src_env, tmp_path_factory, monkeypatch):
     assert imported["lots"] == 1
     assert imported["paper"] == 3
     assert imported["research_candidates"] == 1
+    assert imported["observation_boards"] == 1
     assert imported["ext_pages"] == 2
     assert imported["sound_packs"] == 1
     assert imported["history"] == 2
@@ -653,6 +656,29 @@ def test_apply_invalid_payload_reports_and_continues(src_env):
     assert by_key["analysis_menus"]["imported"] == 1
 
 
+def test_observation_board_restore_validates_and_advances_local_revision(src_env):
+    path = src_env / "user_data" / "observation_research_boards.json"
+    raw = '{"schema_version":3,"revision":2,"boards":[{"id":"market","name":"市场","view":{"series":[],"panels":[]}}]}'
+    _write(path, raw)
+    archive, _ = config_backup.build_backup(categories=["observation_boards"])
+    _write(path, '{"schema_version":3,"revision":9,"boards":[]}')
+    skipped = config_backup.apply_archive(archive)["categories"][0]
+    assert skipped["skipped_conflict"] == 1
+    applied = config_backup.apply_archive(archive, allow_overwrite=True)["categories"][0]
+    assert applied["imported"] == 1
+    assert json.loads(path.read_text(encoding="utf-8"))["revision"] == 10
+    assert json.loads(path.read_text(encoding="utf-8"))["boards"][0]["id"] == "market"
+
+    saved = path.read_bytes()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive_file:
+        archive_file.writestr("manifest.json", json.dumps({"format": config_backup.BACKUP_FORMAT, "version": config_backup.BACKUP_VERSION}))
+        archive_file.writestr("user_data/observation_research_boards.json", '{"schema_version":1,"revision":8,"boards":[]}')
+    failed = config_backup.apply_archive(out.getvalue(), allow_overwrite=True)["categories"][0]
+    assert failed["failed"] == [{"file": "user_data/observation_research_boards.json", "error": "观测看板格式无效或版本不兼容"}]
+    assert path.read_bytes() == saved
+
+
 def test_export_category_selection(src_env):
     data, _ = config_backup.build_backup(categories={"custom_signals", "custom_factors", "非法键"})
     entries = _zip_entries(data)
@@ -665,6 +691,22 @@ def test_export_category_selection(src_env):
     assert manifest["include_secrets"] is False
     counts = {c["key"]: c["count"] for c in manifest["categories"]}
     assert set(counts) == {"custom_signals", "custom_factors"}
+
+
+def test_shared_indicator_restore_preserves_newer_versions(src_env):
+    from app.custom.observation_workbench import publications
+
+    def publish(formula):
+        item = dict(id='raw', style='line', name='成交额', unit='元', formula=formula,
+                    inputs={'a': dict(kind='market', field='breadth_amount')})
+        return publications.publish(src_env, publications.Published(root='raw', series=[item]))
+    first = publish('a')
+    archive, _ = config_backup.build_backup(categories=['observation_boards'])
+    path = src_env / 'user_data' / 'observation_publications.json'
+    path.unlink()
+    newer = publish('ts_mean(a, 5)')
+    config_backup.apply_archive(archive, allow_overwrite=True)
+    assert {item['root'] for item in publications.list_publications(src_env)} == {first['root'], newer['root']}
 
 
 def test_apply_category_selection(src_env, tmp_path_factory, monkeypatch):

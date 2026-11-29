@@ -28,7 +28,7 @@ META = {
         {"id": "min_change_pct", "label": "突破日最低涨幅%", "type": "float", "default": 3.0, "min": 0.0, "max": 10.0, "step": 0.5},
         {"id": "min_vol_ratio", "label": "突破日最低量比", "type": "float", "default": 1.5, "min": 1.0, "max": 5.0, "step": 0.1},
     ],
-    "scoring": {"vol_ratio_5d": 0.4, "change_pct": 0.3, "rps_ind_20": 0.3},
+    "scoring": {"vol_ratio_5d": 0.4, "change_pct": 0.3, "rps_20": 0.3},
     "order_by": "score",
     "descending": True,
     "limit": 100,

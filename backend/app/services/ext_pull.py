@@ -7,7 +7,7 @@ import logging
 import threading
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ from app.services.ext_data import (
     ExtConfig,
     ExtConfigStore,
     PullConfig,
+    record_pull,
     rows_to_parquet,
     run_ext_data_io,
 )
@@ -783,19 +784,12 @@ class PullScheduler:
             n, d = await fetch_and_ingest(
                 fresh, self._data_dir, keep_strategy_cache=True
             )
-            fresh.pull.last_run = datetime.now(timezone.utc).isoformat()
-            fresh.pull.last_status = "success"
-            fresh.pull.last_message = f"{n} rows @ {d}"
-            fresh.pull.last_rows = n
-            await run_ext_data_io(store.upsert, fresh, keep_strategy_cache=True)
+            await run_ext_data_io(record_pull, store, fresh.id, at=datetime.now(UTC).isoformat(), trigger="scheduled",
+                                  status="success", message=f"{n} rows @ {d}", rows=n, data_date=str(d))
             logger.info("PullScheduler: %s success, %d rows", fresh.id, n)
         except Exception as e:
-            fresh2 = await run_ext_data_io(store.get, fresh.id)
-            if fresh2 and fresh2.pull:
-                fresh2.pull.last_run = datetime.now(timezone.utc).isoformat()
-                fresh2.pull.last_status = "error"
-                fresh2.pull.last_message = str(e)[:200]
-                await run_ext_data_io(store.upsert, fresh2, keep_strategy_cache=True)
+            await run_ext_data_io(record_pull, store, fresh.id, at=datetime.now(UTC).isoformat(), trigger="scheduled",
+                                  status="error", message=str(e)[:200])
             logger.warning("PullScheduler: %s error: %s", fresh.id, e)
 
     async def _run_daily_at(self, config_id: str, store: ExtConfigStore, hhmm: str) -> None:
@@ -878,10 +872,8 @@ class PullScheduler:
 
                 # 时间窗口检查: 不在窗口内则跳过本次拉取
                 if not _in_time_window(pull.time_window_start, pull.time_window_end):
-                    fresh.pull.last_run = datetime.now(timezone.utc).isoformat()
-                    fresh.pull.last_status = "skipped"
-                    fresh.pull.last_message = "不在拉取时间窗口内"
-                    await run_ext_data_io(store.upsert, fresh, keep_strategy_cache=True)
+                    await run_ext_data_io(record_pull, store, fresh.id, at=datetime.now(UTC).isoformat(), trigger="scheduled",
+                                          status="skipped", message="不在拉取时间窗口内")
                     logger.info("PullScheduler: %s skipped (outside time window)", config.id)
                     interval = _seconds_until_window_start(pull.time_window_start, _interval_seconds(pull))
                     await self._sleep_interval_reloading(config.id, store, interval)

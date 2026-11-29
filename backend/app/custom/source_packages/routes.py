@@ -70,7 +70,10 @@ async def install(file: Annotated[UploadFile, File()], digest: str = Form(...), 
     from starlette.concurrency import run_in_threadpool
     data = await read_upload(file)
     try:
-        return await run_in_threadpool(packages.install, data, digest, revision)
+        result = await run_in_threadpool(packages.install, data, digest, revision)
+        from app.services import preferences
+        await run_in_threadpool(preferences.initialize_observation_routes)
+        return result
     except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -88,4 +91,6 @@ def manage(name: str, body: Action, request: Request):
         raise HTTPException(400, str(exc)) from exc
     from app.tickflow.policy import detect_capabilities
     request.app.state.capabilities = detect_capabilities()
+    from app.services import preferences
+    preferences.initialize_observation_routes()
     return result

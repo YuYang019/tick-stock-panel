@@ -16,7 +16,7 @@ META = {
     "id": "custom_volume_shrink_pullback",
     "name": "放量缩量回踩",
     "description": "前置: 近期 RPS20 强势且跑赢中证全指; 近 N 日有放量阳线, 今日缩量回调 5%~15%、KDJ J 值超卖且守住 MA60",
-    "tags": ["埋伏", "缩量", "KDJ超卖", "相对强度", "情绪择时"],
+    "tags": ["埋伏", "缩量", "KDJ超卖", "相对强度"],
     "asset_types": ["stock"],
     "timeframes": ["1d"],
     "basic_filter": {
@@ -47,7 +47,6 @@ ENTRY_SIGNALS = ["signal_volume_shrink", "signal_kdj_oversold"]
 EXIT_SIGNALS = ["signal_heavy_volume_drop", "signal_ma60_breakdown", "signal_kdj_overbought"]
 STOP_LOSS = -0.06
 MAX_HOLD_DAYS = 10
-REGIME_PHASES = ["ignite", "rally", "climax", "repair"]  # 退潮/冰点不埋伏
 
 RULES = """
 前置条件 (必须同时满足):
@@ -59,7 +58,6 @@ RULES = """
 5. 超卖: KDJ J ≤ -10 (今日或近 2 日内)
 6. 支撑: 收盘 ≥ MA60 且 MA60 上行
 离场: 放量收阴 (量比 ≥ 2 且跌幅 ≥ 3%) / 跌破 MA60 / J ≥ 80 反弹兑现; 止损 -6%, 最长 10 日
-情绪择时: 前一交易日为退潮/冰点时不开仓
 """
 
 

@@ -7,7 +7,9 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Literal
 
+import polars as pl
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
@@ -283,16 +285,31 @@ def _live_fallback(request: Request):
     return lambda symbol, asset_type, start, end: live_enriched_frame(request, symbol, asset_type, start, end)
 
 
-def _series_for(request: Request, compiled_by_id: dict[str, CompiledIndicator], symbol: str, start: date, end: date):
+def _series_for(request: Request, compiled_by_id: dict[str, CompiledIndicator], symbol: str, start: date, end: date,
+                timeframe: Literal["1d", "1w", "1mo"] = "1d", errors: dict[str, str] | None = None):
     repo = request.app.state.repo
     warmup = max((c.warmup_bars for c in compiled_by_id.values()), default=1)
-    frame = service.load_frame(
-        repo, symbol, start, end, warmup, _merge_live(request, end), _live_fallback(request),
-    )
+    if timeframe == "1d":
+        frame = service.load_frame(
+            repo, symbol, start, end, warmup, _merge_live(request, end), _live_fallback(request),
+        )
+    else:
+        from app.api.kline import load_chart_period
+
+        _, frame = load_chart_period(request, symbol, timeframe, start, end, warmup)
     dates: list[str] = service.date_strings(frame, start)
     indicators: dict[str, dict] = {}
     for indicator_id, compiled in compiled_by_id.items():
-        indicators[indicator_id] = {"outputs": service.compute_outputs(compiled, frame, start)}
+        try:
+            outputs = service.compute_outputs(compiled, frame, start)
+        except (ValueError, pl.exceptions.PolarsError):
+            if timeframe == "1d" or errors is None:
+                raise
+            errors[indicator_id] = "无法在该周期计算指标"
+            continue
+        indicators[indicator_id] = {"outputs": outputs}
+        if timeframe != "1d":
+            indicators[indicator_id].update(history_bars=frame.height, warmup_bars=compiled.warmup_bars)
     return dates, indicators
 
 
@@ -303,6 +320,7 @@ def get_series(
     ids: str = Query(..., max_length=500, description="逗号分隔的指标 id, 最多 10 个"),
     start_date: str | None = Query(None),
     end_date: str | None = Query(None),
+    timeframe: Literal["1d", "1w", "1mo"] = Query("1d"),
 ) -> dict:
     symbol = _check_symbol(symbol)
     id_list = list(dict.fromkeys(part.strip() for part in ids.split(",") if part.strip()))
@@ -324,7 +342,9 @@ def get_series(
             errors[indicator_id] = compiled.errors[0].message
             continue
         compiled_by_id[indicator_id] = compiled
-    dates, indicators = _series_for(request, compiled_by_id, symbol, start, end) if compiled_by_id else ([], {})
+    dates, indicators = (
+        _series_for(request, compiled_by_id, symbol, start, end, timeframe, errors) if compiled_by_id else ([], {})
+    )
     return {"symbol": symbol, "dates": dates, "indicators": indicators, "errors": errors}
 
 

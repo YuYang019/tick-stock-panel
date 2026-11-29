@@ -7,13 +7,14 @@ import logging
 import math
 from datetime import date, timedelta
 from functools import lru_cache, partial
-from typing import Optional
+from typing import Annotated, Optional
 from zoneinfo import ZoneInfo
 
 import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.db_safe import is_valid_ext_ident
+from app.indicators import periods
 from app.indicators.pipeline import compute_enriched_single
 from app.market_time import cn_now, cn_today, in_continuous_session
 from app.price_limits import (
@@ -559,6 +560,48 @@ def daily_rows_with_live(request: Request, symbol: str, asset_type: str, df, end
     """
     rows = df.to_dicts() if not df.is_empty() else []
     return _maybe_inject_live_candle(request, symbol, rows, asset_type) if end >= cn_today() else rows
+
+
+def load_chart_period(request: Request, symbol: str, timeframe: periods.ChartPeriod,
+                      start: date, end: date, warmup_bars: int):
+    from app.services.heavy_job_limiter import HeavyJobLimitTimeoutError
+    from app.services.shared_work import WorkBusyError
+
+    if not periods.MARKET_HISTORY_START <= start <= end:
+        raise HTTPException(400, "起始日期不能早于 1990-01-01 或晚于截止日期")
+    repo = request.app.state.repo
+    asset_type = repo.resolve_asset_type(symbol)
+    end = min(end, cn_today())
+    if start > end:
+        return asset_type, periods.aggregate_rows(symbol, [], timeframe, end)
+    read_start = periods.warmup_start(start, timeframe, max(periods.BUILTIN_WARMUP_BARS, warmup_bars))
+    df = repo.get_daily_asset(asset_type, symbol, read_start, end,
+                              columns=["symbol", "date", "open", "high", "low", "close", "volume", "amount"])
+    if df.is_empty():
+        try:
+            df = live_enriched_frame(request, symbol, asset_type, periods.period_start(start, timeframe), end)
+        except (WorkBusyError, HeavyJobLimitTimeoutError) as exc:
+            raise HTTPException(503, "日K补齐繁忙，请稍后重试", headers={"Retry-After": "2"}) from exc
+        except Exception as exc:
+            raise HTTPException(502, "日K数据源获取失败，请检查数据源配置或稍后重试") from exc
+    rows = daily_rows_with_live(request, symbol, asset_type, df, end)
+    return asset_type, periods.aggregate_rows(symbol, rows, timeframe, end)
+
+
+@router.get("/period")
+def get_period(
+    request: Request,
+    symbol: Annotated[str, Query(pattern=r"^[A-Za-z0-9._-]{1,20}$")],
+    timeframe: periods.ChartPeriod,
+    start_date: date,
+    end_date: date,
+):
+    asset_type, frame = load_chart_period(request, symbol, timeframe, start_date, end_date, 0)
+    return _gzip_payload(
+        request,
+        {"symbol": symbol, "asset_type": asset_type, "rows": periods.chart_rows(frame, start_date)},
+        pref_key="daily_batch_compress",
+    )
 
 
 def _daily_freshness(request: Request, rows: list[dict], end: date) -> dict:

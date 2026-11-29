@@ -1,4 +1,5 @@
 import type { DailyMarkerStyle } from './chart-types'
+import type { MarketMetricCondition, ObservationView } from './api'
 
 /**
  * 集中管理所有 localStorage 持久化。
@@ -40,6 +41,7 @@ export interface DefaultStrategyBasicFilter {
 }
 
 export const storage = {
+  observationDraft: kv<{ version: 3; view: ObservationView; saved?: { id: string; name: string; view: ObservationView } | null } | null>('observation-research-draft'),
   /** 查询轮询 / SSE 配置 */
   queryConfig:          kv<unknown>('tf-stocks-query-config'),
 
@@ -185,6 +187,7 @@ export const storage = {
     minuteFill?: boolean
     regimeStates?: string[]
     regimeMinScore?: number | ''
+    marketConditions?: MarketMetricCondition[]
     params?: Record<string, any>
     overrides?: Record<string, any>
     strategyConfigSignature?: string

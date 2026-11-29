@@ -13,7 +13,7 @@ const chart = vi.hoisted(() => ({
   resize: vi.fn(),
   dispose: vi.fn(),
   getZr: () => ({ on: vi.fn(), off: vi.fn() }),
-  getOption: () => ({ dataZoom: [{ start: 0, end: 100 }] }),
+  getOption: vi.fn(() => ({ dataZoom: [{ start: 0, end: 100 }] })),
   containPixel: () => false,
   convertFromPixel: () => [0, 0],
 }))
@@ -60,15 +60,55 @@ async function hoverCandle(index: number) {
   await act(async () => { chart.handlers.updateAxisPointer?.({ axesInfo: [{ value: index }] }) })
 }
 
+it('inverts the main axis and keeps price data, volume, and marker sides intact', async () => {
+  const data = [12, 10, 8].map((close, index) => ({ date: `2026-11-0${index + 3}`, open: close + 1,
+    high: close + 2, low: close - 1, close, volume: 100 }))
+  const markers = [{ date: data[1].date, kind: 'buy' as const, label: '买点' }]
+  const render = (invertPriceScale: boolean) => act(async () => root.render(<EChartsCandlestick
+    data={data} markers={markers} activeIndicators={['vol']} invertPriceScale={invertPriceScale} />))
+  await render(false)
+  const option = () => chart.setOption.mock.calls.filter(([value]) => value.yAxis).at(-1)![0]
+  const normal = option()
+  chart.getOption.mockReturnValueOnce({ dataZoom: [{ start: 25, end: 90 }] })
+  chart.handlers.dataZoom()
+  await render(true)
+  const inverted = option()
+  expect(inverted.yAxis[0].inverse).toBe(true)
+  expect(inverted.yAxis[1]).toEqual(normal.yAxis[1])
+  expect(inverted.xAxis[0].data).toEqual(data.map(row => row.date))
+  expect(inverted.series[0].data).toEqual(normal.series[0].data)
+  expect(inverted.series[0].markPoint.data[0]).toMatchObject({ coord: [data[1].date, data[1].high], label: { position: 'bottom' } })
+  expect(chart.dispatchAction).toHaveBeenLastCalledWith({ type: 'dataZoom', start: 25, end: 90 })
+  expect(host.textContent).toContain('-20.00%')
+  await render(false)
+  expect(option().yAxis[0].inverse).toBe(false)
+})
+
 it('ETF 日K信息栏和价格轴保留三位, 切换股票后恢复两位', async () => {
-  const data = [{ date: '2026-11-05', open: 0.751, high: 0.828, low: 0.747, close: 0.827, ma5: 0.801 }]
-  await act(async () => root.render(<EChartsCandlestick data={data} assetType="etf" height={400} />))
+  const data = [
+    { date: '2026-11-04', open: 0.752, high: 0.812, low: 0.741, close: 0.799, ma5: 0.793 },
+    { date: '2026-11-05', open: 0.751, high: 0.828, low: 0.747, close: 0.827, ma5: 0.801,
+      boll_upper: 0.847, ma20: 0.786, boll_lower: 0.724 },
+  ]
+  const activeIndicators = ['boll']
+  const render = (assetType: 'etf' | 'stock') => act(async () => root.render(<EChartsCandlestick
+    data={data} assetType={assetType} height={400} activeIndicators={activeIndicators} />))
+  const readouts = () => Array.from(host.querySelectorAll('span'), span => span.textContent)
+  await render('etf')
   expect(host.textContent).toContain('0.827')
-  expect(host.textContent).toContain('MA5:0.801')
+  expect(readouts()).toContain('MA5:0.801')
+  expect(readouts()).toContain('BOLL:0.847/0.786/0.724')
   expect(chart.setOption.mock.calls.at(-1)![0].yAxis[0].axisLabel.formatter(0.827)).toBe('0.827')
-  await act(async () => root.render(<EChartsCandlestick data={data} assetType="stock" height={400} />))
+  await hoverCandle(0)
+  expect(readouts()).toContain('MA5:0.793')
+  await hoverCandle(1)
+  await render('stock')
   expect(host.textContent).toContain('0.83')
+  expect(readouts()).toContain('MA5:0.80')
+  expect(readouts()).toContain('BOLL:0.85/0.79/0.72')
   expect(chart.setOption.mock.calls.at(-1)![0].yAxis[0].axisLabel.formatter(0.827)).toBe('0.83')
+  await hoverCandle(0)
+  expect(readouts()).toContain('MA5:0.79')
 })
 
 it('切标的后响应 dataZoom 仍用当前标的的买卖标记, 不回退到上一只', async () => {

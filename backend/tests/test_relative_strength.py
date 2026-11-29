@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import os
 from datetime import date, timedelta
 
 import polars as pl
@@ -51,11 +50,13 @@ def test_registry_entries():
     from app.factors.registry import get_factor, unregister_factor
 
     for n in rs.RS_WINDOWS:
-        for prefix in ("rps_", "rps_ind_", "industry_rps_", "excess_"):
+        for prefix in ("rps_", "excess_"):
             spec = get_factor(f"{prefix}{n}")
             assert spec is not None and spec.group == "相对强度"
             assert spec.warmup_bars == n + 1
             assert spec.asset_types == frozenset({"stock"})
+        assert get_factor(f"rps_ind_{n}") is None
+        assert get_factor(f"industry_rps_{n}") is None
     assert get_factor("rs_line_new_high_60").warmup_bars == 61
     assert get_factor("rs_line_slope_20").warmup_bars == 21
     with pytest.raises(ValueError, match="内置因子不可注销"):
@@ -120,14 +121,33 @@ def test_listing_age_counts_trading_bars():
 
 def test_single_symbol_frame_is_null_not_fake_100():
     frame = _frame().filter(pl.col("symbol") == "S010")
-    out = rs.compute_relative_strength(frame, ["rps_20", "rps_ind_20", "industry_rps_20"], _ctx())
-    for col in ("rps_20", "rps_ind_20", "industry_rps_20"):
-        assert out[col].null_count() == out.height
+    out = rs.compute_relative_strength(frame, ["rps_20"], _ctx())
+    assert out["rps_20"].null_count() == out.height
 
 
 def test_subset_frame_below_market_coverage_is_null():
     # 维表 100 只, 帧只有 40 只 (< 80%) → 截面因子 fail-closed
     out = rs.compute_relative_strength(_frame(), ["rps_20"], _ctx(instruments=_instruments(100)))
+    assert out["rps_20"].null_count() == out.height
+
+
+def test_market_coverage_is_per_day_and_excludes_future_listings():
+    days = _dates()
+    gap = days[-2]
+    frame = _frame(50).filter(
+        (pl.col("symbol") < "S040") | (pl.col("date") >= gap),
+        (pl.col("date") != gap) | (pl.col("symbol") < "S030"),
+    )
+    inst = _instruments(50, **{f"S{i:03d}": (f"新股{i}", gap) for i in range(40, 50)})
+    out = rs.compute_relative_strength(frame, ["rps_20", "excess_20"], _ctx(instruments=inst, benchmark=_bench()))
+    assert _at(out, "S039", days[-3], "rps_20") == pytest.approx(100.0)
+    assert _at(out, "S029", gap, "rps_20") is None
+    assert _at(out, "S029", gap, "excess_20") is not None
+    assert _at(out, "S039", days[-1], "rps_20") == pytest.approx(100.0)
+
+
+def test_missing_market_universe_does_not_rank_subset():
+    out = rs.compute_relative_strength(_frame(), ["rps_20"], _ctx(instruments=None))
     assert out["rps_20"].null_count() == out.height
 
 
@@ -153,39 +173,7 @@ def _archive(rows: list[tuple[date, str, str]]) -> pl.DataFrame:
     )
 
 
-def _two_industries(as_of: date = DAY0) -> pl.DataFrame:
-    # S000-S029 → A (30 只), S030-S035 → B (6 只), S036-S039 → C (4 只, < 5 → null)
-    rows = []
-    for i in range(N_SYMBOLS):
-        ind = "A" if i < 30 else ("B" if i < 36 else "C")
-        rows.append((as_of, f"S{i:03d}", ind))
-    return _archive(rows)
-
-
-def test_group_rank_within_industry_and_small_group_null():
-    out = rs.compute_relative_strength(_frame(), ["rps_ind_20"], _ctx(industry_archive=_two_industries()))
-    last = _dates()[-1]
-    assert _at(out, "S029", last, "rps_ind_20") == pytest.approx(100.0)  # A 组最强
-    assert _at(out, "S000", last, "rps_ind_20") == pytest.approx(0.0)
-    assert _at(out, "S030", last, "rps_ind_20") == pytest.approx(0.0)    # B 组最弱
-    assert _at(out, "S035", last, "rps_ind_20") == pytest.approx(100.0)
-    assert _at(out, "S037", last, "rps_ind_20") is None                  # C 组 4 只 < 5
-
-
-def test_industry_rps_market_percentile_of_industry_mean():
-    # 6 个行业各 5~10 只, 行业均值强弱 = 行业序号
-    rows = [(DAY0, f"S{i:03d}", f"I{i // 7}") for i in range(N_SYMBOLS)]  # I0..I5, I5 只有 5 只
-    out = rs.compute_relative_strength(_frame(), ["industry_rps_20"], _ctx(industry_archive=_archive(rows)))
-    last = _dates()[-1]
-    vals = {f"I{k}": _at(out, f"S{k * 7:03d}", last, "industry_rps_20") for k in range(6)}
-    assert vals["I0"] == pytest.approx(0.0)
-    assert vals["I5"] == pytest.approx(100.0)
-    assert vals["I2"] == pytest.approx(40.0)
-    # 同行业成员共享同值
-    assert _at(out, "S014", last, "industry_rps_20") == _at(out, "S020", last, "industry_rps_20")
-
-
-def test_industry_pit_lookup_and_fallback_flag():
+def test_industry_pit_lookup_never_uses_future_membership():
     d = _dates()
     archive = _archive([
         (d[30], "S000", "A"), (d[30], "S001", "A"),
@@ -194,8 +182,7 @@ def test_industry_pit_lookup_and_fallback_flag():
     keys = pl.DataFrame({"symbol": ["S000", "S000", "S000", "S000", "S001", "S002"],
                          "date": [d[10], d[30], d[59], d[60], d[89], d[89]]})
     pit = rs.industry_pit_frame(keys, archive)
-    assert pit["industry"].to_list() == ["A", "A", "A", "B", "A", None]
-    assert pit["industry_fallback"].to_list() == [True, False, False, False, False, False]
+    assert pit["industry"].to_list() == [None, "A", "A", "B", "A", None]
     assert rs.earliest_industry_date(archive) == d[30]
 
 
@@ -205,18 +192,11 @@ def test_industry_pit_no_archive():
     assert pit["industry"].to_list() == [None]
 
 
-def test_result_warnings_snapshot_bias(tmp_path):
-    archive = _two_industries(as_of=date(2026, 10, 11))
-    warns = rs.result_warnings(["rps_ind_20"], date(2026, 1, 1), archive=archive)
-    assert any(rs.WARN_INDUSTRY_SNAPSHOT in w for w in warns)
+def test_result_warnings_for_market_rps():
+    warns = rs.result_warnings(["rps_20"], DAY0, symbols=["S000"])
     assert rs.WARN_ST_NOT_PIT in warns
-    # 起点不早于首份归档 → 无快照偏差注记
-    assert not any(rs.WARN_INDUSTRY_SNAPSHOT in w for w in
-                   rs.result_warnings(["rps_ind_20"], date(2026, 10, 12), archive=archive))
-    # 非行业因子 → 无行业注记; 非 RS 因子 → 无任何注记
-    assert not any(rs.WARN_INDUSTRY_SNAPSHOT in w for w in rs.result_warnings(["rps_20"], date(2020, 1, 1), archive=archive))
-    assert rs.result_warnings(["momentum_20d"], date(2020, 1, 1), archive=archive) == []
-    assert rs.WARN_SUBSET_UNIVERSE in rs.result_warnings(["rps_20"], date(2026, 1, 1), symbols=["S000"], archive=archive)
+    assert rs.WARN_SUBSET_UNIVERSE in warns
+    assert rs.result_warnings(["momentum_20d"], DAY0) == []
 
 
 def test_archive_write_and_load_roundtrip(tmp_path):
@@ -231,8 +211,7 @@ def test_archive_write_and_load_roundtrip(tmp_path):
     keys = pl.DataFrame({"symbol": ["600000.SH", "600000.SH", "600000.SH"],
                          "date": [date(2026, 9, 1), date(2026, 10, 3), date(2026, 10, 6)]})
     pit = rs.industry_pit_frame(keys, archive)
-    assert pit["industry"].to_list() == ["银行", "银行", "半导体"]
-    assert pit["industry_fallback"].to_list() == [True, False, False]
+    assert pit["industry"].to_list() == [None, "银行", "半导体"]
 
 
 def test_write_ext_parquet_archives_industry_snapshot(tmp_path):
@@ -250,15 +229,11 @@ def test_write_ext_parquet_archives_industry_snapshot(tmp_path):
     assert pl.read_parquet(part)[rs.INDUSTRY_FIELD].to_list() == ["银行-银行-股份制银行"]
 
 
-def test_current_snapshot_counts_as_archive_by_mtime(tmp_path):
+def test_current_snapshot_without_archive_is_not_used_for_research(tmp_path):
     cfg = tmp_path / "ext_data" / rs.INDUSTRY_CONFIG_ID
     cfg.mkdir(parents=True)
     pl.DataFrame({"symbol": ["600000.SH"], rs.INDUSTRY_FIELD: ["银行-银行-股份制银行"]}).write_parquet(cfg / "part.parquet")
-    ts = 1_790_000_000  # 2026-09-21 北京时间
-    os.utime(cfg / "part.parquet", (ts, ts))
-    rs.clear_caches()
-    archive = rs.load_industry_archive(tmp_path)
-    assert archive["as_of"].to_list() == [date(2026, 9, 21)]
+    assert rs.load_industry_archive(tmp_path) is None
 
 
 # ───────────────────────────── 基准 ─────────────────────────────
@@ -307,7 +282,7 @@ def test_rs_line_new_high_values():
     assert _at(out, "S039", _dates()[59], "rs_line_new_high_60") is None  # 前 60 日不满窗
 
 
-@pytest.mark.parametrize("factor", ["rs_line_new_high_60", "rs_line_slope_20", "excess_60", "rps_60", "rps_ind_20"])
+@pytest.mark.parametrize("factor", ["rs_line_new_high_60", "rs_line_slope_20", "excess_60", "rps_60"])
 def test_no_look_ahead_future_shuffle(factor):
     """篡改 cutoff 之后的未来价格 (个股与基准), cutoff 及之前的因子值必须逐位不变。"""
     import random
@@ -323,8 +298,8 @@ def test_no_look_ahead_future_shuffle(factor):
     bench_t = bench.with_columns(
         pl.when(pl.col("date") > cutoff).then(pl.col("bench_close") * 3.0).otherwise(pl.col("bench_close"))
     )
-    ctx_a = _ctx(benchmark=bench, industry_archive=_two_industries())
-    ctx_b = _ctx(benchmark=bench_t, industry_archive=_two_industries())
+    ctx_a = _ctx(benchmark=bench)
+    ctx_b = _ctx(benchmark=bench_t)
     a = rs.compute_relative_strength(base, [factor], ctx_a).filter(pl.col("date") <= cutoff)
     b = rs.compute_relative_strength(tampered, [factor], ctx_b).filter(pl.col("date") <= cutoff)
     assert a[factor].is_not_null().sum() > 0

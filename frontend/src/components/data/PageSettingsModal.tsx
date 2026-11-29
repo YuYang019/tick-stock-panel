@@ -18,10 +18,12 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { Check, GripVertical } from 'lucide-react'
 import { storage } from '@/lib/storage'
+import { getFrontendSlotRegistrations } from '@/extensions/registry'
 
 export type CardKey =
   | 'instruments' | 'daily' | 'adj_factor' | 'enriched'
   | 'index' | 'etf' | 'minute' | 'financials' | 'regime'
+  | `extension:${string}:${string}`
 
 interface CardDef {
   key: CardKey
@@ -46,7 +48,15 @@ export const DATA_CARD_DEFS: CardDef[] = [
   { key: 'regime',      label: '市场环境', desc: '每日环境状态(本地计算)', defaultHiddenIfNoCap: false },
 ]
 
-const DEFAULT_ORDER = DATA_CARD_DEFS.map(d => d.key)
+export function profileCardKey(extensionId: string, id: string): CardKey {
+  return `extension:${extensionId}:${id}`
+}
+
+function cardDefinitions(): CardDef[] {
+  return [...DATA_CARD_DEFS, ...getFrontendSlotRegistrations('data.profile.cards').filter(slot => slot.label).map(slot => ({
+    key: profileCardKey(slot.extensionId, slot.id), label: slot.label!, desc: slot.description ?? '', defaultHiddenIfNoCap: false,
+  }))]
+}
 /** 恢复默认时显示的卡片数量(按默认顺序取前 N 张) */
 const DEFAULT_VISIBLE_COUNT = 5
 
@@ -69,7 +79,7 @@ export function getCardVisibility(
   const has = (capKey: string) => !capKey || !!caps?.[capKey]
   const override = storage.dataCardVisible.get({})
   const result: Record<string, boolean> = {}
-  for (const def of DATA_CARD_DEFS) {
+  for (const def of cardDefinitions()) {
     if (def.key in override) {
       result[def.key] = override[def.key]
     } else if (def.defaultHidden) {
@@ -88,11 +98,12 @@ export function getCardVisibility(
  */
 export function getCardOrder(): CardKey[] {
   const saved = storage.dataCardOrder.get([])
-  if (!saved.length) return [...DEFAULT_ORDER]
-  const known = new Set<CardKey>(DEFAULT_ORDER)
+  const defaultOrder = cardDefinitions().map(def => def.key)
+  if (!saved.length) return defaultOrder
+  const known = new Set<CardKey>(defaultOrder)
   const ordered = saved.filter(k => known.has(k as CardKey)) as CardKey[]
   // 补齐新增的 key(默认顺序里新增的卡片追加到末尾)
-  for (const k of DEFAULT_ORDER) {
+  for (const k of defaultOrder) {
     if (!ordered.includes(k)) ordered.push(k)
   }
   return ordered
@@ -121,7 +132,7 @@ export function PageSettingsModal({
 
   const reset = () => {
     // 恢复默认: 默认顺序 + 仅勾选前 5 张卡片, 其余隐藏
-    const defaultOrder = [...DEFAULT_ORDER]
+    const defaultOrder = cardDefinitions().map(def => def.key)
     const defaultVisible: Record<string, boolean> = {}
     defaultOrder.forEach((k, i) => { defaultVisible[k] = i < DEFAULT_VISIBLE_COUNT })
     storage.dataCardVisible.set(defaultVisible)
@@ -146,7 +157,7 @@ export function PageSettingsModal({
   }
 
   // 按 order 排序卡片定义
-  const defByKey = new Map(DATA_CARD_DEFS.map(d => [d.key, d]))
+  const defByKey = new Map(cardDefinitions().map(d => [d.key, d]))
   const orderedDefs = order.map(k => defByKey.get(k)!).filter(Boolean)
 
   return (

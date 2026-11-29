@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ISeriesApi, SeriesType } from 'lightweight-charts'
 import type { MinuteKlineRow } from '@/lib/api'
 import type { ChartMarker, DailyMarkerStyle } from '@/lib/chart-types'
+import type { IndicatorOverlay } from '@/lib/indicatorOverlay'
 import { FinancialPlot, updatePlotData } from './FinancialPlot'
 import { LightweightDaily } from './LightweightDaily'
 import { LightweightIntraday } from './LightweightIntraday'
@@ -17,12 +18,14 @@ const native = vi.hoisted(() => {
   const handlers: Record<string, (event: any) => void> = {}
   const series: any[] = []
   const stretch = vi.fn()
+  const mainPriceScale = { applyOptions: vi.fn() }
   const timeScale = { width: () => 500, applyOptions: vi.fn(), getVisibleLogicalRange: vi.fn(() => ({ from: 0, to: 10 })),
     setVisibleLogicalRange: vi.fn(), fitContent: vi.fn(),
     subscribeSizeChange: vi.fn((cb: any) => { handlers.resize = cb }), unsubscribeSizeChange: vi.fn(),
     subscribeVisibleLogicalRangeChange: vi.fn((cb: any) => { handlers.zoom = cb }), unsubscribeVisibleLogicalRangeChange: vi.fn() }
   const chart = {
     applyOptions: vi.fn(), remove: vi.fn(), removeSeries: vi.fn(), addCustomSeries: vi.fn(), timeScale: () => timeScale,
+    priceScale: vi.fn(() => mainPriceScale),
     panes: () => Array.from({ length: 5 }, (_, pane) => ({ setStretchFactor: (value: number) => stretch(pane, value) })),
     addSeries: vi.fn((_type: any, options: any, pane: number) => {
       const priceScale = { applyOptions: vi.fn() }
@@ -38,7 +41,7 @@ const native = vi.hoisted(() => {
     subscribeDblClick: vi.fn((cb: any) => { handlers.double = cb }), unsubscribeDblClick: vi.fn(),
   }
   const markers = { setMarkers: vi.fn(), detach: vi.fn() }
-  return { appearance, handlers, series, chart, timeScale, markers, stretch, createChart: vi.fn((_host: HTMLElement, _options: unknown) => chart) }
+  return { appearance, handlers, series, chart, timeScale, markers, stretch, mainPriceScale, createChart: vi.fn((_host: HTMLElement, _options: unknown) => chart) }
 })
 vi.mock('lightweight-charts', () => ({
   createChart: native.createChart, createSeriesMarkers: () => native.markers,
@@ -64,6 +67,41 @@ afterEach(async () => {
 })
 const data = [{ time: '2026-11-04', value: 10 }, { time: '2026-11-05', value: 11 }]
 const model: PlotSeries[] = [{ id: 'price', type: 'Line', pane: 0, data }]
+
+it('inverts only the main price scale without rewriting candles or resetting zoom', async () => {
+  const rows = [12, 10, 8].map((close, index) => ({ date: `2026-11-0${index + 3}`, open: close + 1,
+    high: close + 2, low: close - 1, close, volume: 100, rsi_6: 52 }))
+  const onPriceDoubleClick = vi.fn()
+  const volume = ['vol']
+  const render = (invertPriceScale: boolean, activeIndicators = volume, data = rows) => act(async () => root.render(
+    <LightweightDaily data={data} invertPriceScale={invertPriceScale} activeIndicators={activeIndicators}
+      onPriceDoubleClick={onPriceDoubleClick} />))
+  await render(false)
+  const candle = native.series[0]
+  const originalData = candle.setData.mock.calls[0][0]
+  const zoomCalls = native.timeScale.setVisibleLogicalRange.mock.calls.length
+  await render(true)
+  expect(native.chart.priceScale).toHaveBeenCalledWith('right', 0)
+  expect(native.mainPriceScale.applyOptions).toHaveBeenLastCalledWith({ invertScale: true })
+  expect(native.createChart).toHaveBeenCalledOnce()
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenCalledTimes(zoomCalls)
+  expect(candle.setData).toHaveBeenCalledOnce()
+  expect(originalData.map((bar: { close: number }) => bar.close)).toEqual([12, 10, 8])
+  expect(host.textContent).toContain('-20.00%')
+  native.handlers.double({ paneIndex: 0, point: { x: 10, y: 10 } })
+  expect(onPriceDoubleClick).toHaveBeenCalledWith(12.5, 8)
+
+  const withRsi = ['vol', 'rsi']
+  await render(true, withRsi)
+  expect(native.series.filter(series => series.pane > 0).every(series =>
+    series.priceScale().applyOptions.mock.lastCall[0].invertScale === false)).toBe(true)
+  const latest = { ...rows[2], close: 8.5 }
+  await render(true, withRsi, [...rows.slice(0, -1), latest])
+  expect(candle.update).toHaveBeenLastCalledWith(expect.objectContaining({ time: latest.date, close: 8.5 }))
+  expect(native.mainPriceScale.applyOptions).toHaveBeenLastCalledWith({ invertScale: true })
+  await render(false, withRsi)
+  expect(native.mainPriceScale.applyOptions).toHaveBeenLastCalledWith({ invertScale: false })
+})
 
 it('preserves the replay time range when opening intraday or resizing the window', async () => {
   const render = (visibleBars?: 'all') => act(async () => root.render(<FinancialPlot
@@ -92,6 +130,56 @@ it('fits a newly selected trade of the same symbol without resetting the viewpor
   await render('2026-11-05', ['vol', 'macd'])
   expect(native.timeScale.fitContent).toHaveBeenCalledTimes(initialFits + 1)
   expect(native.createChart).toHaveBeenCalledOnce()
+})
+
+it('updates the main chart and readout when individual moving averages are toggled', async () => {
+  const rows = [{ date: '2026-11-05', open: 10, high: 12, low: 9, close: 11,
+    ma5: 10.5, ma10: 10.4, ma20: 10.3, ma30: 10.2, ma60: 10.1, ma120: 10 }]
+  const render = (maLines?: readonly ('ma5' | 'ma20' | 'ma30' | 'ma120')[]) => act(async () => root.render(
+    <LightweightDaily data={rows} maLines={maLines} />))
+  await render()
+  expect(host.textContent).toContain('MA20 10.30')
+  const ma20 = native.series[3]
+  expect(ma20.setData).toHaveBeenCalledWith([{ time: '2026-11-05', value: 10.3 }])
+
+  await render(['ma5', 'ma30', 'ma120'])
+  expect(native.chart.removeSeries).toHaveBeenCalledWith(ma20)
+  expect(native.chart.removeSeries).not.toHaveBeenCalledWith(native.series[1])
+  expect(host.textContent).not.toContain('MA20')
+  expect(host.textContent).toContain('MA30 10.20')
+  expect(host.textContent).toContain('MA120 10.00')
+  expect(native.series[5].setData).toHaveBeenCalledWith([{ time: '2026-11-05', value: 10.2 }])
+  expect(native.series[6].setData).toHaveBeenCalledWith([{ time: '2026-11-05', value: 10 }])
+
+  await render([])
+  expect(host.textContent).not.toMatch(/MA\d+/)
+  expect(native.chart.removeSeries).toHaveBeenCalledTimes(6)
+  await render(['ma20'])
+  expect(host.textContent).toContain('MA20 10.30')
+  expect(native.series[7].setData).toHaveBeenCalledWith([{ time: '2026-11-05', value: 10.3 }])
+})
+
+it('plots a selected Zhixing main line by date and removes it when unchecked', async () => {
+  const rows = [
+    { date: '2026-11-04', open: 10, high: 11, low: 9, close: 10 },
+    { date: '2026-11-05', open: 10, high: 12, low: 10, close: 11 },
+  ]
+  const overlays: IndicatorOverlay[] = [{
+    id: 'zhixing', name: '知行', pane: 'main', dates: ['2026-11-03', '2026-11-05'],
+    outputs: [{ key: 'o_385dbc0f', name: '知行多空线', kind: 'line', color: '#FFFF00',
+      thick: 1, dashed: false, visible: true, values: [8, 9.5] }],
+  }]
+  const render = (selection: IndicatorOverlay[]) => act(async () => root.render(
+    <LightweightDaily symbol="600000.SH" data={rows} showMA={false} overlays={selection} />))
+  await render(overlays)
+  expect(native.chart.addSeries).toHaveBeenCalledWith('Line', expect.objectContaining({ color: '#FFFF00' }), 0)
+  expect(native.series[1].setData).toHaveBeenCalledWith([
+    { time: '2026-11-04' }, { time: '2026-11-05', value: 9.5 },
+  ])
+  expect(host.textContent).toContain('知行多空线 9.50')
+  await render([])
+  expect(native.chart.removeSeries).toHaveBeenCalledWith(native.series[1])
+  expect(host.textContent).not.toContain('知行多空线')
 })
 
 it('draws bounded replay prices across the selected minute session and omits them outside the holding period', async () => {

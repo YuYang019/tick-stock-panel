@@ -27,7 +27,7 @@ META = {
         {"id": "min_spread_pct", "label": "MA5-MA20 最小间距%", "type": "float", "default": 2.0, "min": 0.0, "max": 15.0, "step": 0.5},
         {"id": "max_bias_pct", "label": "收盘偏离MA20上限% (防追高)", "type": "float", "default": 15.0, "min": 3.0, "max": 40.0, "step": 1.0},
     ],
-    "scoring": {"rps_ind_60": 0.4, "momentum_20d": 0.3, "vol_ratio_5d": 0.3},
+    "scoring": {"rps_60": 0.4, "momentum_20d": 0.3, "vol_ratio_5d": 0.3},
     "order_by": "score",
     "descending": True,
     "limit": 100,

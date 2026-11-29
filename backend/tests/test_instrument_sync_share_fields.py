@@ -8,6 +8,7 @@ enriched 的 turnover_rate 随之全空, 依赖换手率与流通市值的策略
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import polars as pl
 import pytest
@@ -152,8 +153,6 @@ def test_daily_price_limits_are_not_inherited_from_old_metadata(tmp_path, monkey
 
 @pytest.mark.parametrize(("mode", "current_limits"), [("none", False), ("free", False), ("api_key", True)])
 def test_only_paid_metadata_can_supply_todays_price_limits(tmp_path, monkeypatch, mode, current_limits):
-    from types import SimpleNamespace
-
     from app.tickflow import client
 
     item = {"symbol": "002172.SZ", "name": "澳洋健康", "ext": {
@@ -169,3 +168,32 @@ def test_only_paid_metadata_can_supply_todays_price_limits(tmp_path, monkeypatch
     assert row["limit_up"] == (6.50 if current_limits else None)
     assert row["limit_down"] == (5.32 if current_limits else None)
     assert row["float_shares"] == 765140730.0
+
+
+@pytest.mark.parametrize("failure", ["exception", "empty"])
+@pytest.mark.parametrize("has_snapshot", [True, False])
+def test_incomplete_exchange_sync_never_publishes_snapshot(tmp_path, monkeypatch, failure, has_snapshot):
+    if has_snapshot:
+        _write_existing(tmp_path)
+    path = tmp_path / "instruments" / "instruments.parquet"
+    previous = path.read_bytes() if has_snapshot else None
+
+    def fetch(exchange, *, instrument_type):
+        assert instrument_type == "stock"
+        if exchange == "SZ":
+            if failure == "exception":
+                raise RuntimeError("503 Service Unavailable")
+            return []
+        return [{"symbol": f"000001.{exchange}", "exchange": exchange}]
+
+    monkeypatch.setattr(isync, "_fetch_instruments_via_provider", lambda: None)
+    monkeypatch.setattr(isync.tf_client, "current_mode", lambda: "none")
+    monkeypatch.setattr(isync, "get_client", lambda: SimpleNamespace(exchanges=SimpleNamespace(get_instruments=fetch)))
+
+    with pytest.raises(RuntimeError, match=r"SZ.*保留"):
+        isync.sync_instruments(tmp_path)
+
+    if has_snapshot:
+        assert path.read_bytes() == previous
+    else:
+        assert not path.exists()

@@ -4,14 +4,18 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { QK } from '@/lib/queryKeys'
+import { cnToday, klineDateRange } from '@/lib/kline'
 import type { FrontendSlotContextMap, FrontendSlotRegistration } from '@/extensions/types'
 import type { Props } from './StockPreviewDialogContent'
 
 vi.mock('./StockPanel', () => ({
   getDefaultRange: () => ({ start: '2025-01-01', end: '2025-06-30' }),
-  StockPanel: ({ symbol, dateRange, infoBarOnly }: {
-    symbol: string; dateRange: { start: string }; infoBarOnly?: boolean
-  }) => infoBarOnly ? <span>行情</span> : <span>日线 {symbol} {dateRange.start}</span>,
+  StockPanel: ({ symbol, dateRange, infoBarOnly, chartPeriod, showIntraday }: {
+    symbol: string; dateRange: { start: string }; infoBarOnly?: boolean; showIntraday?: boolean;
+    chartPeriod?: { timeframe: string; dateRange: { start: string } }
+  }) => infoBarOnly ? <span>行情</span> : chartPeriod
+    ? <span>{chartPeriod.timeframe} {symbol} {chartPeriod.dateRange.start} {showIntraday ? '分时联动' : ''}</span>
+    : <span>日线 {symbol} {dateRange.start}</span>,
 }))
 vi.mock('./StockMultiDayIntradayChart', () => ({
   StockMultiDayIntradayChart: ({ symbol, days }: { symbol: string; days: number }) =>
@@ -85,7 +89,7 @@ function panel() {
 it('没有扩展时，日 K 和分时正常切换，保留各自区间并刷新对应行情', async () => {
   await setup()
   const invalidate = vi.spyOn(client, 'invalidateQueries')
-  expect(tabs()).toEqual(['日 K', '分时'])
+  expect(tabs()).toEqual(['日 K', '周 K', '月 K', '分时'])
   expect(button('日 K').getAttribute('aria-selected')).toBe('true')
   click('1年')
   const daily = panel().textContent
@@ -104,6 +108,28 @@ it('没有扩展时，日 K 和分时正常切换，保留各自区间并刷新�
   expect(button('5日').getAttribute('aria-pressed')).toBe('true')
 })
 
+it('周月线保留独立区间和切股周期，同时刷新行情与指标', async () => {
+  const render = await setup()
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  const today = cnToday()
+  click('周 K')
+  expect(panel().textContent).toContain(`1w ${first.symbol} ${klineDateRange(24, today).start}`)
+  expect(panel().textContent).not.toContain('分时联动')
+  click('5年')
+  click('月 K')
+  expect(panel().textContent).toContain(`1mo ${first.symbol} ${klineDateRange(60, today).start}`)
+  click('10年')
+  await render(second)
+  expect(button('月 K').getAttribute('aria-selected')).toBe('true')
+  const { start, end } = klineDateRange(120, today)
+  expect(panel().textContent).toContain(`1mo ${second.symbol} ${start}`)
+  click('刷新')
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: QK.klinePeriod(second.symbol, '1mo', start, end) })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: QK.indicators.periodSeriesPrefix(second.symbol, '1mo', start, end) })
+  click('周 K')
+  expect(panel().textContent).toContain(`1w ${second.symbol} ${klineDateRange(60, today).start}`)
+})
+
 it('扩展按 order 和 id 追加，只有选中面板挂载，切股和重开遵循详情视图生命周期', async () => {
   const Research = vi.fn(({ symbol, name }: FrontendSlotContextMap['stock-preview.tabs']) =>
     <label>{symbol} {name ?? '无简称'}<input aria-label="草稿" /></label>)
@@ -114,7 +140,7 @@ it('扩展按 order 和 id 追加，只有选中面板挂载，切股和重开�
     { name: 'stock-preview.tabs', id: 'first', label: '概览', order: 1, component: Other },
     { name: 'stock-preview.footer', id: 'status', component: ({ view }) => <footer>{view}</footer> },
   ])
-  expect(tabs()).toEqual(['日 K', '分时', '概览', '研究', '附录'])
+  expect(tabs()).toEqual(['日 K', '周 K', '月 K', '分时', '概览', '研究', '附录'])
   expect(Research).not.toHaveBeenCalled()
   expect(host.querySelector('footer')?.textContent).toBe('daily')
   click('研究')

@@ -183,7 +183,7 @@ class PullConfig:
         "date_format", "time_field", "auth", "timeout_seconds",
         "page_param", "page_size_param", "page_size", "page_start", "max_pages",
         "fanout", "schedule_time", "schedule_period", "schedule_day",
-        "schedule_trading_only", "since_param", "granularity",
+        "schedule_trading_only", "since_param", "granularity", "run_history",
     )
 
     def __init__(
@@ -221,6 +221,7 @@ class PullConfig:
         schedule_trading_only: bool = False,
         since_param: str | None = None,
         granularity: str = "auto",
+        run_history: list[dict] | None = None,
     ) -> None:
         self.fanout = fanout or None       # 两级拉取配方 (见 fanout.py), None=单请求
         self.url = url
@@ -242,6 +243,7 @@ class PullConfig:
         self.last_status = last_status      # "success" | "error"
         self.last_message = last_message
         self.last_rows = last_rows
+        self.run_history = [row for row in run_history[:12] if isinstance(row, dict)] if isinstance(run_history, list) else []
         self.next_run = next_run            # 下次预计运行 (ISO, 调度器写入)
         self.time_window_start = time_window_start  # 每日拉取窗口起始 "HH:MM", None=不限
         self.time_window_end = time_window_end      # 每日拉取窗口结束 "HH:MM", None=不限
@@ -319,6 +321,15 @@ class PullConfig:
         # 决定 series 端点口径与列表迷你图形态; 手改非法值归一 auto (fail-closed)。
         self.granularity = granularity if granularity in ("auto", "intraday", "daily") else "auto"
 
+    def record_run(self, *, at: str, trigger: str, status: str, message: str, rows: int | None = None,
+                   data_date: str | None = None) -> None:
+        previous = self.run_history
+        if not previous and self.last_run:
+            previous = [{"at": self.last_run, "trigger": "unknown", "status": self.last_status,
+                         "rows": self.last_rows, "date": None}]
+        self.last_run, self.last_status, self.last_message, self.last_rows = at, status, message, rows
+        self.run_history = [{"at": at, "trigger": trigger, "status": status, "rows": rows, "date": data_date}, *previous[:11]]
+
     def to_dict(self) -> dict:
         return {
             "url": self.url,
@@ -334,6 +345,7 @@ class PullConfig:
             "last_status": self.last_status,
             "last_message": self.last_message,
             "last_rows": self.last_rows,
+            "run_history": self.run_history,
             "next_run": self.next_run,
             "time_window_start": self.time_window_start,
             "time_window_end": self.time_window_end,
@@ -374,6 +386,7 @@ class PullConfig:
             last_status=d.get("last_status"),
             last_message=d.get("last_message"),
             last_rows=d.get("last_rows"),
+            run_history=d.get("run_history"),
             next_run=d.get("next_run"),
             time_window_start=d.get("time_window_start"),
             time_window_end=d.get("time_window_end"),
@@ -623,6 +636,13 @@ class ExtConfigStore:
             logger.info("ext_configs.json 已迁移至 ext/ (备份: %s)", backup.name)
         except Exception as e:
             logger.warning("ext_configs 迁移失败: %s", e)
+
+
+def record_pull(store: ExtConfigStore, config_id: str, **record) -> None:
+    config = store.get(config_id)
+    if config is not None and config.pull is not None:
+        config.pull.record_run(**record)
+        store.upsert(config, keep_strategy_cache=True)
 
 
 # ---------------------------------------------------------------------------

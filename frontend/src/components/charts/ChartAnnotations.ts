@@ -178,16 +178,20 @@ export class ChartAnnotations implements ISeriesPrimitive<Time> {
           }
         }
       }
-      let labelRight = -Infinity
-      if (!this.compact) for (const label of this.data.labels ?? []) {
+      const labels = this.data.labels ?? []
+      let nextLabelLeft = Infinity
+      if (!this.compact) for (let index = labels.length - 1; index >= 0; index--) {
+        const label = labels[index]
         const x = ts.timeToCoordinate(label.time), y = series.priceToCoordinate(label.value)
         if (x == null || y == null || x < 0 || x > width) continue
-        const textWidth = ctx.measureText(label.text).width
-        if (x - textWidth / 2 < labelRight + 4) continue
         if (this.data.readouts?.length && y - 4 < headerBottom + 12) continue
+        const textWidth = ctx.measureText(label.text).width
+        if (textWidth + 4 > width) continue
+        const left = Math.max(2, Math.min(x - textWidth / 2, width - textWidth - 2))
+        if (left + textWidth + 4 > nextLabelLeft) continue
         ctx.fillStyle = label.color ?? this.data.textColor ?? '#A1A1AA'
-        ctx.fillText(label.text, x - textWidth / 2, Math.max(28, y - 4))
-        labelRight = x + textWidth / 2
+        ctx.fillText(label.text, left, Math.max(28, y - 4))
+        nextLabelLeft = left
       }
       ctx.restore()
     })

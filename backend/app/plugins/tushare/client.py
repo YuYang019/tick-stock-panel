@@ -22,7 +22,7 @@ import polars as pl
 
 logger = logging.getLogger(__name__)
 
-BASE_URL = "http://api.tushare.pro"
+BASE_URL = "https://api.tushare.pro"
 
 _DEFAULT_RPM = 200  # 默认每接口每分钟 200 次(2000 积分档常见上限), TUSHARE_RPM 覆盖
 _RATE_RETRY_BACKOFF_S = (3.0, 10.0, 30.0)  # 限频退避重试(最多 3 次)

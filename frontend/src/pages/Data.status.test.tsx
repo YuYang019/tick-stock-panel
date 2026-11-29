@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Data } from './Data'
+import { finalizeFrontendExtensions } from '@/extensions/registry'
 import type { DataStatus } from '@/lib/api'
 
 vi.mock('@/lib/api', () => ({ api: {
@@ -31,6 +32,7 @@ vi.mock('@/components/EndpointTestDialog', () => ({ EndpointTestDialog: () => nu
 let host: HTMLDivElement
 let root: Root
 let client: QueryClient
+finalizeFrontendExtensions(new Set())
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })

@@ -35,6 +35,7 @@ interface Props {
   onPriceDoubleClick?: (price: number, currentPrice: number) => void
   currentPrice?: number
   pricePrecision?: number
+  invertPriceScale?: boolean
   /** 右侧预留空白带宽度(px)，给价位文字标签留位置 */
   rightOffsetPixels?: number
 }
@@ -256,6 +257,7 @@ export function FinancialPlot(props: Props) {
       }
       item.data = spec.data
       if (spec.pane > 0) item.api.priceScale().applyOptions({
+        ...(props.invertPriceScale !== undefined ? { invertScale: false } : {}),
         entireTextOnly: !!props.intraday,
         scaleMargins: spec.id === 'volume' ? { top: props.intraday ? 0.22 : 0.3, bottom: 0 } : { top: 0.28, bottom: 0.08 },
       })
@@ -299,6 +301,11 @@ export function FinancialPlot(props: Props) {
     if (reset) props.onHover?.(null)
     scopeRef.current = props.scope
   }, [props.scope, props.series, props.paneHeights, props.intraday, props.visibleBars, props.pricePrecision])
+
+  useEffect(() => {
+    if (props.invertPriceScale === undefined) return
+    chartRef.current?.priceScale('right', 0).applyOptions({ invertScale: props.invertPriceScale })
+  }, [props.invertPriceScale])
 
   useEffect(() => {
     const lines = [...(props.annotations?.priceLines ?? [])]

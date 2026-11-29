@@ -446,7 +446,8 @@ export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
           {/* 底部提示 */}
           <div className="px-4 py-1.5 border-t border-border shrink-0">
             <span className="text-[10px] text-muted">
-              每列各自按当日涨幅排序 · 点击单元格追踪概念在各日的排名变化
+              {kind === 'industry' && '历史涨幅按当前行业成分汇总 · '}
+              每列各自按当日涨幅排序 · 点击单元格追踪{dimLabel}在各日的排名变化
             </span>
           </div>
     </Modal>

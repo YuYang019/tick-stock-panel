@@ -83,6 +83,22 @@ it('avoids overlapping volume labels and hides them in compact mode without remo
   expect(ctx.fillText).toHaveBeenCalledExactlyOnceWith('成交量', 8, 14)
 })
 
+it('keeps the newest visible volume label inside the pane and drops an overlapping older label', () => {
+  const { painted, draw } = setup({ dates, labels: [
+    { time: dates[0], value: 10, text: '2x' },
+    { time: dates[1], value: 10, text: '1.5x' },
+    { time: dates[2], value: 10, text: '12.5x' },
+  ] })
+  const width = 48
+  draw(width)
+
+  expect(painted.map(label => label.text).sort()).toEqual(['12.5x', '2x'])
+  for (const label of painted) {
+    expect(label.x).toBeGreaterThan(0)
+    expect(label.x + label.text.length * 5).toBeLessThan(width)
+  }
+})
+
 it('drops its chart references when detached and stops requesting draws', () => {
   const { annotation, ctx, draw, requestUpdate } = setup({ dates })
   requestUpdate.mockClear()

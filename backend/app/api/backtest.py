@@ -162,11 +162,7 @@ class FactorBacktestRequest(BaseModel):
 def factor_run(req: FactorBacktestRequest, request: Request):
     """因子回测 — IC/IR 分析 + 分层回测。"""
     from app.backtest.factor import FactorBacktestService, FactorConfig
-    from app.factors.registry import missing_factor_ids
-
-    invalid = missing_factor_ids([req.factor_name])
-    if invalid:
-        raise HTTPException(status_code=400, detail=f"不支持的因子: {', '.join(invalid)}")
+    _validate_factor_names([req.factor_name])
 
     engine = _get_engine(request)
     svc = FactorBacktestService(engine)
@@ -207,8 +203,21 @@ def factor_run(req: FactorBacktestRequest, request: Request):
     return _stamp_daily_data(result)
 
 
+def _validate_factor_names(names: list[str]) -> None:
+    from app.factors.registry import factor_calculation_order, missing_factor_ids
+    from app.factors.relative_strength import reject_retired_factors
+
+    try:
+        reject_retired_factors(factor_calculation_order(names))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    invalid = missing_factor_ids(names)
+    if invalid:
+        raise HTTPException(status_code=400, detail=f"不支持的因子: {', '.join(invalid)}")
+
+
 class FactorBatchRequest(BaseModel):
-    factor_names: list[str] = Field(..., min_length=1, max_length=128)  # 目录 78 + 相对强度 18 + 自定义余量
+    factor_names: list[str] = Field(..., min_length=1, max_length=128)
     symbols: list[str] | None = None
     start: date | None = None
     end: date | None = None
@@ -227,12 +236,8 @@ def factor_batch(req: FactorBatchRequest, request: Request):
         FactorBacktestService,
         FactorBatchConfig,
     )
-    from app.factors.registry import missing_factor_ids
-
     factor_names = list(dict.fromkeys(req.factor_names))
-    invalid = missing_factor_ids(factor_names)
-    if invalid:
-        raise HTTPException(status_code=400, detail=f"不支持的因子: {', '.join(invalid)}")
+    _validate_factor_names(factor_names)
 
     end = req.end or cn_today()
     start = _resolve_start(req, end, FACTOR_DEFAULT_DAYS)
@@ -493,10 +498,12 @@ def strategy_run_evidence(run_id: str):
 
 class _BacktestJob:
     """单个回测任务的状态, 存模块级供重连使用。"""
-    __slots__ = ("key", "cancel_event", "progress", "result", "error", "done", "finish_ts",
-                 "daily_data_revisions", "started", "expiry_timer", "__weakref__")
+    __slots__ = (
+        "__weakref__", "cancel_event", "daily_data_revisions", "done", "error", "expiry_timer",
+        "finish_ts", "key", "market_revision", "progress", "result", "started",
+    )
 
-    def __init__(self, key: str):
+    def __init__(self, key: str, market_revision=None):
         self.key = key
         self.cancel_event = threading.Event()
         self.progress: list[dict] = []   # 进度历史 (新连接可回放)
@@ -507,6 +514,7 @@ class _BacktestJob:
         self.expiry_timer = None
         self.finish_ts: float = 0.0
         self.daily_data_revisions = _daily_data_revisions()
+        self.market_revision = market_revision
 
 
 # 模块级任务表: key -> _BacktestJob
@@ -539,7 +547,7 @@ def _cleanup_stale_jobs():
             _drop_job(key)
 
 
-def _acquire_or_evict_job(job_key: str, *, force: bool, on_submit=None) -> tuple[_BacktestJob, bool]:
+def _acquire_or_evict_job(job_key: str, *, force: bool, on_submit=None, market_revision=None) -> tuple[_BacktestJob, bool]:
     """获取或创建任务, 返回 (job, is_new)。
 
     force 强制重跑: 同 key 已完成任务 (5 分钟 TTL 内) 直接丢弃重建, 不回放旧
@@ -549,7 +557,7 @@ def _acquire_or_evict_job(job_key: str, *, force: bool, on_submit=None) -> tuple
     """
     with _jobs_lock:
         job = _running_jobs.get(job_key)
-        if job is not None and force and job.done:
+        if job is not None and job.done and (force or job.market_revision != market_revision):
             job = None
         if job is None:
             if sum(not current.done for current in _running_jobs.values()) >= _MAX_ACTIVE_JOBS:
@@ -560,7 +568,7 @@ def _acquire_or_evict_job(job_key: str, *, force: bool, on_submit=None) -> tuple
             if on_submit is not None:
                 on_submit()
             _drop_job(job_key)
-            job = _BacktestJob(job_key)
+            job = _BacktestJob(job_key, market_revision)
             _running_jobs[job_key] = job
             return job, True
         workload.record("backtest.task", "cache_hit" if job.done else "shared")
@@ -728,8 +736,25 @@ async def strategy_stream(
                 json.loads(raw)
             except json.JSONDecodeError as exc:
                 raise HTTPException(400, "回测参数必须是有效 JSON") from exc
+    parsed_regime_filter = json.loads(regime_filter) if regime_filter else None
+    if parsed_regime_filter is not None and not isinstance(parsed_regime_filter, dict):
+        raise HTTPException(400, "市场环境过滤必须是对象")
+    market_revision = None
+    if (parsed_regime_filter or {}).get("market_conditions"):
+        from app.services.market_breadth import parse_market_conditions
+        from app.services.regime_builder import index_history_signature, regime_history_signature
+
+        data_dir = request.app.state.repo.store.data_dir
+        try:
+            conditions = parse_market_conditions(parsed_regime_filter["market_conditions"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        market_revision = (str(data_dir), regime_history_signature(data_dir))
+        if any(condition.pair is not None for condition in conditions):
+            market_revision += (index_history_signature(data_dir, end_date),)
     job, _ = (_BacktestJob(job_key), False) if guard_violated else _acquire_or_evict_job(
         job_key, force=force, on_submit=lambda: admit_request(request, COOKIE_NAME),
+        market_revision=market_revision,
     )
 
     async def event_generator():
@@ -784,7 +809,7 @@ async def strategy_stream(
                 holding_days=int(holding_days),
                 asset_type=asset_type,
                 minute_fill=minute_fill,
-                regime_filter=json.loads(regime_filter) if regime_filter else None,
+                regime_filter=parsed_regime_filter,
             )
 
             def _run_backtest():

@@ -70,7 +70,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(kline_api, "_get_stock_info", lambda repo, symbol: {"name": "浦发银行"})
     monkeypatch.setattr(kline_api, "_attach_ext", lambda resp, *a, **k: resp)
     # 本地无数据时的实时拉取回退默认不出网; 需要时由用例覆盖
-    monkeypatch.setattr(kline_api, "live_enriched_frame", lambda request, symbol, count: pl.DataFrame())
+    monkeypatch.setattr(kline_api, "live_enriched_frame", lambda *args: pl.DataFrame())
     app = FastAPI()
     app.include_router(indicators_api.router)
     app.include_router(kline_api.router)
@@ -187,6 +187,76 @@ def test_series_aligns_with_kline_daily_and_crops_warmup(env) -> None:
     # live 行参与计算: 末值受 99 元实时价影响
     short = outputs[0]["values"]
     assert short[-1] > short[-2] + 1
+
+
+def test_period_week_uses_full_open_and_respects_end_date(env) -> None:
+    client, repo, _ = env
+    params = {"symbol": SYMBOL, "timeframe": "1w", "start_date": "2026-10-07", "end_date": "2026-10-08"}
+    response = client.get("/api/kline/period", params=params)
+    assert response.status_code == 200
+    daily = repo.history.filter(pl.col("date").is_between(date(2026, 10, 5), date(2026, 10, 8)))
+    [candle] = response.json()["rows"]
+    assert candle["date"] == "2026-10-08"
+    assert candle["open"] == daily["open"][0]
+    assert candle["close"] == daily["close"][-1]
+    assert candle["high"] == daily["high"].max()
+    assert candle["low"] == daily["low"].min()
+    assert candle["volume"] == daily["volume"].sum()
+    assert candle["amount"] == daily["amount"].sum()
+    weekly_closes = [repo.history.filter(pl.col("date") == date(2026, 10, 2) - timedelta(weeks=i))["close"][0]
+                     for i in range(4)]
+    assert candle["ma5"] == pytest.approx((sum(weekly_closes) + candle["close"]) / 5)
+    assert client.get("/api/kline/period", params={**params, "timeframe": "1d"}).status_code == 422
+    assert client.get("/api/kline/period", params={**params, "end_date": "2026-10-06"}).status_code == 400
+
+
+def test_period_missing_data_and_provider_failure(env, monkeypatch) -> None:
+    client, repo, _ = env
+    repo.history = repo.history.clear()
+    params = {"symbol": SYMBOL, "timeframe": "1w", "start_date": "2026-10-05", "end_date": "2026-10-09"}
+    response = client.get("/api/kline/period", params=params)
+    assert response.status_code == 200
+    assert response.json()["rows"] == []
+    series = client.get("/api/indicators/series", params={**params, "ids": "zhixing"})
+    assert series.status_code == 200
+    assert series.json()["dates"] == []
+
+    def unavailable(*args):
+        raise OSError("provider unavailable")
+
+    monkeypatch.setattr(kline_api, "live_enriched_frame", unavailable)
+    assert client.get("/api/kline/period", params=params).status_code == 502
+
+
+@pytest.mark.parametrize("bars", [113, 114])
+def test_monthly_zhixing_warmup_and_live_alignment(env, bars) -> None:
+    client, repo, _ = env
+    month_numbers = range(2026 * 12 + 10 - bars, 2026 * 12 + 9)
+    months = [date(month // 12, month % 12 + 1, 1) for month in month_numbers]
+    closes = [float(index) for index in range(1, bars)]
+    repo.history = pl.DataFrame({
+        "symbol": [SYMBOL] * len(months), "date": months, "open": closes, "close": closes,
+        "high": closes, "low": closes, "volume": [100.0] * len(months), "amount": [1000.0] * len(months),
+    })
+    params = {"symbol": SYMBOL, "timeframe": "1mo", "start_date": "2026-10-05", "end_date": TODAY.isoformat()}
+    candle_res = client.get("/api/kline/period", params=params)
+    indicator_res = client.get("/api/indicators/series", params={**params, "ids": "zhixing"})
+    assert candle_res.status_code == indicator_res.status_code == 200
+    [candle] = candle_res.json()["rows"]
+    assert candle["date"] == TODAY.isoformat()
+    assert candle["close"] == 99.0
+    assert candle["volume"] == 10.0
+    series = indicator_res.json()
+    assert series["dates"] == [candle["date"]]
+    zhixing = series["indicators"]["zhixing"]
+    assert zhixing["history_bars"] == bars
+    assert zhixing["warmup_bars"] == 114
+    [value] = zhixing["outputs"][1]["values"]
+    if bars == 113:
+        assert value is None
+    else:
+        closes.append(candle["close"])
+        assert value == pytest.approx(sum(sum(closes[-size:]) / size for size in (14, 28, 57, 114)) / 4)
 
 
 def test_series_ids_limit_unknown_and_empty(env) -> None:

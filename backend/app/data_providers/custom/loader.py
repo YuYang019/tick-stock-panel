@@ -102,15 +102,23 @@ def list_plugins() -> list[dict]:
     裁剪声明的插件 (如 tushare 按 token 权限) 不会在能力矩阵里露出实际不可路由的
     数据集, 与 provider_has_dataset 保持同一口径。未注册插件按 manifest 展示。
     """
+    from app.data_providers import observation
+
     out = []
     for status in _PLUGIN_STATUS.values():
         provider = _PROVIDERS.get(status["name"])
         if provider is not None:
             try:
-                live = provider.config.datasets
-                status = {**status, "datasets": [d for d in status["datasets"] if d in live]}
+                config = provider.config
+                live = getattr(config, 'cached_datasets', None)
+                if live is None:
+                    live = config.datasets
+                declared = status['datasets']
+                issues = {cap: observation.runtime_issue(status, provider, cap, live) for cap in observation.FIELDS if cap in declared}
+                status = {**status, "datasets": [d for d in declared if d in live or d in observation.FIELDS], 'capability_issues': issues}
             except Exception as e:  # noqa: BLE001 — 读声明失败按 manifest 展示, 不影响列表
                 logger.warning("插件 %s 读取 datasets 失败: %s", status["name"], e)
+                status = {**status, 'capability_issues': dict.fromkeys(observation.FIELDS, '无法读取插件能力声明')}
         out.append(status)
     return out
 
@@ -613,6 +621,7 @@ def _load_builtin_plugins() -> None:
 
 
 def _manifest_status(manifest, available, reason, origin="builtin"):
+    from app.data_providers.observation import PACK_LABELS
     name = manifest["name"]
     runtime = str(manifest.get("runtime", "none")).lower()
     return {
@@ -620,6 +629,8 @@ def _manifest_status(manifest, available, reason, origin="builtin"):
         "origin": origin,
         "display_name": manifest.get("display_name", name),
         "datasets": list(manifest.get("datasets", []) or []),
+        "observation_packs": list(manifest.get("observation_packs", [])),
+        "observation_pack_labels": [PACK_LABELS[key] for key in manifest.get('observation_packs', [])],
         "runtime": runtime,
         "available": available,
         "status": reason,
@@ -651,6 +662,8 @@ def _register_one_plugin(manifest: dict) -> None:
     if manifest.get("hidden"):
         logger.info("插件 %s 标记为 hidden, 跳过注册", name)
         return
+    from app.data_providers import observation
+    observation.validate(manifest)
     runtime = str(manifest.get("runtime", "none")).lower()
     # 委托检测: 调用插件自己的 check 函数 (node 型/python 型各自实现)
     available, reason = _call_check(manifest.get("check"))

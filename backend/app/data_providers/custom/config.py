@@ -103,6 +103,8 @@ def _dataset_from_dict(raw: dict[str, Any]) -> DatasetConfig:
 
 
 def config_from_dict(raw: dict[str, Any], path: Path | None = None) -> CustomSourceConfig:
+    if {'observation_daily', 'fund_disclosure'}.intersection(raw.get('datasets') or {}):
+        raise ValueError('市场观测和基金季报需要代码插件')
     datasets = {
         name: _dataset_from_dict(cfg)
         for name, cfg in (raw.get("datasets") or {}).items()

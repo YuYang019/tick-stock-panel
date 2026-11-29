@@ -74,6 +74,70 @@ def cold_restart():
     packages.discover()
 
 
+def test_observation_archive_routes_only_declared_pack(isolated):
+    from app.data_providers.capabilities import build_capability_matrix
+
+    code = CODE.replace('"realtime": {}', '"observation_daily": {}').replace(
+        'def get_realtime(self):', 'observation_packs = ("margin",)\n    def get_observation_daily(self, pack, start, end):')
+    install(bundle(code=code, datasets=['observation_daily'], observation_packs=['margin']))
+    matrix = build_capability_matrix({'observation_daily_provider': 'demo_source'}, 'expert')
+    daily = next(item for item in matrix['capabilities'] if item['id'] == 'observation_daily')
+    assert daily['usable'] and [(row['name'], row['observation_packs']) for row in daily['candidates']] == [('demo_source', ['margin'])]
+    fund = next(item for item in matrix['capabilities'] if item['id'] == 'fund_disclosure')
+    assert not fund['usable'] and not fund['candidates']
+    with pytest.raises(ValueError, match='observation_packs'):
+        packages.inspect_archive(bundle(code=code, datasets=['observation_daily'], observation_packs=['unknown']))
+
+
+def test_installed_partial_provider_supplies_scheduler_and_manual_checks(isolated, monkeypatch):
+    from datetime import date, datetime
+
+    from app.api import settings as settings_api
+    from app.custom.observation_workbench import funding, routes, sync_status
+    from app.market_time import CN_TZ
+
+    code = '''from types import SimpleNamespace
+import polars as pl
+class Provider:
+    name = 'demo_source'
+    config = SimpleNamespace(datasets={'observation_daily': None})
+    observation_packs = ('margin',)
+    def get_observation_daily(self, pack, start, end):
+        assert pack == 'margin'
+        return pl.DataFrame({'date': [end], 'margin_net': [1.], 'margin_balance': [10.]})
+    def close(self): pass
+'''
+    install(bundle(code=code, datasets=['observation_daily'], observation_packs=['margin']))
+    preferences.initialize_observation_routes()
+    assert preferences.observation_route('observation_daily')[0] == 'demo_source'
+    install(bundle(name='second', code=code.replace('demo_source', 'second').replace('[10.]', '[20.]'), datasets=['observation_daily'], observation_packs=['margin']))
+    day = date(2026, 11, 25)
+    monkeypatch.setattr(sync_status.market_breadth, 'market_trading_dates', lambda _: [day])
+    monkeypatch.setattr(sync_status, 'cn_now', lambda: datetime(2026, 11, 25, 18, tzinfo=CN_TZ))
+    monkeypatch.setattr(settings_api, 'detect_capabilities', lambda: {})
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.include_router(settings_api.router)
+    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=isolated))
+    http = TestClient(app)
+    base = '/api/observation-workbench'
+    assert http.patch(base + '/subscriptions', json={'changes': {'margin': True}}).is_success
+    sync_status.tick(isolated)
+    assert funding.path(isolated, 'margin').exists()
+    for name in ('second', 'demo_source'):
+        assert http.put('/api/settings/preferences/data-providers', json={'observation_daily_provider': name}).is_success
+        if name == 'second':
+            sync_status.tick(isolated)
+        else:
+            assert http.post(base + '/sync-status/margin/check', json={}).is_success
+        assert sync_status.resolve(isolated, 'margin').active == name
+    assert http.post(base + '/sync-status/valuation/check', json={}).status_code == 422
+    assert not funding.path(isolated, 'valuation').exists()
+    assert http.patch(base + '/subscriptions', json={'changes': {'margin': False}}).is_success
+    item = next(row for row in http.get(base + '/sync-status').json()['items'] if row['key'] == 'margin')
+    assert item['has_snapshot'] and not item['enabled']
+
+
 def test_inspection_does_not_execute_code(isolated):
     data = bundle(code="raise RuntimeError('must not execute during preview')")
     preview, _ = packages.inspect_archive(data)
@@ -246,6 +310,7 @@ def test_confirmed_uninstall_resets_only_its_routes_and_preserves_keys(isolated)
 
     expected = {cap["field"]: cap["default"] for cap in CAPABILITY_REGISTRY if cap["field"]}
     expected["daily_data_provider"] = "other_source"
+    expected.update(observation_daily_provider_revision=2, fund_disclosure_provider_revision=2)
     assert preferences.load() == {**expected, "realtime_quotes_enabled": False}
     assert "恢复默认" in result["message"]
     assert packages.read_state("demo_source")["remove"]

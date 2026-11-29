@@ -416,7 +416,7 @@ def _probe_handlers(**over):
 
 def test_init_sends_no_request_and_declares_full_set():
     provider, fake = _provider(_probe_handlers())
-    assert set(provider.config.datasets) == {"daily", "adj_factor", "minute", "financial"}
+    assert set(provider.config.datasets) == {"daily", "adj_factor", "minute", "financial", 'observation_daily', 'fund_disclosure'}
     assert "realtime" not in provider.config.datasets  # rt_k 未实现, 不声明
     assert fake.calls == []
 
@@ -766,7 +766,7 @@ def test_manifest_and_loader_registration(monkeypatch):
     assert manifest is not None
     assert manifest["entry"] == "app.plugins.tushare.provider:TushareProvider"
     assert manifest["runtime"] == "none" and manifest["api_key_env"] == tp.API_KEY_ENV
-    assert set(manifest["datasets"]) == {"daily", "adj_factor", "minute", "financial"}
+    assert set(manifest["datasets"]) == {"daily", "adj_factor", "minute", "financial", 'observation_daily', 'fund_disclosure'}
 
     monkeypatch.setattr(loader, "_PROVIDERS", {})
     monkeypatch.setattr(loader, "_PLUGIN_STATUS", {})

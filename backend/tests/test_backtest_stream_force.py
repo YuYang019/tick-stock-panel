@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import date
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import backtest as bt
 from app.api.backtest import router
+from app.services.regime_builder import index_history_signature
 
 
 def _client() -> TestClient:
@@ -114,6 +116,26 @@ def test_force_evicts_done_job_within_ttl(monkeypatch):
     job, is_new = bt._acquire_or_evict_job(forced_key, force=False)
     assert is_new is False
     assert job is done
+
+
+def test_changed_index_partition_invalidates_completed_observation_job(tmp_path, monkeypatch):
+    end = date(2026, 11, 20)
+    partition = tmp_path / "kline_index_enriched" / f"date={end}"
+    partition.mkdir(parents=True)
+    file = partition / "part.parquet"
+    file.write_bytes(b"initial")
+    revision = index_history_signature(tmp_path, end)
+    key = "index-observation-revision-test"
+    monkeypatch.delitem(bt._running_jobs, key, raising=False)
+    monkeypatch.setitem(bt._running_jobs, key, bt._BacktestJob(key, revision))
+    original = bt._running_jobs[key]
+    original.done = True
+    assert bt._acquire_or_evict_job(key, force=False, market_revision=revision) == (original, False)
+
+    file.write_bytes(b"corrected daily closes")
+    updated, created = bt._acquire_or_evict_job(key, force=False, market_revision=index_history_signature(tmp_path, end))
+    assert created
+    assert updated is not original
 
 
 def test_cancel_resolves_minute_fill_and_regime_filter(monkeypatch):

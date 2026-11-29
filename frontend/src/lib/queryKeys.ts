@@ -12,7 +12,17 @@ export const DAILY_DATA_QUERY_PREFIXES = new Set([
   'screener-cached', 'screener-kline-batch', 'market-snapshot', 'overview-market',
   'index-quotes', 'index-daily', 'watchlist-enriched', 'kline-batch', 'kline', 'kline-latest', 'stock-levels',
   'regime-history', 'regime-latest', 'regime-states', 'regime-coverage', 'regime-phases', 'regime-mainline',
+  'regime-index-observation', 'regime-observation-indices',
+  'observation-preview',
+  'kline-period',
 ])
+
+export function isDailyDataQueryKey(key: readonly unknown[]) {
+  return DAILY_DATA_QUERY_PREFIXES.has(String(key[0])) || (key[0] === 'indicators' && key[1] === 'period-series')
+}
+
+const periodSeriesPrefix = (symbol: string, timeframe: '1w' | '1mo', start: string, end: string) =>
+  ['indicators', 'period-series', symbol, timeframe, start, end] as const
 
 /** 分钟落盘补拉后的体检与直接消费查询, 不影响日K/财务或独立的指数分钟数据。 */
 export const MINUTE_DATA_QUERY_PREFIXES = new Set([
@@ -129,6 +139,8 @@ export const QK = {
   // Kline
   kline:                (symbol: string, start: string, end: string, extColumns?: string) =>
                            ['kline', symbol, start, end, extColumns ?? ''] as const,
+  klinePeriod:          (symbol: string, timeframe: '1w' | '1mo', start: string, end: string) =>
+                           ['kline-period', symbol, timeframe, start, end] as const,
   // 批量标的名称查询键: 排序后 join — 同一集合不同来源顺序 (draft/分组成员/
   // 持仓+订单合并) 得到同一键, 复用缓存而不是各拼各的重复请求。
   instrumentNames:      (symbols: readonly string[]) =>
@@ -161,6 +173,9 @@ export const QK = {
     /** ids 需由调用方排序去重, 保证同一组合命中同一 cache */
     series:    (symbol: string, ids: readonly string[], start: string, end: string) =>
                  ['indicators', 'series', symbol, ids.join(','), start, end] as const,
+    periodSeriesPrefix,
+    periodSeries: (symbol: string, timeframe: '1w' | '1mo', start: string, end: string, ids: readonly string[]) =>
+                 [...periodSeriesPrefix(symbol, timeframe, start, end), ids.join(',')] as const,
     preview:   (formula: string, symbol: string, start: string, end: string) =>
                  ['indicators', 'preview', formula, symbol, start, end] as const,
   },
@@ -187,11 +202,6 @@ export const QK = {
 
   // AI 大盘复盘
   reviewReports:        ['review-reports'] as const,
-  sentimentCycle:       (asOf?: string) => ['sentiment-cycle', asOf ?? 'latest'] as const,
-  taMethods:            ['ta-methods'] as const,
-  taMethod:             (id: string) => ['ta-method', id] as const,
-  marketStyle:          (asOf?: string) => ['market-style', asOf ?? 'latest'] as const,
-  sectorCycles:         (kind: string) => ['sector-cycles', kind] as const,
 
   // 概念涨幅轮动矩阵
   rpsRotation:          (days: number) => ['rps-rotation', days] as const,
@@ -203,6 +213,20 @@ export const QK = {
                          ['regime-history', range.start ?? '', range.end ?? '', range.limit ?? 0] as const,
   // 失效用裸前缀: 前缀匹配所有历史查询变体 (regimeHistory() 带哨兵值匹配不到任何键)
   regimeHistoryPrefix:  ['regime-history'] as const,
+  regimeMetrics:        ['regime-metrics'] as const,
+  observationCatalog: ['observation-workbench', 'catalog', 3] as const,
+  observationSyncStatus: ['observation-workbench', 'sync-status'] as const,
+  observationPublications: ['observation-workbench', 'publications', 1] as const,
+  observationFundPrefix: (provider: string, symbol: string) => ['observation-fund', provider, symbol] as const,
+  observationCrowdingPrefix: (provider: string) => ['observation-crowding', provider] as const,
+  observationBoards: ['observation-workbench', 'boards', 3] as const,
+  observationCheck: (inputs: string[], formulas: string[]) => ['observation-workbench', 'check', inputs, formulas] as const,
+  observationPreviewPrefix: ['observation-preview'] as const,
+  observationPreview: (view: unknown) => ['observation-preview', 3, view] as const,
+  regimeObservationIndices: ['regime-observation-indices'] as const,
+  regimeIndexObservationPrefix: ['regime-index-observation'] as const,
+  regimeIndexObservation: (symbol?: string, benchmark?: string, start?: string, end?: string) =>
+                         ['regime-index-observation', symbol ?? '', benchmark ?? '', start ?? '', end ?? ''] as const,
   regimeLatest:         ['regime-latest'] as const,
   regimeStates:         (days: number) => ['regime-states', days] as const,
   regimeCoverage:       ['regime-coverage'] as const,

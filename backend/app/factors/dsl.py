@@ -81,7 +81,7 @@ GROUP_OPERATORS = frozenset({"group_rank", "group_zscore", "group_mean"})
 CROSS_OPERATORS = frozenset({"rank", "zscore", "winsorize"}) | GROUP_OPERATORS
 # 分组键 → 帧内列; industry = 同花顺二级行业 (点时归档, 早于首份归档回退快照并在结果注记)
 GROUP_KEYS: dict[str, str] = {"industry": "_ind2"}
-GROUP_MIN_MEMBERS = 5  # 组内有效成员 < 5 → null (与 rps_ind_* 同纪律)
+GROUP_MIN_MEMBERS = 5
 
 
 @dataclass
@@ -459,7 +459,11 @@ def _rolling_apply(inner: pl.Expr, op: str, n: int, extra: dict[str, float]) -> 
     raise AssertionError(op)
 
 
-def _compile_node(node: dict) -> tuple[pl.Expr | None, bool, bool]:
+def _partition(expr: pl.Expr, partition_by: str | None) -> pl.Expr:
+    return expr if partition_by is None else expr.over(partition_by)
+
+
+def _compile_node(node: dict, partition_by: str | None) -> tuple[pl.Expr | None, bool, bool]:
     """返回 (expr, needs_symbol_window, is_bool)。
 
     needs_symbol_window=True 表示该子树含 ts 窗口逻辑但尚未挂 over;
@@ -472,20 +476,20 @@ def _compile_node(node: dict) -> tuple[pl.Expr | None, bool, bool]:
         # 基准列/base 因子/虚拟因子统一以列引用; 虚拟因子由调用方物化 (运行期缺列 fail-closed)
         return pl.col(node["value"]), False, False
     if kind == "unary":
-        operand, needs_window, _ = _compile_node(node["children"][0])
+        operand, needs_window, _ = _compile_node(node["children"][0], partition_by)
         if operand is None:
             return None, False, False
         return -operand, needs_window, False
     if kind == "bin":
         op = node["value"]
-        left, left_window, _ = _compile_node(node["children"][0])
-        right, right_window, _ = _compile_node(node["children"][1])
+        left, left_window, _ = _compile_node(node["children"][0], partition_by)
+        right, right_window, _ = _compile_node(node["children"][1], partition_by)
         if left is None or right is None:
             return None, False, False
         if left_window:
-            left = left.over("symbol")
+            left = _partition(left, partition_by)
         if right_window:
-            right = right.over("symbol")
+            right = _partition(right, partition_by)
         if op == "+":
             return left + right, False, False
         if op == "-":
@@ -502,22 +506,22 @@ def _compile_node(node: dict) -> tuple[pl.Expr | None, bool, bool]:
             return left | right, False, True
         return None, False, False
     if kind == "call":
-        return _compile_call(node)
+        return _compile_call(node, partition_by)
     return None, False, False
 
 
-def _compile_call(node: dict) -> tuple[pl.Expr | None, bool, bool]:
+def _compile_call(node: dict, partition_by: str | None) -> tuple[pl.Expr | None, bool, bool]:
     name = node["value"]
     children = node["children"]
     constants: dict[str, float] = node.get("_constants", {})
     n_expr, _ = OPERATORS[name]
 
     if name in TS_OPERATORS:
-        inner, _, _ = _compile_node(children[0])
+        inner, _, _ = _compile_node(children[0], partition_by)
         if inner is None:
             return None, False, False
         if name in ("ts_corr", "ts_cov"):
-            second, _, _ = _compile_node(children[1])
+            second, _, _ = _compile_node(children[1], partition_by)
             if second is None:
                 return None, False, False
             n = int(constants.get("n", 0))
@@ -531,11 +535,11 @@ def _compile_call(node: dict) -> tuple[pl.Expr | None, bool, bool]:
         return expr, True, False
 
     if name in GROUP_OPERATORS:
-        inner, inner_window, _ = _compile_node(children[0])
+        inner, inner_window, _ = _compile_node(children[0], partition_by)
         if inner is None:
             return None, False, False
         if inner_window:
-            inner = inner.over("symbol")
+            inner = _partition(inner, partition_by)
         group_col = pl.col(GROUP_KEYS[children[1]["value"]])
         partition = ["date", GROUP_KEYS[children[1]["value"]]]
         # 组键为 null 的行不成组 (Polars over 会把 null 归为一组, 必须显式屏蔽)
@@ -553,11 +557,11 @@ def _compile_call(node: dict) -> tuple[pl.Expr | None, bool, bool]:
         return pl.when(enough).then(out).otherwise(None), False, False
 
     if name in CROSS_OPERATORS:
-        inner, inner_window, _ = _compile_node(children[0])
+        inner, inner_window, _ = _compile_node(children[0], partition_by)
         if inner is None:
             return None, False, False
         if inner_window:
-            inner = inner.over("symbol")
+            inner = _partition(inner, partition_by)
         if name == "rank":
             count = inner.count().over("date")
             return inner.rank(method="average").over("date") / count, False, False
@@ -571,30 +575,30 @@ def _compile_call(node: dict) -> tuple[pl.Expr | None, bool, bool]:
         return inner.clip(mean - k * std, mean + k * std), False, False
 
     if name == "if_else":
-        cond, cond_window, _ = _compile_node(children[0])
-        then_expr, then_window, _ = _compile_node(children[1])
-        else_expr, else_window, _ = _compile_node(children[2])
+        cond, cond_window, _ = _compile_node(children[0], partition_by)
+        then_expr, then_window, _ = _compile_node(children[1], partition_by)
+        else_expr, else_window, _ = _compile_node(children[2], partition_by)
         if cond is None or then_expr is None or else_expr is None:
             return None, False, False
         if cond_window:
-            cond = cond.over("symbol")
+            cond = _partition(cond, partition_by)
         if then_window:
-            then_expr = then_expr.over("symbol")
+            then_expr = _partition(then_expr, partition_by)
         if else_window:
-            else_expr = else_expr.over("symbol")
+            else_expr = _partition(else_expr, partition_by)
         return pl.when(cond).then(then_expr).otherwise(else_expr), False, False
 
     args: list[pl.Expr | None] = []
     arg_windows: list[bool] = []
     for index in range(n_expr):
-        arg, arg_window, _ = _compile_node(children[index])
+        arg, arg_window, _ = _compile_node(children[index], partition_by)
         args.append(arg)
         arg_windows.append(arg_window)
     if any(arg is None for arg in args):
         return None, False, False
     resolved: list[pl.Expr] = []
     for arg, arg_window in zip(args, arg_windows, strict=True):
-        resolved.append(arg.over("symbol") if arg_window else arg)
+        resolved.append(_partition(arg, partition_by) if arg_window else arg)
     first = resolved[0]
     if name == "log":
         return pl.when(first > 0).then(first.log()).otherwise(None), False, False
@@ -615,8 +619,10 @@ def _compile_call(node: dict) -> tuple[pl.Expr | None, bool, bool]:
     return None, False, False
 
 
-def compile_formula(text: str) -> CompiledFormula:
-    """编译公式文本; 永不抛异常, 失败以 errors 表达 (fail-closed)。"""
+def compile_formula(
+    text: str, *, input_columns: frozenset[str] | None = None, partition_by: str | None = "symbol",
+) -> CompiledFormula:
+    """显式输入模式不查询因子注册表；调用方必须先按交易日排序。"""
     if not isinstance(text, str) or not text.strip():
         return CompiledFormula(ok=False, errors=[DslError("E014", "语法错误: 表达式为空")], formula_text=text)
 
@@ -639,7 +645,18 @@ def compile_formula(text: str) -> CompiledFormula:
     if not identifiers:
         errors.append(DslError("E016", "常量表达式: 公式必须引用至少一个数据列或因子"))
 
+    from app.factors.relative_strength import reject_retired_factors
+
     for name in sorted(identifiers):
+        if input_columns is not None:
+            if name not in input_columns or name.startswith("__"):
+                errors.append(DslError("E001", f"未知输入: {name}", detail={"name": name}))
+            continue
+        try:
+            reject_retired_factors((name,))
+        except ValueError as exc:
+            errors.append(DslError("E001", str(exc), detail={"name": name}))
+            continue
         if name not in BASE_COLUMNS and get_factor(name) is None:
             errors.append(DslError("E001", f"未知标识符: {name}", detail={"name": name}))
 
@@ -653,7 +670,7 @@ def compile_formula(text: str) -> CompiledFormula:
     referenced_factors: set[str] = set()
     cross_sectional = False
     for name in identifiers:
-        if name in BASE_COLUMNS:
+        if input_columns is not None or name in BASE_COLUMNS:
             dependencies.add(name)
             continue
         spec = get_factor(name)
@@ -672,11 +689,17 @@ def compile_formula(text: str) -> CompiledFormula:
             n = constants_by_call.get(id(node), {}).get("n", 0)
             if 0 <= n <= max(WINDOW_MAX, DELAY_MAX):
                 bars += int(n)
-        for child in node["children"]:
+        children = node["children"]
+        if node["kind"] == "call" and node["value"] in GROUP_OPERATORS:
+            children = children[:1]
+        for child in children:
             collect_windows(child, bars)
 
     collect_windows(ast, 0)
-    warmup = max((factor_warmup_bars([name]) + bars for name, bars in windows.items()), default=1)
+    warmup = max((
+        (1 if input_columns is not None else factor_warmup_bars([name])) + bars
+        for name, bars in windows.items()
+    ), default=1)
 
     def _find_cross(node: dict) -> None:
         nonlocal cross_sectional
@@ -686,6 +709,10 @@ def compile_formula(text: str) -> CompiledFormula:
             _find_cross(child)
 
     _find_cross(ast)
+    if input_columns is not None and group_keys:
+        errors.append(DslError("E009", "显式输入模式不支持隐式行业分组"))
+    if input_columns is not None and partition_by is None and cross_sectional:
+        errors.append(DslError("E009", "单序列不支持截面运算"))
 
     if errors:
         return CompiledFormula(
@@ -769,16 +796,16 @@ def compile_formula(text: str) -> CompiledFormula:
     temp_exprs: list[pl.Expr] = []
     for item in reversed(temp_roots):
         root = copy.deepcopy(item["root"])
-        expr, needs_window, _ = _compile_node(root)
+        expr, needs_window, _ = _compile_node(root, partition_by)
         if expr is None:
             errors.append(DslError("E009", f"无法编译临时列: {item['alias']}"))
             continue
         if needs_window:
-            expr = expr.over("symbol")
+            expr = _partition(expr, partition_by)
         temp_exprs.append(expr.alias(item["alias"]))
 
     final_ast = copy.deepcopy(ast)
-    compiled, needs_window, is_bool = _compile_node(final_ast)
+    compiled, needs_window, is_bool = _compile_node(final_ast, partition_by)
     if compiled is None or errors:
         return CompiledFormula(
             ok=False,
@@ -789,7 +816,7 @@ def compile_formula(text: str) -> CompiledFormula:
             warmup_bars=warmup, cross_sectional=cross_sectional, formula_text=text,
         )
     if needs_window:
-        compiled = compiled.over("symbol")
+        compiled = _partition(compiled, partition_by)
     if is_bool:
         compiled = compiled.cast(pl.Float64)
 
@@ -799,6 +826,11 @@ def compile_formula(text: str) -> CompiledFormula:
     def frame_transform(frame: pl.DataFrame) -> pl.DataFrame | None:
         if not identifiers.issubset(frame.columns):
             return None
+        if input_columns is not None:
+            if partition_by is not None and partition_by not in frame.columns:
+                return None
+            if cross_sectional and "date" not in frame.columns:
+                return None
         result = frame
         attached: list[str] = []
         if group_columns - set(frame.columns):

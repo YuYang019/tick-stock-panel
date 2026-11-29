@@ -1,11 +1,18 @@
 import type { ComponentType, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
-import type { PluginDataSourceItem } from '@/lib/api'
+import type { ExtDataConfig, PipelineJobSummary, PluginDataSourceItem } from '@/lib/api'
 import type { BrandIconProps } from '@/components/BrandIcons'
 
 export const FRONTEND_EXTENSION_API_VERSION = 1 as const
 
 export interface FrontendSlotContextMap {
+  'data.profile.cards': { visible?: boolean }
+  'settings.data-sources.routes': Record<string, never>
+  'data.sync-history': {
+    pipeline: PipelineJobSummary[]
+    tables: ExtDataConfig[]
+    openPipelineJob: (id: string) => void
+  }
   'settings.data-sources.toolbar': {
     refresh: () => void
     selectSource: (name: string) => void
@@ -51,7 +58,7 @@ export type FrontendSlotRegistration<K extends FrontendSlotName = FrontendSlotNa
   id: string
   order?: number
   component: ComponentType<FrontendSlotContextMap[K]>
-} & (K extends 'stock-preview.tabs' ? { label: string } : unknown) : never
+} & (K extends 'stock-preview.tabs' ? { label: string } : K extends 'data.profile.cards' ? { label?: string; description?: string } : unknown) : never
 
 export interface FrontendExtensionRoute {
   id: string

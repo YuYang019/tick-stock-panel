@@ -6,6 +6,7 @@ from datetime import date
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app import secrets_store
 from app.config import settings
@@ -16,6 +17,34 @@ from app.services.web_search import (
     WebSearchDisabledError,
     WebSearchNotConfiguredError,
 )
+
+
+def test_extension_routes_keep_settings_and_require_panel_session(ws_env, monkeypatch):
+    from app.api.auth import COOKIE_NAME
+    from app.main import app
+    from app.services import api_gateway, auth, preferences
+
+    monkeypatch.setattr(auth, "is_configured", lambda: True)
+    monkeypatch.setattr(auth, "is_valid_session", lambda token: token == "accepted")
+    monkeypatch.setattr(preferences, "save", ws_env["prefs"].update)
+    _mock(lambda request: _search_response([_result()]))
+    client = TestClient(app)
+    path = "/api/settings/web-search"
+    assert "official.web-search" in app.state.extension_registry.extension_ids()
+    assert api_gateway.required_scope("GET", path) is None
+    assert client.get(path).status_code == 401
+    client.cookies.set(COOKIE_NAME, "accepted")
+    assert client.get(path).json()["config"]["daily_budget"] == 10
+    result = client.put(path, json={"enabled": True, "daily_budget": 20})
+    assert result.status_code == 200
+    assert result.json()["config"]["daily_budget"] == 20
+    assert ws_env["store"]["web_search_api_key"] == "sk-test"
+    assert "sk-test" not in result.text
+    trial = client.post(f"{path}/test", json={"query": "A股 收盘"})
+    assert trial.json()["sample"] == [{"title": "标题", "url": "https://example.com/a"}]
+    paths = app.openapi()["paths"]
+    assert "/api/sentiment-cycle" not in paths and "/api/ta-methods" not in paths
+    assert "/api/regime/phases" in paths
 
 
 @pytest.fixture()

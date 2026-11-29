@@ -238,6 +238,7 @@ def _build_user_prompt(
     raw_close: float | None = None,
     news: list[dict] | None = None,
     news_note: str = "",
+    benchmark: dict | None = None,
 ) -> str:
     """构建用户消息:标的 + 价位摘要 + 技术指标 JSON + 财务摘要 + 新闻 + 关注点 (+ 虚拟持仓)。
 
@@ -284,6 +285,14 @@ def _build_user_prompt(
             "(该标的暂无财务数据:当前为 Free 模式或尚未同步财务报表。"
             "请按系统提示词第 4 节的说明,在基本面/财务面维度给出\"接入中\"的友好提示,不要编造数据。)",
         ])
+
+    if benchmark:
+        returns = [
+            f"{window} 日 {value:+.2%}" for window in (20, 60)
+            if (value := benchmark.get(f"ret{window}")) is not None
+        ]
+        if returns:
+            parts.extend(["", f"基准指数 {benchmark['benchmark_name']}：{'、'.join(returns)}。"])
 
     if news:
         from app.services.web_search import render_for_prompt
@@ -349,42 +358,6 @@ async def _load_stock_news(repo, symbol: str) -> tuple[list[dict], str]:
     return results, ""
 
 
-def _load_ta_method(data_dir: Path, scenario: str) -> tuple[dict, dict]:
-    """加载心法 + 按场景选择; 失败回退出厂心法。"""
-    from app.analysis import method as ta_method
-    from app.services import preferences
-
-    selection = preferences.get_ta_method_selection()
-    loaded = ta_method.resolve_for_scenario(Path(data_dir), scenario, selection)
-    return loaded, selection
-
-
-def _ta_context(repo, symbol: str, df: pl.DataFrame, fins: dict) -> dict:
-    """收集心法评估所需的环境事实: 情绪周期、风格、板块强度、财务。
-
-    任何一项失败都降级为 None, 不影响技术面分析。
-    """
-    ctx: dict = {"financials": fins}
-    try:
-        from app.services import market_style, preferences, sentiment_cycle
-
-        cycle = sentiment_cycle.get_cycle(repo, None, preferences.get_sentiment_cycle_config())
-        style = market_style.get_style(repo, None, preferences.get_market_style_config())
-        ctx["cycle"] = cycle
-        ctx["style"] = style
-    except Exception as e:  # noqa: BLE001
-        logger.info("ta context (cycle/style) unavailable: %s", e)
-    try:
-        ctx["sector_phase"], ctx["sector_rs_pct"] = _sector_context(repo, symbol)
-    except Exception as e:  # noqa: BLE001
-        logger.info("ta context (sector) unavailable: %s", e)
-    try:
-        ctx.update(_benchmark_returns(repo, df, symbol))
-    except Exception as e:  # noqa: BLE001
-        logger.info("ta context (benchmark) unavailable: %s", e)
-    return ctx
-
-
 def _benchmark_returns(repo, df: pl.DataFrame, symbol: str) -> dict:
     """个股相对强度的板块基准收益 (20/60 个交易日)。
 
@@ -407,7 +380,7 @@ def _benchmark_returns(repo, df: pl.DataFrame, symbol: str) -> dict:
     except Exception as e:  # noqa: BLE001
         logger.info("benchmark %s unavailable: %s", index_symbol, e)
         return {}
-    if index_df is None or index_df.is_empty():
+    if index_df is None or index_df.is_empty() or not {"date", "close"}.issubset(index_df.columns):
         return {}
     closes = [None if c is None else float(c) for c in index_df.sort("date")["close"].to_list()]
     out = {
@@ -420,95 +393,7 @@ def _benchmark_returns(repo, df: pl.DataFrame, symbol: str) -> dict:
             out[f"ret{n}"] = closes[-1] / closes[-1 - n] - 1
         else:
             out[f"ret{n}"] = None
-    out["benchmark_ret20"] = out["ret20"]
-    out["benchmark_ret60"] = out["ret60"]
     return out
-
-
-def _member_count_ok(item: dict) -> bool:
-    """排名条目自带成分数 count: 复用主线成员数上下限, 剔除宽基/微型标签。"""
-    from app.services.market_mainline import _resolve_filter_config
-
-    cfg = _resolve_filter_config(None)
-    count = int(item.get("count") or 0)
-    return cfg["min_members"] <= count <= cfg["max_members"]
-
-
-def _sector_context(repo, symbol: str) -> tuple[str | None, float | None]:
-    """个股所属主板块的周期阶段与强弱分位。
-
-    归属来自扩展数据 (与看板概念/行业排名同一份映射)。强弱分位 = 所属板块在
-    当日全量板块平均涨跌排名中的分位 (1 = 最强); 多个归属时取排名最高的一个
-    作为「主板块」, 阶段取该板块的板块周期 (sentiment_cycle.get_sector_cycles)。
-    无归属映射时返回 (None, None), 规则层标注「无板块数据」。
-    """
-    from app.services import preferences, sentiment_cycle
-    from app.services.market_overview_builder import dimension_rank_all, sector_memberships
-
-    df_latest, _latest = repo.get_enriched_latest()
-    if df_latest is None or df_latest.is_empty():
-        return None, None
-    cols = [c for c in ("symbol", "name", "change_pct", "amount") if c in df_latest.columns]
-    rows = df_latest.select(cols).to_dicts()
-
-    best: tuple[float, str, str] | None = None   # (分位, 板块名, kind)
-    for kind, level in (("concept", None), ("industry", 2)):
-        names = {
-            nm for nm in sector_memberships(repo, symbol, kind, level=level)
-            if sentiment_cycle.tradable_sector(nm, None)
-        }
-        if not names:
-            continue
-        # 排名与分位也只在可操作板块中计算, 宽基标签不参与排序
-        ranked = [
-            it for it in dimension_rank_all(rows, repo, kind, level=level)
-            if sentiment_cycle.tradable_sector(str(it.get("name")), None)
-            and _member_count_ok(it)
-        ]
-        n = len(ranked)
-        if n < 2:
-            continue
-        for idx, item in enumerate(ranked):
-            if item.get("name") in names:
-                pct = 1 - idx / (n - 1)
-                if best is None or pct > best[0]:
-                    best = (pct, str(item["name"]), kind)
-                break
-    if best is None:
-        return None, None
-    pct, sector, kind = best
-    cycles = sentiment_cycle.get_sector_cycles(
-        repo, None, preferences.get_sentiment_cycle_config(), sectors=[sector], kind=kind,
-    )
-    phase = (cycles.get(sector) or {}).get("phase")
-    return phase, round(pct, 3)
-
-
-def _evaluate_ta(repo, data_dir: Path, symbol: str, df: pl.DataFrame, fins: dict) -> tuple[dict, str, str]:
-    """同步执行心法评估 + 提示词拼装 (供 to_thread 调用, 也供预览接口复用)。"""
-    from app.analysis import engine as ta_engine
-
-    ta_method, _selection = _load_ta_method(data_dir, "stock_analysis")
-    ctx = _ta_context(repo, symbol, df, fins)
-    evaluation = ta_engine.evaluate(
-        ta_method, df,
-        cycle=ctx.get("cycle"), style=ctx.get("style"),
-        sector_phase=ctx.get("sector_phase"), sector_rs_pct=ctx.get("sector_rs_pct"),
-        benchmark_ret20=ctx.get("benchmark_ret20"),
-        benchmark_ret60=ctx.get("benchmark_ret60"),
-        benchmark_name=ctx.get("benchmark_name"),
-        financials=ctx.get("financials"),
-    )
-    # 基准信息随评估结果返回, 供前端小卡与报告引用 (解释"相对强弱"是相对谁)
-    evaluation["benchmark"] = {
-        "symbol": ctx.get("benchmark_symbol"),
-        "name": ctx.get("benchmark_name"),
-        "matched": ctx.get("benchmark_matched", True),
-        "ret20": ctx.get("benchmark_ret20"),
-        "ret60": ctx.get("benchmark_ret60"),
-    }
-    system, user = ta_engine.build_ta_prompt(ta_method, evaluation, "stock_analysis")
-    return evaluation, system, user
 
 
 # ================================================================
@@ -546,27 +431,16 @@ async def analyze_stock_stream(
     asset_type = repo.resolve_asset_type(symbol)
     fins = {} if asset_type in {"etf", "index"} else _load_financials(data_dir, symbol)
 
-    # 4. 心法评估 (规则层; 失败不影响分析)。含周期/风格/板块等全市场读取, 放线程池。
-    ta_eval: dict | None = None
-    ta_system, ta_user = "", ""
-    try:
-        ta_eval, ta_system, ta_user = await asyncio.to_thread(
-            _evaluate_ta, repo, data_dir, symbol, df, fins,
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.warning("ta method evaluation failed for %s: %s", symbol, e)
-
-    # 5. meta
+    # 4. meta
     yield json.dumps({
         "type": "meta",
         "symbol": symbol,
         "summary": summarize_levels(levels, close),
         "levels": levels,
         "close": close,
-        "ta_eval": ta_eval,
     }, ensure_ascii=False)
 
-    # 5+6. 构建提示词 + 流式调用 LLM(整体 try-except,任何异常都 yield error,避免前端卡死)
+    # 5. 构建提示词 + 流式调用 LLM(整体 try-except,任何异常都 yield error,避免前端卡死)
     news: list[dict] = []
     try:
         from app.services.ai_provider import stream_ai_text
@@ -585,30 +459,17 @@ async def analyze_stock_stream(
         # 浮盈口径用 raw: 持仓成本不复权, 与前复权 close 混算会在除权后失真
         raw_close = float(df.tail(1)["raw_close"][0]) if "raw_close" in df.columns else None
 
-        # 心法生效时只发最近 20 根 K 线 (规则层事实已覆盖趋势/量价/关键位),
-        # 未生效时退回原 90 根, 保证行为兼容。
-        kline_rows = df.tail(20) if ta_eval else df
-        kline_tail = _clean_rows(kline_rows, _KLINE_KEEP_COLS)
+        kline_tail = _clean_rows(df, _KLINE_KEEP_COLS)
         news, news_note = await _load_stock_news(repo, symbol)
+        benchmark = await asyncio.to_thread(_benchmark_returns, repo, df, symbol) if asset_type == "stock" else None
         user_prompt = _build_user_prompt(kline_tail, fins, levels, close, symbol, focus,
                                          asset_type=asset_type, paper_positions=paper_positions,
-                                         raw_close=raw_close, news=news, news_note=news_note)
-        ta_method_used: dict | None = None
-        if ta_eval:
-            ta_method_used, _ = _load_ta_method(data_dir, "stock_analysis")
-            from app.analysis.engine import stock_report_structure
-
-            user_prompt = ta_user + "\n\n" + user_prompt
-            # 结构说明放在基础模板之后: 越靠后的指令越优先, 覆盖固定 6 节顺序
-            system_prompt = (
-                ta_system + "\n\n" + _SYSTEM_PROMPT + "\n\n" + stock_report_structure(ta_method_used)
-            )
-        else:
-            system_prompt = _SYSTEM_PROMPT
+                                         raw_close=raw_close, news=news, news_note=news_note,
+                                         benchmark=benchmark)
         got_content = False
         async for delta in stream_ai_text(
             [
-                {"role": "system", "content": system_prompt},
+                {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0.5,
@@ -631,16 +492,10 @@ async def analyze_stock_stream(
         yield json.dumps({"type": "error", "message": "AI 未返回正文(输出被截断), 请重试"}, ensure_ascii=False)
         return
 
-    tail_parts: list[str] = []
-    if ta_eval:
-        from app.analysis.engine import principle_checks_table
-
-        tail_parts.append(principle_checks_table(ta_eval))
     if news:
         from app.services.web_search import sources_footer
 
-        tail_parts.append(sources_footer(news))
-    tail = "".join(p for p in tail_parts if p)
-    if tail:
-        yield json.dumps({"type": "delta", "content": tail}, ensure_ascii=False)
+        footer = sources_footer(news)
+        if footer:
+            yield json.dumps({"type": "delta", "content": footer}, ensure_ascii=False)
     yield json.dumps({"type": "done"}, ensure_ascii=False)

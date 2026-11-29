@@ -227,6 +227,53 @@ def test_non_matrix_strategy_applies_regime_filter_and_reports_config(tmp_path):
     }
 
 
+@pytest.mark.parametrize("asset_type", ["stock", "etf"])
+@pytest.mark.parametrize(
+    ("entry_fill", "expected"),
+    [("close_t", [False, True, False]), ("open_t+1", [False, True, False])],
+)
+def test_market_width_filters_factor_strategy_entries_but_preserves_exits(tmp_path, entry_fill, expected, asset_type):
+    first_day = date(2026, 5, 18)
+    dates = [date(2026, 5, 15), first_day, first_day + timedelta(days=1), first_day + timedelta(days=2)]
+    symbol = "600001.SH" if asset_type == "stock" else "588200.SH"
+    panel = pl.DataFrame([
+        {
+            "symbol": symbol, "name": "A", "date": day, "open": 10., "high": 11.,
+            "low": 9., "close": 10., "volume": 1000., "amount": 10000., "signal_limit_up": False,
+            "signal_limit_down": False,
+        }
+        for day in dates
+    ])
+    for day in dates:
+        part = tmp_path / "kline_daily" / f"date={day}"
+        part.mkdir(parents=True)
+        (part / "part.parquet").touch()
+    regime_builder.upsert_regime_history(tmp_path, pl.DataFrame({
+        "date": dates, "breadth_sample_count": [100] * 4, "breadth_trin": [1.5, .8, 1.2, .7],
+    }))
+    engine = _EngineStub(panel, data_dir=tmp_path)
+    strategy = _strategy(
+        meta={"id": "test", "name": "test", "scoring": {"amount": 1.0}, "asset_types": [asset_type]},
+        exit_signals=["signal_limit_down"],
+    )
+    service = StrategyBacktestService(engine=engine, strategy_engine=_StrategyEngineStub(strategy))
+    baseline = StrategyBacktestConfig(
+        strategy_id="test", symbols=None, start=first_day, end=dates[-1], entry_fill=entry_fill, asset_type=asset_type,
+    )
+    assert service.run(baseline).error is None
+    baseline_exits = engine.sim_matrix.exit.copy()
+    assert engine.sim_matrix.entry[:, 0].tolist() == [entry_fill == "close_t", True, True]
+    conditions = [{"metric_id": "breadth_trin", "op": "<=", "threshold": 1}]
+    result = service.run(StrategyBacktestConfig(
+        strategy_id="test", symbols=[symbol], start=first_day, end=dates[-1], entry_fill=entry_fill, asset_type=asset_type,
+        regime_filter={"market_conditions": conditions},
+    ))
+    assert result.error is None
+    assert engine.sim_matrix.entry[:, 0].tolist() == expected
+    np.testing.assert_array_equal(engine.sim_matrix.exit, baseline_exits)
+    assert result.config["regime_filter"]["market_conditions"] == conditions
+
+
 def test_regime_filter_matches_raw_five_level_states(tmp_path):
     start = date(2024, 1, 1)
     panel = pl.DataFrame([

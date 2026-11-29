@@ -11,18 +11,25 @@ const fixture = vi.hoisted(() => ({ rows: [
   { date: '2026-11-05', open: 10.5, high: 11, low: 10, close: 10.8, volume: 100 },
   { date: '2026-11-06', open: 10.2, high: 11.88, low: 9.72, close: 9.72, volume: 100, signal_limit_down: true, signal_broken_limit_up: true },
 ] as KlineRow[] }))
-vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: fixture, isLoading: false, isError: false }) }))
+const useQuery = vi.hoisted(() => vi.fn())
+vi.mock('@tanstack/react-query', () => ({ useQuery }))
 vi.mock('@/lib/kline', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/kline')>(), klineDailyQueryOptions: vi.fn(() => ({})),
 }))
 vi.mock('./charts/LightweightDaily', () => ({ LightweightDaily: (props: any) => <output>{JSON.stringify(props)}</output> }))
-vi.mock('./EChartsCandlestick', () => ({ EChartsCandlestick: (props: any) => <output>{JSON.stringify(props)}</output> }))
+vi.mock('./EChartsCandlestick', async importOriginal => ({
+  ...await importOriginal<typeof import('./EChartsCandlestick')>(),
+  EChartsCandlestick: (props: any) => <output>{JSON.stringify(props)}</output>,
+}))
 
 let host: HTMLDivElement, root: Root
 const originalRows = fixture.rows
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   localStorage.clear()
+  useQuery.mockReset().mockImplementation(({ queryKey }) => ({
+    data: queryKey?.[0] === 'indicators' ? undefined : fixture, isLoading: false, isError: false,
+  }))
   fixture.rows = originalRows
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
@@ -30,6 +37,41 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); lo
 const props = () => JSON.parse(host.querySelector('output')!.textContent!)
 const render = async (extra: Partial<Parameters<typeof StockDailyKChart>[0]> = {}) => act(async () => {
   root.render(<StockDailyKChart symbol="605365.SH" renderer="lightweight" {...extra} />)
+})
+
+it('keeps the inverted price view across K-line periods and symbols until the chart closes', async () => {
+  const toggle = () => [...host.querySelectorAll('button')].find(button => button.textContent === '倒置')!
+  await render()
+  const normalData = props().data
+  expect(toggle().getAttribute('aria-pressed')).toBe('false')
+  expect(props().invertPriceScale).toBe(false)
+  await act(async () => toggle().click())
+  expect(toggle().getAttribute('aria-pressed')).toBe('true')
+  expect(props().invertPriceScale).toBe(true)
+  expect(props().data).toEqual(normalData)
+
+  await render({ timeframe: '1w', symbol: '600000.SH' })
+  expect(props().invertPriceScale).toBe(true)
+  await render({ timeframe: '1mo', renderer: 'echarts' })
+  expect(props().invertPriceScale).toBe(true)
+  await act(async () => toggle().click())
+  expect(props().invertPriceScale).toBe(false)
+  await act(async () => toggle().click())
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  await render()
+  expect(props().invertPriceScale).toBe(false)
+})
+
+it.each([
+  { isLoading: true, isError: false },
+  { isLoading: false, isError: true },
+  { isLoading: false, isError: false, isSuccess: true, data: { rows: [] } },
+])('hides the inversion control when there are no drawable candles', async queryState => {
+  useQuery.mockImplementation(({ queryKey }) => queryKey?.[0] === 'indicators' ? {} : queryState)
+  await render({ timeframe: '1w' })
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === '倒置')).toBe(false)
+  expect(host.querySelector('output')).toBeNull()
 })
 
 it('identifies limit events from existing signals, prioritizing a limit-down close over a broken limit-up', async () => {
@@ -116,4 +158,34 @@ it('hides the style selector wherever the existing event toggle is unavailable',
   expect(host.querySelector('[aria-label="异动显示方式"]')).toBeNull()
   await render({ showLimitMarkers: false })
   expect(host.querySelector('[aria-label="异动显示方式"]')).toBeNull()
+})
+
+it('loads period-specific overlays, reports insufficient history, and removes unchecked MA20 from the renderer', async () => {
+  useQuery.mockImplementation(({ queryKey }: { queryKey?: string[] }) => {
+    if (queryKey?.[1] === 'list') return { data: [{ id: 'zhixing', name: '知行', pane: 'main', outputs: [
+      { key: 'long', name: '知行多空线', visible: true },
+    ] }] }
+    if (queryKey?.[1] === 'period-series') return { data: {
+      symbol: '605365.SH', dates: fixture.rows.map(row => row.date), indicators: { zhixing: {
+        history_bars: 113, warmup_bars: 114,
+        outputs: [{ key: 'long', name: '知行多空线', kind: 'line', visible: true, values: fixture.rows.map(() => null) }],
+      } },
+    } }
+    return { data: fixture, isLoading: false, isError: false, isSuccess: true }
+  })
+  const dateRange = { start: '2026-01-01', end: '2026-11-06' }
+  await render({ timeframe: '1mo', dateRange, showLimitMarkers: false })
+  expect(props().maLines).toContain('ma20')
+  expect(props().markers).toEqual([])
+  const menu = [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('主图'))!
+  await act(async () => menu.click())
+  const option = (text: string) => [...host.querySelectorAll('label')].find(label => label.textContent === text)!
+  await act(async () => option('MA20').click())
+  await act(async () => option('知行多空线').click())
+  expect(props().maLines).not.toContain('ma20')
+  expect(host.textContent).toContain('历史不足 · 知行多空线（113/114 根）')
+  expect(useQuery).toHaveBeenCalledWith(expect.objectContaining({
+    queryKey: ['indicators', 'period-series', '605365.SH', '1mo', dateRange.start, dateRange.end, 'zhixing'],
+    enabled: true,
+  }))
 })

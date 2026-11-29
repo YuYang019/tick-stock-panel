@@ -35,7 +35,7 @@ META = {
         {"id": "gain_max_pct", "label": "窗口涨幅% 上限 (未过热)", "type": "float", "default": 45.0, "min": 10.0, "max": 100.0, "step": 5.0},
         {"id": "limit_up_max", "label": "窗口内涨停次数上限 (非游资脉冲)", "type": "int", "default": 2, "min": 0, "max": 5, "step": 1},
     ],
-    "scoring": {"rps_ind_20": 0.4, "excess_20": 0.3, "vol_ratio_5d": 0.3},
+    "scoring": {"rps_20": 0.4, "excess_20": 0.3, "vol_ratio_5d": 0.3},
     "order_by": "score",
     "descending": True,
     "limit": 50,

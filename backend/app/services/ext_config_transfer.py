@@ -21,7 +21,7 @@ MAX_UPLOAD = 4 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 _ID = re.compile(r"^[a-zA-Z0-9_]{1,64}$")
 _RESERVED_IDS = {"CON", "PRN", "AUX", "NUL", *[f"COM{i}" for i in range(1, 10)], *[f"LPT{i}" for i in range(1, 10)]}
-_STATE = {"last_run", "last_status", "last_message", "last_rows", "next_run"}
+_STATE = {"last_run", "last_status", "last_message", "last_rows", "next_run", "run_history"}
 _CREDENTIAL_NAMES = {
     "key", "apikey", "token", "accesstoken", "refreshtoken", "secret", "clientsecret",
     "password", "passwd", "authorization", "proxyauthorization", "cookie", "setcookie",

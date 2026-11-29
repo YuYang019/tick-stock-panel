@@ -7,7 +7,7 @@
  * placeholderData 内置"仅同 symbol 占位"守卫: 改日期范围/扩展字段时旧数据可暂显(不闪),
  * 切股时不透传上一只股票的数据(不误显示)。
  */
-import { api, type KlineDailyLatestResponse, type KlineDailyResponse } from '@/lib/api'
+import { api, type KlineDailyLatestResponse, type KlineDailyResponse, type KlinePeriod } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 
 /** 分时 tab 多日分时默认周期 (StockPanel 预取与弹窗存储回退共用, 避免魔数两处漂移) */
@@ -33,6 +33,13 @@ export function klineDailyLatestQueryOptions(symbol: string) {
   return {
     queryKey: QK.klineLatest(symbol),
     queryFn: () => api.klineDailyLatest(symbol),
+  }
+}
+
+export function klinePeriodQueryOptions(symbol: string, timeframe: KlinePeriod, dateRange: { start: string; end: string }) {
+  return {
+    queryKey: QK.klinePeriod(symbol, timeframe, dateRange.start, dateRange.end),
+    queryFn: () => api.klinePeriod(symbol, timeframe, dateRange),
   }
 }
 

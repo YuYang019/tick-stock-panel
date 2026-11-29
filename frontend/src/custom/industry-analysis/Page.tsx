@@ -435,7 +435,7 @@ export function IndustryAnalysis() {
               className="inline-flex items-center gap-1 rounded-btn border border-amber-400/40 bg-amber-400/15 px-2.5 py-1.5 text-[11px] text-amber-400 font-medium transition-colors hover:bg-amber-400/25 hover:border-amber-400/60"
               title="行业涨幅轮动矩阵"
             >
-              <Repeat className="h-3.5 w-3.5" />涨幅RPS轮动分析
+              <Repeat className="h-3.5 w-3.5" />涨幅轮动分析
             </button>
             <button
               onClick={() => { rowsQuery.refetch(); marketQuery.refetch() }}

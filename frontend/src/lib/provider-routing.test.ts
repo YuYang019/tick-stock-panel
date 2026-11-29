@@ -14,6 +14,7 @@ const CAPS: Pick<CapabilityRoute, 'id' | 'field'>[] = [
 ]
 
 const ALL_FIELDS: ProviderField[] = [
+  'observation_daily_provider', 'fund_disclosure_provider',
   'daily_data_provider',
   'adj_factor_provider',
   'realtime_data_provider',
@@ -81,8 +82,10 @@ describe('buildProviderRouting', () => {
     expect(Object.keys(routing).sort()).toEqual([...ALL_FIELDS].sort())
   })
 
-  it('默认路由覆盖全部字段且均为 tickflow', () => {
+  it('没有 TickFlow 实现的能力默认未选择', () => {
     expect(Object.keys(DEFAULT_ROUTING).sort()).toEqual([...ALL_FIELDS].sort())
-    expect(new Set(Object.values(DEFAULT_ROUTING))).toEqual(new Set(['tickflow']))
+    expect(DEFAULT_ROUTING.observation_daily_provider).toBe('')
+    expect(DEFAULT_ROUTING.fund_disclosure_provider).toBe('')
+    expect(DEFAULT_ROUTING.financial_data_provider).toBe('tickflow')
   })
 })

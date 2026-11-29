@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
-from app.services.ext_data import ExtConfigStore
+from app.services.ext_data import ExtConfig, ExtConfigStore, PullConfig, record_pull
 
 
 def _write_config(data_dir, config_id: str) -> None:
@@ -41,3 +42,19 @@ def test_delete_rejects_path_traversal_ids(tmp_path):
     # 合法 id 不受影响
     assert store.get("ok_config") is not None
     assert store.delete("ok_config") is True
+
+
+def test_pull_history_round_trip_with_bounded_records(tmp_path):
+    store = ExtConfigStore(tmp_path)
+    start = datetime(2026, 11, 25, tzinfo=UTC)
+    pull = PullConfig(url="https://example.invalid", last_run=start.isoformat(), last_status="success", last_rows=1)
+    store.upsert(ExtConfig(id="table", label="表", mode="timeseries", fields=[], pull=pull))
+    record_pull(store, "table", at=(start + timedelta(minutes=1)).isoformat(), trigger="manual", status="error", message="失败")
+    records = store.get("table").pull.run_history
+    assert records[1] == {"at": start.isoformat(), "trigger": "unknown", "status": "success", "rows": 1, "date": None}
+    for minute in range(2, 15):
+        record_pull(store, "table", at=(start + timedelta(minutes=minute)).isoformat(), trigger="scheduled",
+                    status="success", message="写入完成", rows=3, data_date="2026-11-25")
+    pull = store.get("table").pull
+    assert len(pull.run_history) == 12
+    assert pull.run_history[0] == {"at": pull.last_run, "trigger": "scheduled", "status": "success", "rows": 3, "date": "2026-11-25"}

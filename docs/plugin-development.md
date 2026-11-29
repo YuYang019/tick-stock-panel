@@ -57,6 +57,25 @@ key_manage_label: "获取 Key / 查看用量"    # (可选)缺省为「管理 Ke
 只声明真实提供的数据集;未声明的数据集 `provider_has_dataset` 返回 False,自动回退
 TickFlow。不要声明做不了的数据集(粒度含义见下文"能力声明的粒度")。
 
+#### 观测工作台日频数据包与基金披露（可选源码扩展）
+
+在「设置 → 数据源」配置内置或外置代码插件，再在能力路由里分别选择「市场观测（日频）」和「基金季报」来源。首次配置仅有一家可用时自动保存该源。所选源只支持部分日包时，其余日包暂停更新，已有快照继续按原来源展示。单项权限以实际请求结果为准。普通 YAML/HTTP 自定义源暂不支持这两项能力。
+
+只提供融资日包的 `plugin.yaml` 片段如下。按需在 `datasets` 中另加 `fund_disclosure`。只提供季报时省略 `observation_packs`。
+
+```yaml
+datasets: [observation_daily]
+observation_packs: [margin]
+```
+
+日包清单必须非空、无重复，并与 Provider 的 `observation_packs` 一致。支持的 ID 为 `margin`、`etf300`、`etf500`、`etf1000`、`limits`、`valuation`、`shibor`、`if_quarter`、`convertible`。`get_observation_daily(pack, start, end)` 接受含端点的日期区间，返回 Polars DataFrame，每个实际来源交易日最多一行，`date` 为 Date。标准列、单位和派生定义见 `backend/app/custom/observation_workbench/funding.py` 中的 `PACKS`。部分到达的字段保留空值。外置 ZIP 在预检时校验清单，激活时核对实现。缺少凭据的插件显示待配置。
+
+季报不声明成日包。可选方法 `get_fund_disclosure(symbol, period)` 接受完整基金代码 `NNNNNN.OF` 和季末 `date`，返回限定在该组合与报告期的两个 Polars DataFrame：持仓 `(ann_date: Date, symbol, market_value_yuan)`，同期净资产 `(ann_date: Date, portfolio_nav_yuan)`。使用组合合计净资产、人民币元，不做份额级别替代；每份公告必须返回完整披露记录。工作台自己排序取前十并分别根据两种公告的日期确定可见性；不完整或不唯一不能输出估计集中度。日包与季报都是工作台可选源码契约，不是核心策略或回测的通用数据源协议。
+
+可选的 `get_observation_calendar(start, end)` 返回包含端点区间内的 `set[date]` 开市日期。Provider 需要确认整个自然日区间均已覆盖，含明确休市日期。日历校验失败时抛出请求错误。观测同步按需刷新日历缓存，预览和状态接口读取同一缓存。数据包可用 `ProviderNoDataError`、`ProviderPermissionError`、`ProviderRateLimitError` 和 `ProviderUnavailableError` 区分空结果、权限、限频和上游不可用。
+
+转债日包 `convertible` 交付 `cb_premium_median`（百分数）、`cb_valid_count` 和 `cb_active_count`（只）；区分“有成交但无有效转股价值”和“有成交且溢价可算”。基金披露适配器还必须规范化同一证券的代码别名（如港股前导零），同批冲突值拒绝发布。比较使用首个披露批次，补充披露仅留档，不当作一份全新的完整持仓表。
+
 #### api_key_env(界面配置 API Key)
 
 声明 `api_key_env` 的插件可以在设置页的数据源卡片中直接填写 Key, 对齐

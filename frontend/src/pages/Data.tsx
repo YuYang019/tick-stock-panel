@@ -33,7 +33,7 @@ import {
 } from '@/lib/useSharedQueries'
 import { useToggleRealtimeQuotes, useUpdateQuoteInterval } from '@/lib/useSharedMutations'
 import { MissingCapChip, routeCap, routeCapUsable, routeProviderDisplay, type RouteCapId } from '@/lib/capability-labels'
-import { QK, DAILY_DATA_QUERY_PREFIXES } from '@/lib/queryKeys'
+import { QK, isDailyDataQueryKey } from '@/lib/queryKeys'
 import { PageHeader } from '@/components/PageHeader'
 import { useAdjFactorSyncGate } from '@/components/AdjFactorSyncGate'
 import { formatScheduleDatePart, formatScheduleTimePart, isToday } from '@/lib/format'
@@ -54,11 +54,14 @@ import { MinuteSyncConfig } from '@/components/data/MinuteSyncConfig'
 import { AdjFactorSyncConfig } from '@/components/data/AdjFactorSyncConfig'
 import { RegimeConfigCard } from '@/components/data/RegimeConfigCard'
 import { PipelineScopeConfig } from '@/components/data/PipelineScopeConfig'
-import { PageSettingsModal, getCardVisibility, getCardOrder, type CardKey } from '@/components/data/PageSettingsModal'
+import { PageSettingsModal, getCardVisibility, getCardOrder, profileCardKey, type CardKey } from '@/components/data/PageSettingsModal'
+import { ExtensionBoundary } from '@/extensions/ExtensionBoundary'
 import { QuoteConfigCard } from '@/components/data/QuoteConfigCard'
 import { EnrichedSchemaModal } from '@/components/data/SchemaModal'
 import { Skeleton } from '@/components/data/Skeleton'
 import { ExtDataStatCard } from '@/components/ext-data/ExtDataStatCard'
+import { ExtensionSlot } from '@/extensions/ExtensionSlot'
+import { getFrontendSlotRegistrations } from '@/extensions/registry'
 import { CreateExtDialog } from '@/components/ext-data/CreateExtDialog'
 import { EditExtDialog } from '@/components/ext-data/EditExtDialog'
 import { ExtConfigImportDialog } from '@/components/ext-data/ExtConfigTransfer'
@@ -175,6 +178,7 @@ export function Data() {
   const extConfigs = useQuery({
     queryKey: QK.extData,
     queryFn: api.extDataList,
+    refetchInterval: 60_000,
   })
 
   const deleteExt = useMutation({
@@ -287,6 +291,7 @@ export function Data() {
     return () => window.removeEventListener('data-card-visible-change', handler)
   }, [])
   const cardVisible = getCardVisibility(mergedCaps)
+  const profileSlots = getFrontendSlotRegistrations('data.profile.cards')
   // 引用 cardVisibleTick 触发重渲染(避免 lint 警告)
   void cardVisibleTick
 
@@ -302,7 +307,7 @@ export function Data() {
       // 不失效会一直显示同步前的旧值; 自选相关查询在页面正打开时同理。
       // 失败/取消也可能已经写入部分修补数据; 弹窗关闭时同样刷新消费页。
       if (!job.data.result?.integrity_report) {
-        qc.invalidateQueries({ predicate: q => DAILY_DATA_QUERY_PREFIXES.has(String(q.queryKey[0])) })
+        qc.invalidateQueries({ predicate: q => isDailyDataQueryKey(q.queryKey) })
       }
       const t = setTimeout(() => setActiveJobId(null), 5_000)
       return () => clearTimeout(t)
@@ -625,7 +630,7 @@ export function Data() {
               ) : (
                 <Play className="h-3.5 w-3.5" />
               )}
-              {isStarting ? '启动中…' : isRunning ? '同步中…' : '立即同步'}
+              {isStarting ? '启动中…' : isRunning ? '同步中…' : '同步主行情'}
             </button>
             {isRunning && !!activeJobId && (
               <button
@@ -954,9 +959,12 @@ export function Data() {
             </button>
           </div>
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch">
-            {getCardOrder().filter(k => cardVisible[k]).map((k: CardKey) => (
-              <Fragment key={k}>{renderStatCard(k)}</Fragment>
-            ))}
+            {getCardOrder().map(key => {
+              const slot = profileSlots.find(item => profileCardKey(item.extensionId, item.id) === key)
+              if (!slot) return cardVisible[key] ? <Fragment key={key}>{renderStatCard(key)}</Fragment> : null
+              const Card = slot.component
+              return <ExtensionBoundary key={key} extensionId={slot.extensionId}><Card visible={cardVisible[key]} /></ExtensionBoundary>
+            })}
             {(extConfigs.data?.items ?? []).map((ext) => (
               <ExtDataStatCard
                 key={ext.id}
@@ -966,13 +974,16 @@ export function Data() {
                 onEdit={() => setEditingExt(ext)}
               />
             ))}
+            {profileSlots.filter(slot => !slot.label).map(slot => <ExtensionBoundary key={`${slot.extensionId}:${slot.id}`} extensionId={slot.extensionId}><slot.component /></ExtensionBoundary>)}
           </div>
         </div>
 
         {/* 同步历史 */}
         <div>
           <SectionTitle icon={Clock}>同步历史</SectionTitle>
-          <div className="mt-3 rounded-card border border-border overflow-hidden">
+          {getFrontendSlotRegistrations('data.sync-history').length > 0 ? (
+            <ExtensionSlot name="data.sync-history" context={{ pipeline: history.data?.jobs ?? [], tables: extConfigs.data?.items ?? [], openPipelineJob: handleJobClick }} />
+          ) : <div className="mt-3 rounded-card border border-border overflow-hidden">
             {history.isLoading ? (
               <div className="px-5 py-6 space-y-3">
                 {Array.from({ length: 3 }).map((_, i) => (
@@ -996,10 +1007,10 @@ export function Data() {
               </div>
             ) : (
               <div className="px-5 py-8 text-center text-sm text-muted">
-                暂无同步记录 — 点右上角"立即同步"开始。
+                暂无主行情同步记录
               </div>
             )}
-          </div>
+          </div>}
         </div>
 
         {startSync.isError && (

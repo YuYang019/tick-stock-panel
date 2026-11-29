@@ -94,6 +94,13 @@ describe('normalizeDashboardLayout', () => {
     expect(items.map(it => it.i)).toEqual(['gainers'])
   })
 
+  it('drops retired sentiment widgets and keeps the remaining saved layout', () => {
+    const indexWidget = { i: 'indices', t: 'indices', x: 0, y: 0, w: 12, h: 2 }
+    const retiredWidget = { i: 'sentiment-cycle', t: 'sentiment-cycle', x: 0, y: 2, w: 6, h: 10 }
+    expect(normalizeDashboardLayout({ v: 1, items: [indexWidget, retiredWidget] })).toEqual([indexWidget])
+    expect(normalizeDashboardLayout({ v: 1, items: [retiredWidget] })).toEqual(DEFAULT_LAYOUT)
+  })
+
   it('drops ext-link items with unsafe or missing urls', () => {
     const items = normalizeDashboardLayout({
       v: 1,

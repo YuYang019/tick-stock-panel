@@ -2,7 +2,7 @@ import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, RefreshCw, Clock, LineChart, Star, RadioTower, Maximize2, Minimize2, Activity } from 'lucide-react'
-import { api } from '@/lib/api'
+import { api, type KlinePeriod } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { cnSignal } from '@/lib/signals'
@@ -52,9 +52,17 @@ const PRESETS: { label: string; months: number }[] = [
   { label: '半年', months: 6 },
   { label: '1年', months: 12 },
 ]
+const PERIOD_PRESETS: Record<KlinePeriod, { label: string; months: number }[]> = {
+  '1w': [{ label: '2年', months: 24 }, { label: '5年', months: 60 }],
+  '1mo': [{ label: '5年', months: 60 }, { label: '10年', months: 120 }],
+}
+type DateRange = ReturnType<typeof klineDateRange>
+type PeriodRange = { months: number } | { range: DateRange }
 
 const CHART_TABS = [
   { key: 'daily', label: '日 K', icon: LineChart },
+  { key: '1w', label: '周 K', icon: null },
+  { key: '1mo', label: '月 K', icon: null },
   { key: 'intraday', label: '分时', icon: Clock },
 ] as const
 type PreviewView = typeof CHART_TABS[number]['key'] | `extension:${string}`
@@ -103,14 +111,37 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
     ...CHART_TABS,
     ...extensionTabs.map(tab => ({ key: `extension:${tab.id}` as const, label: tab.label, icon: null })),
   ]
-  const isChartView = view === 'daily' || view === 'intraday'
+  const timeframe = view === '1w' || view === '1mo' ? view : undefined
+  const isKlineView = view === 'daily' || !!timeframe
+  const isChartView = isKlineView || view === 'intraday'
   const selectedTab = isChartView ? undefined : extensionTabs.find(tab => view === `extension:${tab.id}`)
   const TabContent = selectedTab?.component
   const [intradayDays, setIntradayDays] = useState<number | null>(loadIntradayDays)
   const [dateRange, setDateRange] = useState(getDefaultRange)
   const [rollingMonths, setRollingMonths] = useState<number | null>(6)
+  const [periodRanges, setPeriodRanges] = useState<Record<KlinePeriod, PeriodRange>>({
+    '1w': { months: PERIOD_PRESETS['1w'][0].months },
+    '1mo': { months: PERIOD_PRESETS['1mo'][0].months },
+  })
   const clock = useQuoteClock()
   const today = cnToday(new Date(clock))
+  const periodSelection = timeframe ? periodRanges[timeframe] : undefined
+  const activeRange = !periodSelection ? dateRange : 'range' in periodSelection
+    ? periodSelection.range : klineDateRange(periodSelection.months, today)
+  const choosePreset = (months: number) => {
+    if (timeframe) setPeriodRanges(prev => ({ ...prev, [timeframe]: { months } }))
+    else {
+      setRollingMonths(months)
+      setDateRange(klineDateRange(months, today))
+    }
+  }
+  const editRange = (field: keyof DateRange, value: string) => {
+    if (timeframe) setPeriodRanges(prev => ({ ...prev, [timeframe]: { range: { ...activeRange, [field]: value } } }))
+    else {
+      setRollingMonths(null)
+      setDateRange(prev => ({ ...prev, [field]: value }))
+    }
+  }
   useEffect(() => {
     if (rollingMonths != null) setDateRange(current => current.end === today ? current : klineDateRange(rollingMonths, today))
   }, [today, rollingMonths])
@@ -248,6 +279,9 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
     if (!symbol) return
     if (view === 'daily') {
       qc.invalidateQueries({ queryKey: ['kline', symbol] })
+    } else if (timeframe) {
+      qc.invalidateQueries({ queryKey: QK.klinePeriod(symbol, timeframe, activeRange.start, activeRange.end) })
+      qc.invalidateQueries({ queryKey: QK.indicators.periodSeriesPrefix(symbol, timeframe, activeRange.start, activeRange.end) })
     } else if (view === 'intraday') {
       qc.invalidateQueries({ queryKey: ['kline-minute-range', symbol] })
       qc.invalidateQueries({ queryKey: ['kline-minute', symbol] })
@@ -333,19 +367,16 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
                 </div>
                 {isChartView && <span className="h-4 w-px shrink-0 bg-border/70" />}
                 {/* 区间选择 — 随视图切换 */}
-                {view === 'daily' ? (
+                {isKlineView ? (
                   <div className="flex max-w-full flex-wrap items-center gap-2">
                     <div className="inline-flex shrink-0 items-center rounded border border-border/60 bg-base/60 p-0.5">
-                    {PRESETS.map(p => {
+                    {(timeframe ? PERIOD_PRESETS[timeframe] : PRESETS).map(p => {
                       const expected = klineDateRange(p.months, today).start
-                      const isActive = dateRange.start === expected
+                      const isActive = activeRange.start === expected && activeRange.end === today
                       return (
                         <button
                           key={p.label}
-                          onClick={() => {
-                            setRollingMonths(p.months)
-                            setDateRange(klineDateRange(p.months, today))
-                          }}
+                          onClick={() => choosePreset(p.months)}
                           className={`h-6 shrink-0 whitespace-nowrap rounded px-2.5 text-[11px] transition-colors cursor-pointer
                             ${isActive
                               ? 'bg-accent/20 text-accent font-medium'
@@ -359,15 +390,15 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
                     </div>
                     <div className="inline-flex shrink-0 items-center gap-2">
                     <DatePicker
-                      value={dateRange.start}
-                      onChange={(v) => { setRollingMonths(null); setDateRange(prev => ({ ...prev, start: v })) }}
-                      max={dateRange.end}
+                      value={activeRange.start}
+                      onChange={(v) => editRange('start', v)}
+                      max={activeRange.end}
                     />
                     <span className="text-muted/70 text-[10px]">~</span>
                     <DatePicker
-                      value={dateRange.end}
-                      onChange={(v) => { setRollingMonths(null); setDateRange(prev => ({ ...prev, end: v })) }}
-                      min={dateRange.start}
+                      value={activeRange.end}
+                      onChange={(v) => editRange('end', v)}
+                      min={activeRange.start}
                     />
                     </div>
                   </div>
@@ -543,19 +574,20 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
             })()}
 
             <div role="tabpanel" id={panelId} aria-labelledby={`${panelId}-${view}`} className="min-h-0 flex-1 overflow-auto p-3 sm:px-4 sm:py-3">
-              {view === 'daily' ? (
+              {isKlineView ? (
                 <StockPanel
                   onAssetType={handleAssetType}
                   symbol={symbol}
                   renderer="lightweight"
                   showQuoteIdentity={!name}
                   height={420}
-                  showIntraday
-                  dateRange={dateRange}
+                  showIntraday={view === 'daily'}
+                  dateRange={timeframe ? klineDateRange(6, today) : dateRange}
+                  chartPeriod={timeframe ? { timeframe, dateRange: activeRange } : undefined}
                   priceLines={monitorPriceLines}
                   onPriceDoubleClick={openPriceAlert}
                   refetchIntervalMs={intradayRefetchMs}
-                  prefetchSymbols={prefetchSymbols}
+                  prefetchSymbols={timeframe ? undefined : prefetchSymbols}
                   intradayDays={effectiveIntradayDays}
                   addedDate={addedDate}
                 />
@@ -592,7 +624,7 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
             </div>
 
             {/* 扩展插槽: 对话框底部二开区 (无注册时不渲染) */}
-            {isChartView && (
+            {(view === 'daily' || view === 'intraday') && (
               <div className="shrink-0">
                 <ExtensionSlot
                   name="stock-preview.footer"
