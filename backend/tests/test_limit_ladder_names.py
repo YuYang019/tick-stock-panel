@@ -7,6 +7,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.screener import router
+from app.config import settings
+from app.indicators import pipeline
+from app.strategy import custom_signals
+from app.tickflow.repository import DataStore, KlineRepository
 
 
 @pytest.mark.parametrize("direction", ["up", "down"])
@@ -53,3 +57,47 @@ def test_ladder_fills_partial_names_from_instruments(tmp_path, direction, cache_
     assert updated_names[symbols[0]] == "更新名称"
     assert updated_names[symbols[3]] == "已有名称"
     assert snapshot.equals(original)
+
+
+def test_ladder_after_repository_cache_clear(tmp_path, monkeypatch):
+    as_of = date(2026, 11, 30)
+    prior = date(2026, 11, 27)
+    symbol = "600000.SH"
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(pipeline, "_custom_signal_exprs", None)
+    custom_signals.seed_if_empty(tmp_path)
+
+    instruments = tmp_path / "instruments" / "instruments.parquet"
+    instruments.parent.mkdir()
+    pl.DataFrame({"symbol": [symbol], "name": ["测试股票"]}).write_parquet(instruments)
+    for day, close, boards in [(date(2026, 11, 26), 9.09, 0), (prior, 10.0, 1), (as_of, 11.0, 2)]:
+        partition = tmp_path / "kline_daily_enriched" / f"date={day}" / "part.parquet"
+        partition.parent.mkdir(parents=True)
+        pl.DataFrame({
+            "symbol": [symbol], "date": [day],
+            "open": [close], "high": [close], "low": [close], "close": [close],
+            "raw_close": [close], "raw_high": [close], "raw_low": [close],
+            "volume": [1000.0], "amount": [close * 1000],
+            "consecutive_limit_ups": pl.Series([boards], dtype=pl.UInt32),
+        }).write_parquet(partition)
+
+    repo = KlineRepository(DataStore(tmp_path))
+    app = FastAPI()
+    app.include_router(router)
+    app.state.repo = repo
+    app.state.depth_service = SimpleNamespace(
+        get_sealed_map=lambda *args, **kwargs: {}, is_sealed_ready=lambda *args: False,
+    )
+    with TestClient(app) as client:
+        repo.refresh_cache()
+        params = {"as_of": str(as_of)}
+        warmed = client.get("/api/screener/limit-ladder", params=params)
+        repo.clear_cache()
+        cold = client.get("/api/screener/limit-ladder", params=params)
+
+    assert warmed.status_code == cold.status_code == 200
+    assert warmed.json()["counts_raw"]["up"] == 1
+    tier, = warmed.json()["tiers"]
+    stock, = tier["stocks"]
+    assert (stock["symbol"], stock["status"], tier["boards"]) == (symbol, "limit_up", 2)
+    assert cold.json() == warmed.json()
