@@ -61,7 +61,7 @@ export function validCurve(curve: unknown): curve is ObservationSeries {
 }
 
 function validPanel(panel: unknown): panel is ObservationPanel {
-  return record(panel) && isId(panel.id) && typeof panel.title === 'string' && ['main', 'aux'].includes(String(panel.size)) &&
+  return record(panel) && isId(panel.id) && typeof panel.title === 'string' && (panel.group === undefined || text(panel.group, 24)) && ['main', 'aux'].includes(String(panel.size)) &&
     ['raw', 'base100'].includes(String(panel.axis)) && Array.isArray(panel.series) && panel.series.length >= 1 && panel.series.length <= 6 &&
     panel.series.every(isId) && Array.isArray(panel.references) && panel.references.length <= 3 &&
     panel.references.every(ref => record(ref) && finite(ref.value) && typeof ref.label === 'string')

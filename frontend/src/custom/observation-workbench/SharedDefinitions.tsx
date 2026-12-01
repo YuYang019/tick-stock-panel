@@ -13,7 +13,12 @@ export function SharedDefinitions({ view, onChange }: { view: ObservationView; o
   const library = useQuery({ queryKey: QK.observationPublications, queryFn: api.observationPublications, enabled: open, retry: false })
   const publish = useMutation({ mutationFn: api.publishObservation, onSuccess: () => client.invalidateQueries({ queryKey: QK.observationPublications }) })
   const lines = view.series.filter(item => item.style === 'line' && !item.id.startsWith('pub1_') && dependencies(view.series, [item.id]).every(curve => {
-    const recipe = curve.style === 'line' ? detectRecipe(curve.formula, Object.keys(curve.inputs))?.id : undefined
+    if (curve.style !== 'line') return false
+    const recipe = detectRecipe(curve.formula, Object.keys(curve.inputs))?.id
+    if (recipe === 'ratio') {
+      const [first, second] = Object.values(curve.inputs)
+      return curve.unit === '倍' && first.kind === second.kind && 'symbol' in first && 'symbol' in second && first.symbol !== second.symbol
+    }
     return recipe === 'raw' || recipe === 'mean' || recipe === 'delta' || recipe === 'zscore'
   }))
   const id = lines.find(item => item.id === selected)?.id ?? lines[0]?.id
@@ -25,7 +30,7 @@ export function SharedDefinitions({ view, onChange }: { view: ObservationView; o
   }
   return <details className="border-b border-border px-2 py-2 text-xs" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">共享指标库 · 跨看板复用</summary>
-    {open && <div className="space-y-2 py-2"><p>发布会固定数据来源、单位、公式和引用的指标。原值、均线、差值和 Z 分数支持单位校验。</p>
+    {open && <div className="space-y-2 py-2"><p>发布会固定数据来源、单位、公式和引用的指标。支持原值、均线、两期差值、Z 分数和同类证券比值。发布后可在「加观测 → 我的指标」复用。</p>
       {!id && <p>当前看板没有可发布的草稿。你仍可引用下方已发布的版本。</p>}
       {id && <div className="flex flex-wrap items-center gap-2"><label>本看板指标 <select className={inputClass} value={id} onChange={event => { select(event.target.value); publish.reset() }}>
         {lines.map(line => <option value={line.id} key={line.id}>{line.name}</option>)}</select></label>

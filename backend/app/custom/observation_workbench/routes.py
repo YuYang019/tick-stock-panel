@@ -191,7 +191,7 @@ class SubscriptionSelection(service.Spec):
 
 
 class SyncPack(SyncSource):
-    days: Literal[60, 120, 250, 400] = 400
+    days: Literal[60, 120, 250, 400, 1250] = 400
 
 
 class SubscriptionChanges(service.Spec):
@@ -219,6 +219,8 @@ def subscription_changes(request: Request, body: SubscriptionChanges):
 def sync_pack(request: Request, key: str, body: SyncPack):
     if key not in funding.PACKS:
         raise HTTPException(404, "未知数据包")
+    if body.days == 1250 and key not in {"valuation", "margin"}:
+        raise HTTPException(422, "长历史补数目前支持沪深 300 估值和沪深融资")
     return _sync(request, key, body.provider, days=body.days)
 
 
@@ -283,6 +285,19 @@ def _sync(request, key, provider, **options):
         raise HTTPException(422, str(exc)) from exc
     except (OSError, sqlite3.Error, pl.exceptions.PolarsError) as exc:
         raise HTTPException(503, "数据格式或读写异常，原快照未更新") from exc
+
+
+@router.post("/ai/compose")
+async def compose_observation(request: Request, body: ai_draft.ComposeRequest):
+    if not await to_thread.run_sync(ai_provider.ai_configured):
+        raise HTTPException(503, "请先在 AI 设置中配置可用的模型。")
+    try:
+        return await ai_draft.compose(_repository(request), body)
+    except ai_draft.DraftError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (TimeoutError, OSError, RuntimeError, ValueError) as exc:
+        logger.warning("观测表单生成失败: %s", type(exc).__name__)
+        raise HTTPException(503, "AI 暂时无法匹配观测，可继续手动选择。") from exc
 
 
 @router.post("/ai/draft")

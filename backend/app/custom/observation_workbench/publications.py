@@ -54,6 +54,14 @@ def _check_unit(curve, definitions):
     if not isinstance(curve, service.Line):
         raise ValueError('当前支持发布数值指标')
     formula = curve.formula.strip()
+    if match := re.fullmatch(r'([a-z]\w*)\s*/\s*([a-z]\w*)', formula):
+        left, right = match.groups()
+        if left == right or set(curve.inputs) != {left, right}:
+            raise ValueError('比值需要两个不同的输入')
+        first, second = curve.inputs[left], curve.inputs[right]
+        if first.kind != second.kind or first.kind not in {'index', 'stock', 'etf'} or first == second or curve.unit != '倍':
+            raise ValueError('可复用的价格比值要求两个不同的同类证券，单位为倍')
+        return 0
     if formula in curve.inputs:
         unit = service.source_unit(curve.inputs[formula], definitions)
         warmup = 0

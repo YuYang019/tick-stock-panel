@@ -2,12 +2,14 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, ApiError, type ObservationAiResult, type ObservationCatalog } from '@/lib/api'
 import { storage } from '@/lib/storage'
 import { makeAiPanel } from './AiChartDialog'
 import { DEFAULT_VIEW } from './model'
 import Page from './Page'
+import FundResearchPage from './FundResearchPage'
 import { HEALTH, PRESETS } from './presets'
 
 const chart = vi.hoisted(() => ({ update: [] as ((event: unknown) => void)[], setOption: vi.fn() }))
@@ -86,8 +88,8 @@ const field = <Field extends HTMLInputElement | HTMLTextAreaElement>(label: stri
   return target.control as Field
 }
 
-async function mount() {
-  await act(async () => root.render(<QueryClientProvider client={client}><Page /></QueryClientProvider>))
+async function mount(screen = <Page />) {
+  await act(async () => root.render(<QueryClientProvider client={client}>{screen}</QueryClientProvider>))
   await settle()
 }
 
@@ -153,8 +155,8 @@ it('shows coverage at the selected cutoff and discards a reading when the quarte
     members: [], ranking: [], paired_changes: [], common_slot_pct: null, top20_value_pct: null, nav_median_pct: null,
     paired_top20_delta_pp: null, paired_common_slot_delta_pp: null, paired_current_pct: null, paired_previous_pct: null }))
   vi.spyOn(api, 'interpretCrowding').mockImplementation(async key => ({ status: '事实摘要', snapshot: key.period, findings: [{ id: 'coverage', fact: '本季可见证据' }] }))
-  await mount()
-  await settleUntil(() => !!host.textContent?.includes('公募季报'))
+  await mount(<MemoryRouter initialEntries={[`/fund-research?as_of=${dates[1]}`]}><FundResearchPage /></MemoryRouter>)
+  await settleUntil(() => !!host.textContent?.includes('单只持仓与共同重仓'))
   await click([...host.querySelectorAll('summary')].find(item => item.textContent?.includes('公募季报'))!)
   const choose = async (label: string, value: string) => {
     const select = [...host.querySelectorAll('label')].find(item => item.textContent?.startsWith(label))!.control as HTMLSelectElement
@@ -189,9 +191,9 @@ it('opens quarterly evidence on demand and only synchronizes the selected fund q
   const lookup = vi.spyOn(api, 'observationFundReport').mockImplementation(async (key, as_of) => ({ ...key, as_of,
     status: 'not_synced', ann_date: null, nav_ann_date: null, concentration_pct: null, holdings: [], history: [] }))
   const sync = vi.spyOn(api, 'syncObservationFund').mockResolvedValue({ batches: 1 })
-  await mount()
+  await mount(<MemoryRouter initialEntries={[`/fund-research?as_of=${dates[1]}`]}><FundResearchPage /></MemoryRouter>)
   expect(lookup).not.toHaveBeenCalled()
-  await settleUntil(() => !!host.textContent?.includes('公募季报'))
+  await settleUntil(() => !!host.textContent?.includes('单只持仓与共同重仓'))
   const summary = [...host.querySelectorAll('summary')].find(item => item.textContent?.includes('公募季报'))!
   await click(summary)
   await settleUntil(() => !!host.textContent?.includes('本地还没有该季记录'))
@@ -209,7 +211,7 @@ it('links a missing funding pack to its data profile without changing the board'
   vi.mocked(api.observationCatalog).mockResolvedValue({ ...catalog, metrics: [metric] })
   const sync = vi.spyOn(api, 'observationSyncPack')
   await mount()
-  await settleUntil(() => !!host.querySelector('a[aria-label="查看沪深融资数据"]'))
+  await settleUntil(() => !!host.querySelector('a[aria-label="查看沪深融资数据"]') && host.querySelectorAll('[role=img]').length === 4)
   expect(host.querySelector('a[aria-label="查看沪深融资数据"]')?.getAttribute('href')).toBe('/data#dataset-margin')
   expect(sync).not.toHaveBeenCalled()
   expect(host.querySelectorAll('[role=img]')).toHaveLength(4)
@@ -311,7 +313,7 @@ it('renders the three charts with synchronized readings and no fallback for miss
   await act(async () => chart.update[0]({ axesInfo: [{ value: 1 }] }))
   await settle()
   expect(host.querySelector('header')?.textContent).toContain('悬停 2026-11-17')
-  expect([...host.querySelectorAll('section')].map(panel => panel.textContent)).toEqual([
+  expect([...host.querySelectorAll('[id^="observation-"] > section')].map(panel => panel.textContent)).toEqual([
     expect.stringContaining('10%'), expect.stringContaining('11%'), expect.stringContaining('12%'),
   ])
 })
@@ -328,11 +330,26 @@ it('commits one undo step and does not refetch when only the layout changes', as
   await settle(300)
   expect(buttonText('完成', editor()).disabled).toBe(false)
   await click(buttonText('完成', editor()))
-  expect([...host.querySelectorAll('h2')].map(element => element.textContent)).toEqual(['站上 20 日线比例', '新标题', '个股涨跌幅中位数'])
+  expect([...host.querySelectorAll('[id^="observation-"] h2')].map(element => element.textContent)).toEqual(['站上 20 日线比例', '新标题', '个股涨跌幅中位数'])
   await click(labelled('撤销'))
-  expect([...host.querySelectorAll('h2')].map(element => element.textContent)).toEqual(['上涨占比', '站上 20 日线比例', '个股涨跌幅中位数'])
+  expect([...host.querySelectorAll('[id^="observation-"] h2')].map(element => element.textContent)).toEqual(['上涨占比', '站上 20 日线比例', '个股涨跌幅中位数'])
   expect(api.observationPreview).toHaveBeenCalledTimes(1)
   expect(api.observationPreview).toHaveBeenCalledWith(expect.not.objectContaining({ panels: expect.anything() }), expect.any(AbortSignal))
+})
+
+it('previews a recommended observation before adding it and undoes the addition', async () => {
+  await mount()
+  await click(buttonText('加观测', host))
+  const dialog = document.querySelector<HTMLElement>('[aria-label="新建观测"]')!
+  expect(buttonText('添加到看板', dialog).disabled).toBe(true)
+  await click(buttonText('市场参与面', dialog))
+  await settleUntil(() => !buttonText('添加到看板', dialog).disabled)
+  expect(dialog.textContent).toContain('用原值保持指标的单位和口径')
+  expect(api.observationPreview).toHaveBeenLastCalledWith(expect.objectContaining({ series: [expect.objectContaining({ formula: 'a', unit: '%' })] }), expect.any(AbortSignal))
+  await click(buttonText('添加到看板', dialog))
+  expect(host.querySelectorAll('[id^="observation-"] > section')).toHaveLength(4)
+  await click(labelled('撤销'))
+  expect(host.querySelectorAll('[id^="observation-"] > section')).toHaveLength(3)
 })
 
 it('underlines the compiler position and rejects a deleted variable', async () => {

@@ -38,7 +38,8 @@ export function PanelView({ panel, curves, data, catalog, hoverDay, currentDay, 
       const base = values[baseIndex]
       const rebased = rebase && curve.style === 'line'
       const field = curve.style === 'line' && curve.inputs[curve.formula.trim()]?.kind === 'market' ? curve.inputs[curve.formula.trim()].field : undefined
-      return { id: curve.id, name: curve.name, style: curve.style, field, flow: catalog?.metrics.find(metric => metric.id === field)?.flow,
+      const cumulativeFlow = curve.style === 'line' && curve.formula === 'ts_sum(a, 20)' && curve.inputs.a?.kind === 'market' && curve.inputs.a.field === 'margin_net'
+      return { id: curve.id, name: curve.name, style: curve.style, field, flow: cumulativeFlow || catalog?.metrics.find(metric => metric.id === field)?.flow,
         values: rebased ? values.map((value, position) => {
           const relative = base != null && value != null && position >= baseIndex ? 100 * (value / base) : null
           return relative != null && Number.isFinite(relative) ? relative : null
@@ -49,6 +50,10 @@ export function PanelView({ panel, curves, data, catalog, hoverDay, currentDay, 
   }, [curves, panel.axis, dates.length, data, catalog])
   const title = panel.title.trim() || curves[0]?.name || '新建图'
   const titleSource = curves[0] && Object.keys(curves[0].inputs).length === 1 ? Object.values(curves[0].inputs)[0] : undefined
+  const comparable = panel.axis === 'raw' && curves.length === 2 && curves.every(curve => curve.style === 'line' && curve.unit === '%' &&
+    (curve.formula === '100 * (a / ts_delay(a, 20) - 1)' || (curve.formula === 'a' && curve.inputs.a?.field === 'breadth_median_return_20d')))
+  const [left, right] = comparable && !stale ? chartCurves.map(curve => curve.values[index]) : []
+  const difference = left == null || right == null ? null : left - right
 
   return <section className="group h-full min-w-0 rounded-card border border-border bg-surface px-3 pb-2 sm:px-4" aria-label={title}>
     <div className="flex min-h-9 items-center gap-1.5">
@@ -62,6 +67,10 @@ export function PanelView({ panel, curves, data, catalog, hoverDay, currentDay, 
       {curves.map((curve, curveIndex) => {
         const result = stale ? undefined : results.get(curve.id)
         const { value, change } = reading(result?.values ?? [], index)
+        const prior = result?.values[index - 20]
+        const position = curve.style === 'line' && curve.unit === '分位' && value != null
+          ? value < 10 ? '历史很低' : value < 30 ? '历史偏低' : value < 70 ? '历史中间' : value < 90 ? '历史偏高' : '历史很高'
+          : null
         const formula = curve.style === 'line' ? curve.formula : curve.clauses.map(clause => `${clause.left} ${clause.op} ${clause.right}`).join('\n')
         return <div key={curve.id} className="relative min-w-0 rounded-card border border-border/60 bg-elevated/35 px-2.5 py-1.5" title={[formula, curve.note].filter(Boolean).join('\n')}>
           {(curves.length > 1 || curve.name !== title) && <div className="flex min-w-0 items-center gap-1.5 break-all text-[11px] text-muted">
@@ -72,15 +81,20 @@ export function PanelView({ panel, curves, data, catalog, hoverDay, currentDay, 
               ? <span role="alert" className="break-all text-xs text-danger">{result.errors?.map(error => error.message).join('；') ?? result.message ?? '计算失败'}</span>
               : curve.style === 'line' ? <>
                 <span className={`font-mono font-semibold leading-tight tabular-nums ${value === null ? 'text-xs text-muted' : panel.size === 'main' ? 'text-2xl' : 'text-lg'}`}>{formatValue(value, curve.unit)}</span>
-                {change !== null && <span className="text-[11px] text-muted">较前日 <span className={`font-mono tabular-nums ${pctClass(change)}`}>
-                  {change > 0 ? '+' : ''}{formatValue(change, changeUnit(curve.unit))}</span></span>}
-                {result?.samples?.[index] != null && <span className="text-[11px] text-muted">有效样本 {result.samples[index]}{result.eligible_samples?.[index] != null && ` / ${result.eligible_samples[index]}`} {result.sample_unit ?? '家'}</span>}
-                {result?.counts?.limit_down?.[index] != null && <span className="text-[11px] text-muted">跌停 {result.counts.limit_down[index]} 家</span>}
-                {result?.counts?.up?.[index] != null && <span className="text-[11px] text-muted">涨 {result.counts.up[index]} · 平 {result.counts.flat[index]} · 跌 {result.counts.down[index]}</span>}
-                {result?.source_dates?.[index] && <span className="text-[11px] text-muted">来源交易日 {result.source_dates[index]}</span>}
-                {!result?.source_dates && result?.time_basis && <span className="text-[11px] text-muted">{result.time_basis}</span>}
-                {result?.history_window && <span className="text-[11px] text-muted">此前有效 {result.history_count?.[index] ?? 0}/{result.history_window} 日 · 不含当日</span>}
-                {value != null && result?.values[index - 5] != null && <span className="text-[11px] text-muted">较 5 日前 {formatValue(value - result.values[index - 5]!, changeUnit(curve.unit))}</span>}
+                {position && <span className="text-[11px] text-muted">{position}</span>}
+                {value != null && prior != null && <span className="text-[11px] text-muted">较 20 个交易日前 {formatValue(value - prior, changeUnit(curve.unit))}</span>}
+                {result && <details className="w-full text-[11px] text-muted">
+                  <summary className="cursor-pointer">读数详情</summary>
+                  <div className="flex flex-wrap gap-x-2">
+                    {change !== null && <span>较前日 <span className={`font-mono tabular-nums ${pctClass(change)}`}>{change > 0 ? '+' : ''}{formatValue(change, changeUnit(curve.unit))}</span></span>}
+                    {result.samples?.[index] != null && <span>有效样本 {result.samples[index]}{result.eligible_samples?.[index] != null && ` / ${result.eligible_samples[index]}`} {result.sample_unit ?? '家'}</span>}
+                    {result.counts?.limit_down?.[index] != null && <span>跌停 {result.counts.limit_down[index]} 家</span>}
+                    {result.counts?.up?.[index] != null && <span>涨 {result.counts.up[index]} · 平 {result.counts.flat[index]} · 跌 {result.counts.down[index]}</span>}
+                    {result.source_dates?.[index] && <span>来源交易日 {result.source_dates[index]}</span>}
+                    {!result.source_dates && result.time_basis && <span>{result.time_basis}</span>}
+                    {result.history_window && <span>此前有效 {result.history_count?.[index] ?? 0}/{result.history_window} 日 · 不含当日</span>}
+                  </div>
+                </details>}
                 {panel.axis === 'base100' && baseIndex >= 0 && index >= baseIndex && chartCurves[curveIndex].values[index] != null && !stale &&
                   <span className="font-mono text-[11px] tabular-nums text-muted">较起算日 {formatValue(Number(chartCurves[curveIndex].values[index]) - 100, '%')}</span>}
               </> : <span className="text-xs font-semibold">{formatCondition(value)}</span>}
@@ -98,6 +112,8 @@ export function PanelView({ panel, curves, data, catalog, hoverDay, currentDay, 
       })}
     </div>
     {dates.length > 0 && <Chart dates={dates} curves={chartCurves} panel={panel} baseIndex={baseIndex} unit={unit} group={group} showDates={showDates} onHover={onHover} onLock={onLock} />}
+    {difference != null && <p className="px-1 text-xs text-secondary">近 20 日涨跌幅差 · {curves[0].name}减{curves[1].name} {difference > 0 ? '+' : ''}{formatValue(difference, ' 个百分点')}</p>}
+    {curves[0]?.note && <p className="pb-1 pt-2 text-xs text-muted">{curves[0].note}</p>}
     {dates.length > 0 && missingBase && <p className="py-1 text-sm text-secondary">可见区间内没有所有数值曲线均为正值的共同起算日。</p>}
     {!dates.length && <p className="py-2 text-sm text-secondary">{pending ? '正在加载读数…' : '区间内暂无数据'}</p>}
   </section>

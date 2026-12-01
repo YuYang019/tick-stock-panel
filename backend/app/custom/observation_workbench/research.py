@@ -54,8 +54,17 @@ def event_study(dates, signal, prices, horizon, cancelled: Callable[[], bool] | 
             else:
                 last_end = finish
         cases.append(row)
-    return {"cases": cases, "events": summarize([row for row in cases if row["status"] == "已完成"]),
-            "baseline": summarize(baseline)}
+    completed = [row for row in cases if row["status"] == "已完成"]
+    evidence = {"cases": cases, "events": summarize(completed), "baseline": summarize(baseline)}
+    if len(dates) > 2 * horizon:
+        boundary = dates[len(dates) // 2]
+        evidence["subperiods"] = [
+            {"start": start, "end": end,
+             "events": summarize([row for row in completed if start <= row["date"] <= end]),
+             "baseline": summarize([row for row in baseline if start <= row["date"] <= end])}
+            for start, end in ((dates[0], dates[len(dates) // 2 - 1]), (boundary, dates[-1]))
+        ]
+    return evidence
 
 
 def study(repo, body: EventRequest, *, cancelled: Callable[[], bool] | None = None):
@@ -78,7 +87,23 @@ def study(repo, body: EventRequest, *, cancelled: Callable[[], bool] | None = No
         raise ValueError("条件或观察指数读取失败")
     if any(values[key]["status"] == "empty" for key in (body.condition, price_id)):
         raise ValueError("此区间没有可用的条件或指数读数，请检查历史覆盖")
-    return event_study(data["dates"], values[body.condition]["values"], values[price_id]["values"], body.horizon, cancelled)
+    dates = data["dates"]
+    prices = values[price_id]["values"]
+    result = event_study(dates, values[body.condition]["values"], prices, body.horizon, cancelled)
+    condition = by_id[body.condition]
+    if len(condition.clauses) == 1:
+        clause = condition.clauses[0]
+        source = condition.inputs.get(clause.left.strip())
+        rank = by_id.get(source.field) if source is not None and source.kind == "series" else None
+        if (isinstance(rank, service.Line) and rank.unit == "分位" and isinstance(clause.right, (int, float))
+                and 0 <= clause.right <= 100 and clause.op in {"<", "<=", ">", ">="}):
+            compare = service.COMPARE[clause.op]
+            result["sensitivity"] = [
+                {"threshold": threshold, "events": event_study(dates, [None if value is None else int(compare(value, threshold))
+                    for value in values[rank.id]["values"]], prices, body.horizon, cancelled)["events"]}
+                for threshold in (clause.right - 10, clause.right + 10) if 0 <= threshold <= 100
+            ]
+    return result
 
 
 class InterpretRequest(service.Spec):

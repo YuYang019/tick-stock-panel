@@ -42,7 +42,8 @@ export function Chart({ dates, curves, panel, group, showDates, baseIndex, unit,
     if (panel.axis === 'raw' && curves.some(curve => curve.flow)) levels.push(0)
     const firstLine = curves.findIndex(curve => curve.style === 'line')
     const fields = curves.filter(curve => curve.style === 'line').map(curve => curve.field)
-    const normAxis = panel.axis === 'raw' && fields.length > 0 && fields.every(field => field === 'breadth_up_pct' || field === 'breadth_above_ma20_pct')
+    const normAxis = panel.axis === 'raw' && (unit === '分位' || (fields.length > 0 && fields.every(field => field === 'breadth_up_pct' || field === 'breadth_above_ma20_pct')))
+    const showEnds = fields.length <= 2 && fields.length > 0
     const zeroMin = normAxis || (panel.axis === 'raw' && fields.every(field => field === 'breadth_limit_down_pct'))
     const lower = curves.find(curve => curve.field === 'breadth_return_p10')
     const upper = curves.find(curve => curve.field === 'breadth_return_p90')
@@ -58,7 +59,7 @@ export function Chart({ dates, curves, panel, group, showDates, baseIndex, unit,
         api.coord([index + 1, upper.values[index + 1]!]), api.coord([index, upper.values[index]!]) ] }, style: { fill: CURVE_COLORS[0], opacity: 0.13 } } } }]
     return {
       animation: false,
-      grid: { left: 52, right: 22, top: 8, bottom: showDates ? 26 : 4 },
+      grid: { left: 52, right: showEnds ? 88 : 22, top: 8, bottom: showDates ? 26 : 4 },
       tooltip: { trigger: 'axis', showContent: false, triggerOn: 'mousemove|click' },
       xAxis: { type: 'category', boundaryGap: true, data: dates, axisPointer: { show: true, snap: true, label: { show: false } },
         axisLabel: { show: showDates, color: theme.text, hideOverlap: true, fontSize: 12 }, axisTick: { show: showDates } },
@@ -102,6 +103,16 @@ export function Chart({ dates, curves, panel, group, showDates, baseIndex, unit,
         pieces.push(curve.values.map((value, valueIndex) => valueIndex >= segmentStart ? value : null))
         return pieces.map((data, part) => ({ id: `${curve.id}:${part}`, name: curve.name, type: 'line', showSymbol: false, connectNulls: false,
           lineStyle: { color, width: index === firstLine ? 2 : 1.5, type: LINE_TYPES[index % LINE_TYPES.length] }, data,
+          endLabel: showEnds && part === pieces.length - 1 && data.at(-1) != null ? { show: true, color, fontSize: 11, formatter: () => formatValue(data.at(-1), unit) } : undefined,
+          labelLayout: { moveOverlap: 'shiftY', hideOverlap: true },
+          markArea: index === firstLine && part === 0 && unit === '分位' && panel.axis === 'raw' ? {
+            silent: true, data: [
+              [{ yAxis: 0, itemStyle: { color: '#527cf4', opacity: 0.08 } }, { yAxis: 10 }],
+              [{ yAxis: 10, itemStyle: { color: '#527cf4', opacity: 0.04 } }, { yAxis: 30 }],
+              [{ yAxis: 70, itemStyle: { color: '#dd8c38', opacity: 0.04 } }, { yAxis: 90 }],
+              [{ yAxis: 90, itemStyle: { color: '#dd8c38', opacity: 0.08 } }, { yAxis: 100 }],
+            ],
+          } : undefined,
           areaStyle: index === firstLine ? { origin: 'start', opacity: 0.06, color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
             colorStops: [{ offset: 0, color }, { offset: 1, color: `${color}00` }] } } : undefined,
           markLine: index === firstLine && part === 0 && references.length ? {
@@ -159,6 +170,6 @@ export function Chart({ dates, curves, panel, group, showDates, baseIndex, unit,
     }
   }, [dates, group, onHover, onLock])
 
-  return <div ref={container} style={{ height: (pureCondition ? 48 : panel.size === 'main' ? 240 : 128) + (showDates ? 34 : 12) }}
+  return <div ref={container} style={{ height: (pureCondition ? 48 : panel.size === 'main' ? 240 : 180) + (showDates ? 34 : 12) }}
     className="w-full" role="img" aria-label={`走势图：${curves.map(curve => curve.name).join('、')}`} />
 }

@@ -4,20 +4,22 @@ import { ChartNoAxesCombined, ChevronDown, Plus, Redo2, RefreshCw, Sparkles, Und
 import { EmptyState } from '@/components/EmptyState'
 import { Modal } from '@/components/Modal'
 import { PageHeader } from '@/components/PageHeader'
-import { api, ApiError, type ObservationBoardLibrary, type ObservationSource, type ObservationView } from '@/lib/api'
+import { api, ApiError, type ObservationBoardLibrary, type ObservationCatalog, type ObservationSource, type ObservationView } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
 import { AiChartDialog, appendAiPanel, type AiPanel } from './AiChartDialog'
+import { AddObservation } from './AddObservation'
 import { releaseChartGroup } from './Chart'
 import { PanelEditor } from './PanelEditor'
+import { PanelOrder } from './PanelOrder'
+import { BoardConclusion } from './BoardConclusion'
 import { PanelTable, PanelView } from './PanelView'
 import { DEFAULT_VIEW, newId, panelCurves, previewRequest, RANGE_DAYS, readDraft } from './model'
 import { SourcePicker } from './SourcePicker'
-import { HEALTH, PRESETS } from './presets'
+import { HEALTH, MARKET_OVERVIEW, PRESETS } from './presets'
 import { ResearchDesk } from './ResearchDesk'
 import { DataPacks } from './DataPacks'
 import { useWorkbenchFreshness } from './SyncPanel'
-import { FundDisclosure } from './FundDisclosure'
 import { SharedDefinitions } from './SharedDefinitions'
 import { buttonClass, iconButton, inputClass, pickerOverlay, primaryButton, segmented, segmentButton } from './ui'
 
@@ -26,21 +28,24 @@ type History = { previous: ObservationView[]; current: ObservationView; next: Ob
 
 export default function Page() {
   const library = useQuery({ queryKey: QK.observationBoards, queryFn: api.observationBoards })
+  const catalog = useQuery({ queryKey: QK.observationCatalog, queryFn: api.observationCatalog, staleTime: 60_000 })
   if (library.isPending) return <p role="status" className="p-4 text-secondary">正在连接观测工作台…</p>
   if (library.data && library.data.schema_version !== 3) return <div className="space-y-3 p-4">
     <PageHeader title="观测工作台" />
     <p role="alert">当前工作台需要 v3 后端，连接的后端为 v{library.data.schema_version}。请在数据任务结束后同步前后端版本并重启服务。</p>
     <button className={buttonClass} disabled={library.isFetching} onClick={() => void library.refetch()}>重新检查版本</button>
   </div>
-  return <Workbench library={library} />
+  if (catalog.isPending) return <p role="status" className="p-4 text-secondary">正在加载观测指标…</p>
+  return <Workbench library={library} catalog={catalog} />
 }
 
-function Workbench({ library }: { library: UseQueryResult<ObservationBoardLibrary> }) {
+function Workbench({ library, catalog }: { library: UseQueryResult<ObservationBoardLibrary>; catalog: UseQueryResult<ObservationCatalog> }) {
   useWorkbenchFreshness()
   const group = useId()
   const queryClient = useQueryClient()
   const [draft] = useState(() => storage.observationDraft.get(null))
-  const [history, setHistory] = useState<History>(() => ({ previous: [], current: draft ? readDraft(draft) : HEALTH, next: [] }))
+  const [history, setHistory] = useState<History>(() => ({ previous: [], next: [], current: draft ? readDraft(draft)
+    : catalog.data?.metrics.some(metric => metric.id === 'breadth_median_return_20d') ? MARKET_OVERVIEW : HEALTH }))
   const view = history.current
   const [mode, setMode] = useState<'charts' | 'table'>('charts')
   const [tableId, setTableId] = useState('')
@@ -50,6 +55,7 @@ function Workbench({ library }: { library: UseQueryResult<ObservationBoardLibrar
   const [editor, setEditor] = useState<{ panelId: string } | { source: ObservationSource } | { generated: AiPanel } | null>(null)
   const [showAi, setShowAi] = useState(false)
   const [pickingSource, setPickingSource] = useState(false)
+  const [addingObservation, setAddingObservation] = useState(false)
   const [savedBoard, setSavedBoard] = useState<Board | null>(() => draft?.saved?.view && typeof draft.saved.name === 'string' ? draft.saved : null)
   const [deletingBoard, setDeletingBoard] = useState<Board | null>(null)
   const [dialog, setDialog] = useState<'open' | 'save' | 'range' | null>(null)
@@ -62,7 +68,6 @@ function Workbench({ library }: { library: UseQueryResult<ObservationBoardLibrar
   useEffect(() => { storage.observationDraft.set({ version: 3, view, saved: savedBoard }) }, [view, savedBoard])
   useEffect(() => () => releaseChartGroup(group), [group])
 
-  const catalog = useQuery({ queryKey: QK.observationCatalog, queryFn: api.observationCatalog, staleTime: 60_000 })
   const request = useMemo(() => previewRequest(view), [view])
   const result = useQuery({ queryKey: QK.observationPreview(request), queryFn: async ({ signal }) => ({ request, data: await api.observationPreview(request, signal) }),
     enabled: request.series.length > 0, retry: false, staleTime: 30_000, placeholderData: keepPreviousData })
@@ -206,16 +211,19 @@ function Workbench({ library }: { library: UseQueryResult<ObservationBoardLibrar
             <div className="absolute right-0 top-full z-20 mt-1 flex w-max gap-1 rounded-card border border-border bg-surface p-1 shadow-lg">{secondaryActions}</div>
           </details>
           <button className={primaryButton} onClick={() => openDialog('save')}>保存</button>
-          {newPanel('新建图')}
-          {aiPanel()}
+          <button className={buttonClass} disabled={!canAddPanel} onClick={() => setAddingObservation(true)}><Plus size={14} />加观测</button>
+          <details className="relative">
+            <summary className={`${buttonClass} cursor-pointer`}>编辑工具</summary>
+            <div className="absolute right-0 top-full z-30 mt-1 flex w-max flex-col gap-1 rounded-card border border-border bg-surface p-1 shadow-lg">
+              {newPanel('新建图')}{aiPanel()}
+            </div>
+          </details>
         </div>
       </div>} />
     <div className="mt-3 space-y-3 px-3 md:px-4">
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">盘后观察 · 各指标按自身统计范围展示
-        <label>锁定交易日 <select className={inputClass} value={pickedDay} onChange={event => lock(event.target.value)}><option value="">最近交易日</option>{data?.dates.map(date => <option key={date}>{date}</option>)}</select></label></div>
+      <BoardConclusion view={view} data={result.isPlaceholderData || result.isError ? undefined : data} day={result.isPlaceholderData || result.isError ? '' : pickedDay || currentDay} />
+      {pickedDay && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">回看 {pickedDay}<button type="button" className={buttonClass} onClick={() => { lock(''); setHoverDay(null) }}>返回最新</button></div>}
       <DataPacks metrics={catalog.data?.metrics ?? []} fields={new Set(view.series.flatMap(curve => Object.values(curve.inputs).filter(source => source.kind === 'market').map(source => source.field)))} />
-      <SharedDefinitions view={view} onChange={change} />
-      {catalog.data?.fund_disclosure_sources && <div hidden={result.isPlaceholderData}><FundDisclosure sources={catalog.data.fund_disclosure_sources} day={pickedDay || view.end || currentDay} /></div>}
       <ResearchDesk explore={explore} view={view} catalog={catalog.data} data={result.isPlaceholderData ? undefined : data} day={result.isPlaceholderData ? '' : pickedDay || currentDay} onDay={lock} onChange={change} />
       {notice && <p role="status" className="text-secondary">{notice}</p>}
       {result.isFetching && <p role="status" className="text-secondary">{result.isPlaceholderData ? '正在更新读数，图表暂时显示上次结果。' : '正在加载读数…'}</p>}
@@ -226,12 +234,10 @@ function Workbench({ library }: { library: UseQueryResult<ObservationBoardLibrar
       {!view.panels.length ? <div className="rounded-card border border-border bg-surface pb-6 text-center">
         <EmptyState icon={ChartNoAxesCombined} title="从一个数据开始" hint="选择一个市场指标或证券，创建你的第一张观测图。" />
         <div className="flex flex-wrap justify-center gap-2">{newPanel('新建第一张图', primaryButton)}{aiPanel()}</div>
-      </div> : mode === 'charts' ? <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-        {view.panels.map(panel => <div id={`observation-${panel.id}`} key={panel.id} className={panel.size === 'main' ? 'col-span-full min-w-0' : 'min-w-0'}>
-          <PanelView panel={panel} curves={panelCurves(displayedView, panel)} data={data} catalog={catalog.data} group={group} hoverDay={pickedDay || hoverDay} currentDay={currentDay} onHover={setHoverDay} onLock={lock} onExplore={id => { if (hoverDay && !pickedDay) lock(hoverDay); setExplore({ id, panel: panel.id }) }} showDates
-            pending={result.isPending && result.isFetching} stale={result.isPlaceholderData} onEdit={() => setEditor({ panelId: panel.id })} />
-        </div>)}
-      </div> : tablePanel && <>
+      </div> : mode === 'charts' ? <PanelOrder panels={view.panels} onReorder={panels => change({ ...view, panels })}>
+        {view.panels.map(panel => <PanelView key={panel.id} panel={panel} curves={panelCurves(displayedView, panel)} data={data} catalog={catalog.data} group={group} hoverDay={pickedDay || hoverDay} currentDay={currentDay} onHover={setHoverDay} onLock={lock} onExplore={id => { if (hoverDay && !pickedDay) lock(hoverDay); setExplore({ id, panel: panel.id }) }} showDates
+          pending={result.isPending && result.isFetching} stale={result.isPlaceholderData} onEdit={() => setEditor({ panelId: panel.id })} />)}
+      </PanelOrder> : tablePanel && <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex min-w-0 items-center gap-2 text-xs text-muted">选择图表 <select className={`${inputClass} min-w-0`} value={tablePanel.id} onChange={event => setTableId(event.target.value)}>
             {view.panels.map((panel, index) => <option key={panel.id} value={panel.id}>{panel.title || panelCurves(view, panel)[0]?.name || `图 ${index + 1}`}</option>)}
@@ -240,7 +246,15 @@ function Workbench({ library }: { library: UseQueryResult<ObservationBoardLibrar
         </div>
         <PanelTable curves={panelCurves(view, tablePanel)} data={result.isPlaceholderData ? undefined : data} />
       </>}
+      <details className="rounded-card border border-border px-3 py-2 text-xs text-muted">
+        <summary className="cursor-pointer">指标定义与研究资料</summary>
+        <SharedDefinitions view={view} onChange={change} />
+        <a className="mt-2 inline-flex text-accent hover:underline" href={`/fund-research?${new URLSearchParams({ as_of: pickedDay || view.end || currentDay })}`}>打开公募季报研究</a>
+      </details>
     </div>
+    {addingObservation && <AddObservation {...catalogState} view={view} onClose={() => setAddingObservation(false)} onAdd={(next, study) => {
+      change(next); setMode('charts'); setAddingObservation(false); if (study) setExplore(study)
+    }} />}
     {pickingSource && <SourcePicker {...catalogState} onClose={() => setPickingSource(false)} onSelect={source => {
       setPickingSource(false); setEditor({ source })
     }} />}

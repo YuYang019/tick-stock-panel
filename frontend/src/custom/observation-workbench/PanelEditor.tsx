@@ -372,6 +372,8 @@ export function PanelEditor({ view, target, catalog, loading, failed, boardData,
           <EditorDetails title="图设置">
             <label className="flex items-center gap-2">标题 <input className={`${inputClass} min-w-0 flex-1`} value={panel.title} maxLength={80}
               placeholder={displayCurves[0]?.name || '新建图'} onChange={event => editPanel({ title: event.target.value })} /></label>
+            <label className="flex items-center gap-2">分组 <input className={`${inputClass} min-w-0 flex-1`} value={panel.group ?? ''} maxLength={24}
+              placeholder="例如 资金与估值" onChange={event => editPanel({ group: event.target.value || undefined })} /></label>
             <div className="flex flex-wrap gap-3">
               <label>大小 <select className={inputClass} value={panel.size} onChange={event => editPanel({ size: event.target.value as ObservationPanel['size'] })}>
                 <option value="main">主图</option><option value="aux">辅助</option>

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from itertools import product
 from math import log, sqrt
 from statistics import stdev
@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 
 from app.custom.observation_workbench import funding, research, routes, service
 from app.factors.dsl import CROSS_OPERATORS, OPERATORS
+from app.market_time import CN_TZ
+from app.tickflow.repository import KlineRepository
 
 API = "/api/observation-workbench"
 TRIN = {"kind": "market", "field": "breadth_trin"}
@@ -39,7 +41,9 @@ def _condition(curve_id, clauses, inputs, match="all"):
 
 def _client(tmp_path):
     app = FastAPI()
-    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    repo.get_index_daily_close = lambda symbol, start, end: repo.get_daily_asset("index", symbol, start, end, ["date", "close"])
+    app.state.repo = repo
     app.include_router(routes.router)
     return TestClient(app)
 
@@ -60,6 +64,52 @@ def _preview(client, curves, **dates):
 def _sessions(count):
     start = date(2025, 1, 6)
     return [start + timedelta(weeks=index // 5, days=index % 5) for index in range(count)]
+
+
+def test_index_preview_uses_raw_history_and_rejects_intraday_snapshot(monkeypatch, tmp_path):
+    days = _sessions(4)
+    _history(monkeypatch, days)
+    client = _client(tmp_path)
+    repo = client.app.state.repo
+    repo.get_index_daily_close = KlineRepository.get_index_daily_close.__get__(repo)
+    for day, close, clock in zip(days, [100.0, 103.0, 999.0, 105.0], [None, None, time(14), time(15, 30)], strict=True):
+        path = tmp_path / "kline_index_daily" / f"date={day}"
+        path.mkdir(parents=True)
+        row = {"symbol": ["000300.SH"], "date": [day], "close": [close]}
+        if clock is not None:
+            row["quote_ts"] = [int(datetime.combine(day, clock, tzinfo=CN_TZ).timestamp() * 1000)]
+        pl.DataFrame(row).write_parquet(path / "part.parquet")
+
+    result = _preview(client, [_line("index", inputs={"a": _index("000300.SH")}, unit="点")], start=str(days[0]), end=str(days[-1]))
+    assert result["series"][0]["values"] == [100.0, 103.0, None, 105.0]
+
+
+@pytest.mark.parametrize('field, period', [(service.STOCK_MEDIAN_RETURN, 20), ('breadth_median_return_60d', 60),
+                                           ('breadth_median_return_since_start', 20)])
+def test_stock_median_joins_exact_endpoints_without_future_data(monkeypatch, tmp_path, field, period):
+    days = _sessions(period + 2)
+    _history(monkeypatch, days)
+    client = _client(tmp_path)
+    repo = client.app.state.repo
+    repo._assert_daily_usable = lambda **_: None
+    repo._enriched_glob = str(tmp_path / "kline_daily_enriched" / "**" / "*.parquet")
+    repo.get_stock_return_median = KlineRepository.get_stock_return_median.__get__(repo)
+    symbols = ["000001.SZ", "000002.SZ", "600001.SH", "800001.BJ"]
+    for day, closes in [(days[0], [10.0, 20.0, 10.0, 1.0]), (days[period], [11.0, 24.0, None, 999.0]),
+                        (days[period + 1], [30.0, 30.0, 30.0, 30.0])]:
+        path = tmp_path / "kline_daily_enriched" / f"date={day}"
+        path.mkdir(parents=True)
+        pl.DataFrame({"date": [day] * len(symbols), "symbol": symbols, "close": closes}).write_parquet(path / "part.parquet")
+    curves = [_line("median", inputs={"a": {"kind": "market", "field": field}}, unit="%")]
+    full = _preview(client, curves, start=str(days[0]), end=str(days[period + 1]))["series"][0]
+    cut = _preview(client, curves, start=str(days[0]), end=str(days[period]))["series"][0]
+    if field.endswith('since_start'):
+        assert full['values'] == [0.0] + [None] * (period - 1) + [pytest.approx(15.0), pytest.approx(200.0)]
+        assert full['samples'] == [3] + [None] * (period - 1) + [2, 3]
+    else:
+        assert full["values"] == [None] * period + [pytest.approx(15.0), None]
+        assert full["samples"] == [None] * period + [2, None]
+    assert full["values"][:-1] == cut["values"]
 
 
 def test_volatility_basis_and_derived_time_evidence(monkeypatch, tmp_path):
@@ -96,11 +146,59 @@ def test_rank_of_shared_series_uses_only_prior_window(monkeypatch, tmp_path):
     assert client.post(f"{API}/preview", json={"series": curves}).status_code == 422
 
 
+@pytest.mark.parametrize('period', [750, 1250])
+def test_long_percentile_uses_only_the_selected_prior_window(monkeypatch, tmp_path, period):
+    days = _sessions(period + 2)
+    history = [2.0] * period + [2.0, 3.0]
+    monkeypatch.setattr(service, 'cn_today', lambda: days[-1])
+    _history(monkeypatch, days, breadth_up_pct=history)
+    client = _client(tmp_path)
+    curve = _line('rank', f'100 * (ts_rank(a, {period + 1}) - 1) / {period}',
+                  {'a': {'kind': 'market', 'field': 'breadth_up_pct'}}, '分位')
+    full = _preview(client, [curve], start=str(days[-3]), end=str(days[-1]))['series'][0]
+    cut = _preview(client, [curve], start=str(days[-3]), end=str(days[-2]))['series'][0]
+    assert full['values'] == [None, 50.0, 100.0]
+    assert full['values'][:-1] == cut['values']
+
+
 def test_event_study_counts_runs_missing_overlap_and_unfinished():
     result = research.event_study(list(range(9)), [1, 0, 1, 0, 1, 1, None, 0, 1], [100, 100, 100, 90, 115, 110, 120, 100, 98], 3)
     assert [case["status"] for case in result["cases"]] == ["起点未知", "已完成", "窗口重叠", "观察中"]
     assert result["events"] == {"count": 1, "up": 1, "worst": pytest.approx(-10), "median": pytest.approx(10)}
     assert result["baseline"]["count"] == 6
+
+
+def test_ai_compose_only_accepts_catalog_objects_without_formulas(monkeypatch, tmp_path):
+    client = _client(tmp_path)
+    monkeypatch.setattr(routes.ai_provider, 'ai_configured', lambda: True)
+    monkeypatch.setattr(service.regime_builder, 'index_observation_choices', lambda repo: {'indices': []})
+    output = '{"intent":"trend","sources":["market:breadth_up_pct"]}'
+
+    async def model(*args):
+        return output
+
+    monkeypatch.setattr(routes.ai_draft, '_request_model', model)
+    response = client.post(f'{API}/ai/compose', json={'prompt': '看上涨占比的走势'})
+    assert response.status_code == 200, response.text
+    assert response.json()['sources'] == [{'kind': 'market', 'field': 'breadth_up_pct'}]
+    for output in ('{"intent":"trend","sources":["market:fake"]}',
+                   '{"intent":"trend","sources":["market:breadth_up_pct"],"formula":"a"}'):
+        assert client.post(f'{API}/ai/compose', json={'prompt': '看上涨占比'}).status_code == 422
+
+
+def test_events_endpoint_returns_sensitivity_for_a_percentile_threshold(monkeypatch, tmp_path):
+    days = _sessions(8)
+    _history(monkeypatch, days, breadth_up_pct=[0, 20, 85, 95, 88, 20, 95, 0])
+    client = _client(tmp_path)
+    client.app.state.repo.get_daily_asset = lambda *_: pl.DataFrame({"date": days, "close": [100, 100, 101, 102, 105, 108, 109, 112]})
+    rank = _line("position", inputs={"a": {"kind": "market", "field": "breadth_up_pct"}}, unit="分位")
+    rule = _condition("high", [_clause("a", ">=", 90)], {"a": {"kind": "series", "field": "position"}})
+    response = client.post(f"{API}/events", json={"preview": {"series": [rank, rule]}, "condition": "high", "horizon": 1})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["events"]["count"] == 2
+    assert [(item["threshold"], item["events"]["count"]) for item in result["sensitivity"]] == [(80, 2), (100, 0)]
+    assert len(result["subperiods"]) == 2
 
 
 def test_events_endpoint_and_historical_interpretation(monkeypatch, tmp_path):
@@ -409,6 +507,20 @@ def test_board_enforces_panel_membership_units_and_condition_limit(tmp_path):
     assert client.put(url, json={"boards": [_board(left, right, *curves[:2], axis="base100")]}).status_code == 200
 
 
+def test_saved_board_round_trips_drag_order_and_groups(tmp_path):
+    client = _client(tmp_path)
+    board = _board(_line('left'), _line('right'))
+    first = board['view']['panels'][0]
+    board['view']['panels'] = [
+        {**first, 'id': 'right-panel', 'series': ['right'], 'group': '资金'},
+        {**first, 'id': 'left-panel', 'series': ['left'], 'group': '参与面'},
+    ]
+    url = f'{API}/boards'
+    assert client.put(url, json={'boards': [board]}).status_code == 200
+    panels = client.get(url).json()['boards'][0]['view']['panels']
+    assert [(panel['id'], panel['group']) for panel in panels] == [('right-panel', '资金'), ('left-panel', '参与面')]
+
+
 def test_failed_write_preserves_original(tmp_path, monkeypatch):
     path = tmp_path / "user_data" / "observation_research_boards.json"
     legacy = b'{"schema_version":3,"revision":0,"boards":[]}'
@@ -432,13 +544,13 @@ async def test_disconnect_stops_preview_before_next_source(monkeypatch, tmp_path
     days = _sessions(1)
     _history(monkeypatch, days)
 
-    def read(kind, symbol, *_):
-        assert (kind, symbol) == ("index", "000300.SH")
+    def read(symbol, *_):
+        assert symbol == "000300.SH"
         started.set()
         assert disconnected.wait(2)
         return pl.DataFrame({"date": days, "close": [100]})
 
-    repo.get_daily_asset = read
+    repo.get_index_daily_close = read
     app = FastAPI()
     app.state.repo = repo
 

@@ -34,7 +34,41 @@ export const HEALTH: ObservationView = {
     card('concentrated', '成交集中在哪里？', 'concentration')],
 }
 
+export const MARKET_OVERVIEW: ObservationView = {
+  days: 250,
+  series: [
+    line('median-20', '个股近 20 日涨跌幅中位数', { a: market('breadth_median_return_20d') }),
+    line('index-20', '沪深 300 近 20 日涨跌幅', { a: index('000300.SH') }, '100 * (a / ts_delay(a, 20) - 1)'),
+    width, limit, line('activity', '相对成交额', { a: market('breadth_relative_amount') }, 'a', '倍'),
+  ],
+  panels: [
+    { ...card('market-return', '多数股票跟得上沪深 300 吗？', 'median-20', 'index-20'), group: '市场表现', size: 'main' },
+    { ...card('market-width', '上涨扩散到更多股票了吗？', 'width'), group: '市场表现' },
+    { ...card('market-activity', '成交比近期活跃吗？', 'activity'), group: '交易与风险', references: [{ value: 1, label: '此前 20 日中位数' }] },
+    { ...card('market-risk', '收盘跌停占比怎么变？', 'limit'), group: '交易与风险' },
+  ],
+}
+
 export const PRESETS: Record<string, ObservationView> = {
+  市场全景: MARKET_OVERVIEW,
+  资金观察: { days: 250, series: [
+    line('funding-flow', '20 日融资净买入', { a: market('margin_net') }, 'ts_sum(a, 20)', '亿元'),
+    line('funding-etf', '沪深 300 ETF 近 5 日份额变化', { a: market('etf300_share_change') }),
+    line('funding-rate', '一周 Shibor', { a: market('shibor_1w') }),
+  ], panels: [
+    { ...card('funding-flow', '近一个月融资净买入多少？', 'funding-flow'), group: '融资与 ETF', size: 'main' },
+    { ...card('funding-etf', '沪深 300 ETF 份额怎么变？', 'funding-etf'), group: '融资与 ETF' },
+    { ...card('funding-rate', '银行间短期利率怎么变？', 'funding-rate'), group: '资金价格' },
+  ] },
+  估值与风格: { days: 250, series: [
+    line('style-pe', '沪深 300 市盈率近 250 日分位', { a: market('hs300_pe') }, priorRank('a', 250), '分位'),
+    line('style-pb', '沪深 300 市净率近 250 日分位', { a: market('hs300_pb') }, priorRank('a', 250), '分位'),
+    line('style-small', '中证 1000 近 20 日涨跌幅', { a: index('000852.SH') }, '100 * (a / ts_delay(a, 20) - 1)'),
+    line('style-large', '沪深 300 近 20 日涨跌幅', { a: index('000300.SH') }, '100 * (a / ts_delay(a, 20) - 1)'),
+  ], panels: [
+    { ...card('style-valuation', '当前估值在历史的什么位置？', 'style-pe', 'style-pb'), group: '估值' },
+    { ...card('style-size', '小盘和大盘近一个月表现如何？', 'style-small', 'style-large'), group: '大小盘风格' },
+  ] },
   市场体检: HEALTH,
   成交与情绪: { days: 250, series: [
     line('amount', '沪深 A 股成交额', { a: market('breadth_amount') }, 'a / 100000000', '亿元'),

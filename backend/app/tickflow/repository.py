@@ -37,7 +37,7 @@ from app.enriched_generation import (
     get_enriched_generation_snapshot,
 )
 from app.market_time import CN_TZ, cn_today
-from app.parquet import scan_enriched_parquet
+from app.parquet import scan_daily_parquet, scan_enriched_parquet
 from app.polars_guard import guarded_collect
 from app.services.minute_adjust import apply_minute_adjustment, minute_basis_is_raw
 from app.startup_diagnostics import startup_phase
@@ -1719,6 +1719,51 @@ class KlineRepository:
 
         # 回退 scan_parquet
         return self._scan_daily_batch(symbols, start, end, columns)
+
+    def get_stock_return_median(self, windows: pl.DataFrame) -> pl.DataFrame:
+        """按指定的交易日端点匹配股票复权收盘，计算沪深 A 股的截面收益中位数。"""
+        schema = {"date": pl.Date, "median_return_pct": pl.Float64, "samples": pl.UInt32}
+        if windows.is_empty():
+            return pl.DataFrame(schema=schema)
+        self._assert_daily_usable(end=windows["date"].max())
+        first_date, last_date = windows["base_date"].min(), windows["date"].max()
+        prices = scan_enriched_parquet(self._enriched_glob).filter(
+            pl.col("date").is_between(first_date, last_date)
+            & pl.col("symbol").str.contains(r"^\d{6}\.(SH|SZ)$")
+        ).select("symbol", "date", "close").group_by("symbol", "date").agg(
+            pl.col("close").first(), pl.len().alias("rows"),
+        ).filter((pl.col("rows") == 1) & pl.col("close").is_finite() & (pl.col("close") > 0)).drop("rows")
+        try:
+            return guarded_collect(
+                windows.lazy().join(prices, on="date")
+                .join(prices.rename({"date": "base_date", "close": "base_close"}), on=["symbol", "base_date"])
+                .with_columns((100 * (pl.col("close") / pl.col("base_close") - 1)).alias("return_pct"))
+                .filter(pl.col("return_pct").is_finite()).group_by("date")
+                .agg(pl.col("return_pct").median().alias("median_return_pct"), pl.len().alias("samples"))
+            )
+        except FileNotFoundError:
+            return pl.DataFrame(schema=schema)
+
+    def get_index_daily_close(self, symbol: str, start: date, end: date) -> pl.DataFrame:
+        """读原始指数收盘历史。仅使用确认收盘的日线，避免把盘中快照当作历史收盘。"""
+        from app.services.daily_health import assert_usable
+        from app.services.data_integrity import CLOSE_CUTOFF
+
+        root = self.store.data_dir
+        assert_usable(root, "index", symbols=[symbol], end=end, enriched_only=True)
+        quote = pl.col("quote_ts")
+        day = pl.col("date")
+        local_quote = pl.from_epoch(quote, time_unit="ms").dt.replace_time_zone("UTC").dt.convert_time_zone("Asia/Shanghai")
+        try:
+            return guarded_collect(
+                scan_daily_parquet(str(root / "kline_index_daily" / "**" / "*.parquet"), hive_partitioning=True)
+                .filter((pl.col("symbol") == symbol) & day.is_between(start, end) & pl.col("close").is_finite()
+                        & (pl.col("close") > 0)
+                        & (quote.is_null() | ((local_quote.dt.date() == day) & (local_quote.dt.time() >= CLOSE_CUTOFF))))
+                .select("date", "close").sort("date")
+            )
+        except FileNotFoundError:
+            return pl.DataFrame(schema={"date": pl.Date, "close": pl.Float64})
 
     def get_index_daily(
         self,

@@ -36,6 +36,8 @@ INPUT_PATTERN = r"^[a-z][a-z0-9_]{0,15}$"
 MAX_SERIES = 12
 MAX_ASSET_READS = 12
 MAX_WARMUP = 520
+MAX_LONG_RANK_WARMUP = 1300
+LONG_HISTORY_RANK = re.compile(r"100 \* \(ts_rank\((.+), (751|1251)\) - 1\) / (750|1250)")
 EXTRA_METRICS = {
     "breadth_return_p10": ("下尾涨跌幅 P10", "%", "当日有效成交股票复权涨跌幅的第 10 百分位，线性插值。"),
     "breadth_return_p90": ("上尾涨跌幅 P90", "%", "当日有效成交股票复权涨跌幅的第 90 百分位，线性插值。"),
@@ -50,11 +52,20 @@ EXTRA_METRICS = {
     "breadth_down_volume": ("下跌组成交量", "手", "有效下跌组成交量合计。"),
     "breadth_relative_amount": ("相对成交额", "倍", "当日总成交额除以前 20 个交易日总成交额中位数，要求满窗。"),
 }
+STOCK_MEDIAN_RETURN = "breadth_median_return_20d"
+STOCK_RETURN_WINDOWS = {STOCK_MEDIAN_RETURN: 20, "breadth_median_return_60d": 60, "breadth_median_return_since_start": None}
+REGIME_SCORES = {
+    "score": "市场环境综合分",
+    "profit_score": "市场环境赚钱分",
+    "speculation_score": "市场环境投机分",
+    "resilience_score": "市场环境抗跌分",
+    "trend_score": "市场环境趋势分",
+}
 MARKET_FIELDS = frozenset({
     "breadth_up_pct", "breadth_median_return_pct", "breadth_limit_down_pct",
     "breadth_above_ma20_pct", "breadth_trin", "breadth_ad_line",
     "breadth_net_advances_20d", "breadth_net_advances_norm20_pct", "breadth_top20_amount_pct",
-}) | EXTRA_METRICS.keys() | funding.FIELD_PACK.keys()
+}) | EXTRA_METRICS.keys() | funding.FIELD_PACK.keys() | REGIME_SCORES.keys() | STOCK_RETURN_WINDOWS.keys()
 RECOMPUTE_FIELDS = {"breadth_median_return_pct", "breadth_limit_down_pct", *EXTRA_METRICS}
 RESERVED_INPUTS = OPERATORS.keys() | GROUP_KEYS.keys() | {"and", "or", "not"}
 COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
@@ -175,6 +186,10 @@ def source_unit(source: Source, definitions: dict[str, Series]) -> str:
         return "点"
     if source.kind in {"stock", "etf"}:
         return "元"
+    if source.field in STOCK_RETURN_WINDOWS:
+        return "%"
+    if source.field in REGIME_SCORES:
+        return "分"
     if source.field in EXTRA_METRICS:
         return EXTRA_METRICS[source.field][1]
     if source.field in funding.FIELD_PACK:
@@ -200,6 +215,7 @@ class Reference(Spec):
 class Panel(Spec):
     id: Identifier
     title: str
+    group: str | None = Field(None, max_length=24)
     size: Literal["main", "aux"]
     axis: Literal["raw", "base100"]
     series: list[Identifier] = Field(min_length=1, max_length=6)
@@ -275,6 +291,23 @@ class CheckRequest(Spec):
 
 def _compile(text: str, inputs: frozenset[str], partition_by: str | None = None) -> CompiledFormula:
     try:
+        match = LONG_HISTORY_RANK.fullmatch(text)
+        if match and int(match[2]) == int(match[3]) + 1:
+            base = _compile(match[1], inputs, partition_by)
+            if not base.ok:
+                return base
+            count = int(match[2])
+
+            def transform(frame):
+                result = base.frame_transform(frame)
+                if result is None:
+                    return None
+                rank = pl.col(FACTOR_COLUMN).rolling_rank(count, min_samples=count)
+                if partition_by:
+                    rank = rank.over(partition_by)
+                return result.with_columns(((rank - 1) * 100 / (count - 1)).alias(FACTOR_COLUMN))
+
+            return CompiledFormula(ok=True, frame_transform=transform, warmup_bars=base.warmup_bars + count, formula_text=text)
         compiled = compile_formula(text, input_columns=inputs, partition_by=partition_by)
     except OverflowError:
         return CompiledFormula(ok=False, errors=[DslError("E004", "数值字面量过大")])
@@ -292,13 +325,18 @@ def _formula_error(error: DslError, text: str) -> dict:
     return {"code": error.code, "message": error.message, "offset": offset}
 
 
+def _warmup_limit(compiled: CompiledFormula) -> int:
+    return MAX_LONG_RANK_WARMUP if LONG_HISTORY_RANK.fullmatch(compiled.formula_text) else MAX_WARMUP
+
+
 def check(spec: CheckRequest) -> dict:
     results = []
     for text in spec.formulas:
         compiled = _compile(text, frozenset(spec.inputs))
         errors = [_formula_error(error, text) for error in compiled.errors]
-        if compiled.ok and compiled.warmup_bars > MAX_WARMUP:
-            errors.append({"code": "E007", "message": "预热超过 520 个交易日", "offset": 0})
+        limit = _warmup_limit(compiled)
+        if compiled.ok and compiled.warmup_bars > limit:
+            errors.append({"code": "E007", "message": f"预热超过 {limit} 个交易日", "offset": 0})
         results.append({"ok": not errors, "errors": errors, "warmup_bars": compiled.warmup_bars})
     return {"formulas": results}
 
@@ -314,6 +352,14 @@ def catalog(repo) -> dict:
         if metric["id"] in {"breadth_return_p10", "breadth_return_p90", "breadth_median_return_pct"}:
             measure = "return"
         metric.update(scope="沪深 A 股含 ST", frequency="daily", definition_version=1, measure_kind=measure)
+    for field, period in STOCK_RETURN_WINDOWS.items():
+        window = f"近 {period} 日" if period else "自图示区间起点以来"
+        metrics.append({"id": field, "label": f"个股{window}涨跌幅中位数", "unit": "%", "op": None,
+                        "description": f"沪深 A 股在交易日两端均有有效复权收盘价的股票，逐股计算{window}涨跌幅后取中位数。",
+                        "scope": "沪深 A 股含 ST", "frequency": "daily", "definition_version": 1, "measure_kind": "return"})
+    metrics.extend({"id": key, "label": label, "unit": "分", "op": None,
+                    "description": "市场环境页已经生成的盘后历史分数。", "scope": "市场环境历史",
+                    "frequency": "daily", "definition_version": 1, "measure_kind": "score"} for key, label in REGIME_SCORES.items())
     metrics.extend(funding.catalog(repo.store.data_dir))
     indices = regime_builder.index_observation_choices(repo)["indices"]
     functions = [{"name": name, "parameters": [*"xyz"[:count], *constants]}
@@ -394,8 +440,9 @@ def preview(repo, spec: Preview, *, cancelled: Callable[[], bool] | None = None)
         for where, label, text in _formulas(curve):
             formula = _compile(text, inputs, partition)
             if formula.ok:
-                if formula.warmup_bars > MAX_WARMUP:
-                    raise PreviewLimitError("预热超过 520 个交易日")
+                limit = _warmup_limit(formula)
+                if formula.warmup_bars > limit:
+                    raise PreviewLimitError(f"预热超过 {limit} 个交易日")
                 compiled[where] = formula
             else:
                 for error in formula.errors:
@@ -404,11 +451,13 @@ def preview(repo, spec: Preview, *, cancelled: Callable[[], bool] | None = None)
         if errors:
             results[curve.id] = {"id": curve.id, "status": "error", "values": [], "errors": errors}
             continue
-        curve_warmup = max(formula.warmup_bars for formula in compiled.values())
-        curve_warmup += max((results[source.field].get("warmup_bars", 0) for source in curve.inputs.values()
-                             if source.kind == "series"), default=0)
-        if curve_warmup > MAX_WARMUP:
-            raise PreviewLimitError("组合指标预热超过 520 个交易日")
+        dependencies = [results[source.field] for source in curve.inputs.values() if source.kind == "series"]
+        direct_warmup = max(formula.warmup_bars for formula in compiled.values())
+        inherited_warmup = max((item.get("warmup_bars", 0) for item in dependencies), default=0)
+        curve_warmup = direct_warmup + inherited_warmup
+        limit = MAX_LONG_RANK_WARMUP if inherited_warmup > MAX_WARMUP else max(_warmup_limit(formula) for formula in compiled.values())
+        if curve_warmup > limit:
+            raise PreviewLimitError(f"组合指标预热超过 {limit} 个交易日")
         warmup = max(warmup, curve_warmup)
         plans[curve.id] = compiled
         results[curve.id] = {"id": curve.id, "status": "empty", "values": [], "warmup_bars": curve_warmup}
@@ -439,6 +488,7 @@ def preview(repo, spec: Preview, *, cancelled: Callable[[], bool] | None = None)
               if not confirmed.is_empty() else confirmed)
     reads: dict[Source, pl.Series | None] = {}
     packs = {}
+    stock_return_history: dict[str, pl.DataFrame] = {}
 
     def read(source: Source) -> pl.Series | None:
         checkpoint()
@@ -449,6 +499,19 @@ def preview(repo, spec: Preview, *, cancelled: Callable[[], bool] | None = None)
                     if pack not in packs:
                         packs[pack] = funding.history(data_dir, pack, sessions)
                     frame = packs[pack]
+                elif source.kind == "market" and source.field in STOCK_RETURN_WINDOWS:
+                    period = STOCK_RETURN_WINDOWS[source.field]
+                    timeline = pl.DataFrame({"date": [day for day in sessions if day <= dates[-1]]})
+                    base = pl.col("date").shift(period) if period is not None else pl.lit(visible[0])
+                    windows = timeline.with_columns(base.alias("base_date")).filter(
+                        pl.col("date").is_between(dates[0] if period is not None else visible[0], dates[-1])
+                        & pl.col("base_date").is_not_null() & pl.col("date").is_in(confirmed["date"].implode())
+                        & pl.col("base_date").is_in(confirmed["date"].implode())
+                    ) if "date" in confirmed.columns else pl.DataFrame()
+                    frame = repo.get_stock_return_median(windows).rename({"median_return_pct": source.field})
+                    stock_return_history[source.field] = frame
+                elif source.kind == "index":
+                    frame = repo.get_index_daily_close(source.symbol, dates[0], dates[-1])
                 else:
                     frame = (confirmed if source.kind == "market" else
                              repo.get_daily_asset(source.kind, source.symbol, dates[0], dates[-1], ["date", "close"]))
@@ -508,7 +571,10 @@ def preview(repo, spec: Preview, *, cancelled: Callable[[], bool] | None = None)
                         if coverage:
                             numerator, denominator, unit = coverage
                             result.update(samples=aligned[numerator].to_list(), eligible_samples=aligned[denominator].to_list(), sample_unit=unit)
-                elif reference.kind == "market" and len(curve.inputs) == 1:
+                elif reference.kind == "market" and len(curve.inputs) == 1 and reference.field in STOCK_RETURN_WINDOWS:
+                    if curve.formula.strip() in curve.inputs and reference.field in stock_return_history:
+                        result["samples"] = _align(stock_return_history[reference.field], "samples", axis)[window].to_list()
+                elif reference.kind == "market" and len(curve.inputs) == 1 and reference.field not in REGIME_SCORES:
                     denominator = {"breadth_limit_down_pct": "breadth_limit_down_sample_count",
                                    "breadth_above_ma20_pct": "breadth_ma_sample_count"}.get(reference.field, "breadth_sample_count")
                     if reference.field not in {"breadth_amount", "breadth_relative_amount", "breadth_top20_amount_pct", "breadth_amount_rank120", "breadth_limit_up_count", "breadth_limit_down_count"}:

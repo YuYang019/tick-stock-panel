@@ -31,3 +31,18 @@ def test_publish_freezes_dependency_closure_and_old_board_version(tmp_path):
     board['view']['series'][0]['name'] = '改过的输入'
     assert http.put(boards, json={'revision': 1, 'boards': [board]}).status_code == 422
     assert http.get(boards).json()['boards'][0]['view']['series'] == first['series']
+
+
+def test_publish_checks_comparable_price_ratio_types(tmp_path):
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    http = TestClient(app)
+    ratio = dict(id='ratio', style='line', name='小盘指数相对大盘', formula='a / b', unit='倍', inputs={
+        'a': {'kind': 'index', 'field': 'close', 'symbol': '000852.SH'},
+        'b': {'kind': 'index', 'field': 'close', 'symbol': '000300.SH'},
+    })
+    url = '/api/observation-workbench/publications'
+    assert http.post(url, json={'root': 'ratio', 'series': [ratio]}).status_code == 200
+    ratio['inputs']['b'] = {'kind': 'market', 'field': 'shibor_1w'}
+    assert http.post(url, json={'root': 'ratio', 'series': [ratio]}).status_code == 422

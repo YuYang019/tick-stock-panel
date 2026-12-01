@@ -5,8 +5,9 @@ import type { ObservationCatalog, ObservationSeries, ObservationSource } from '@
 import { metricLabel } from './model'
 import { buttonClass, iconButton, inputClass, pickerOverlay, segmented, segmentButton } from './ui'
 
-export function SourcePicker({ catalog, loading, failed, onRetry, initial, onSelect, onClose, series, title = '选择观测数据' }: {
+export function SourcePicker({ catalog, loading, failed, onRetry, initial, onSelect, onClose, series, seriesLabel = '看板指标', title = '选择观测数据' }: {
   series?: ObservationSeries[]
+  seriesLabel?: string
   catalog?: ObservationCatalog
   loading: boolean
   failed: boolean
@@ -33,7 +34,7 @@ export function SourcePicker({ catalog, loading, failed, onRetry, initial, onSel
         <button aria-label="关闭" className={iconButton} onClick={onClose}><X size={16} /></button>
       </div>
       <div className={`${segmented} flex-wrap`} role="group" aria-label="数据来源">
-        {series && <button className={segmentButton} aria-pressed={mode === 'series'} onClick={() => { setMode('series'); setTerm('') }}>看板指标</button>}
+        {series && <button className={segmentButton} aria-pressed={mode === 'series'} onClick={() => { setMode('series'); setTerm('') }}>{seriesLabel}</button>}
         {([['market', '市场指标'], ['index', '指数日线'], ['stock', '股票日线'], ['etf', 'ETF 日线']] as const).map(([kind, label]) => (
           <button key={kind} className={segmentButton} aria-pressed={mode === kind}
             onClick={() => { setMode(kind); setTerm('') }}>{label}</button>

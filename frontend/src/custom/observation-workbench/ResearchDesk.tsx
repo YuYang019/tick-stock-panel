@@ -55,8 +55,11 @@ export function ResearchDesk({ view, data, catalog, day, onDay, onChange, explor
   const drawer = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
     if (!explore || !drawer.current) return
-    setId(explore.id); setScope(explore.panel); drawer.current.open = true; drawer.current.scrollIntoView?.({ block: 'start' })
-  }, [explore])
+    setId(explore.id); setScope(explore.panel)
+    const study = view.studies?.find(item => item.condition === explore.id)
+    if (study) { setSymbol(study.symbol); setHorizon(study.horizon) }
+    drawer.current.open = true; drawer.current.scrollIntoView?.({ block: 'start' })
+  }, [explore, view.studies])
   const [worstFirst, setWorstFirst] = useState(false)
   useEffect(() => {
     controller.current?.abort(); setCases(undefined); setOutdated(true); setMessage(''); setBusy(false)
@@ -144,7 +147,13 @@ export function ResearchDesk({ view, data, catalog, day, onDay, onChange, explor
           : <button className={buttonClass} disabled={studies.length >= 12 || !Number.isInteger(horizon) || horizon < 1 || horizon > 120} onClick={() => onChange({ ...view, studies: [...studies, currentStudy] })}>保存研究配置</button>}</div>}
       {cases && <div className="space-y-2"><p>截至 {day} · 按现存历史重算 · {symbol} 触发后 {horizon} 日市场表现</p>
         <p>确定触发 {cases.cases.filter(row => row.status !== '起点未知').length} 次，已完成 {cases.cases.filter(row => row.return_pct != null && row.status !== '起点未知').length} 次，纳入 {cases.events.count} 次。其中上涨 {cases.events.up} 次，中位收益 {formatValue(cases.events.median, '%')}，期间最深跌幅 {formatValue(cases.events.worst, '%')}。</p>
-        <p>同期普通起点 {cases.baseline.count} 个，中位收益 {formatValue(cases.baseline.median, '%')}。{cases.events.count < 10 && '独立样本少于 10 次。'}</p>
+        <p>同期普通起点 {cases.baseline.count} 个，中位收益 {formatValue(cases.baseline.median, '%')}。{cases.events.count < 20 && '独立样本少于 20 次，结果仅供参考。'}</p>
+        {cases.subperiods?.length ? <details><summary className="cursor-pointer">按触发日期分段对比</summary>
+          <ul className="space-y-1 text-xs text-secondary">{cases.subperiods.map(period => <li key={period.start}>{period.start} 至 {period.end} · {period.events.count} 次 · 中位收益 {formatValue(period.events.median, '%')} · 同期基准 {formatValue(period.baseline.median, '%')}</li>)}</ul>
+        </details> : null}
+        {cases.sensitivity?.length ? <details><summary className="cursor-pointer">分位阈值改动后的结果</summary>
+          <ul className="space-y-1 text-xs text-secondary">{cases.sensitivity.map(row => <li key={row.threshold}>分位阈值 {row.threshold} · {row.events.count} 次 · 中位收益 {formatValue(row.events.median, '%')}</li>)}</ul>
+        </details> : null}
         <label><input type="checkbox" checked={worstFirst} onChange={event => setWorstFirst(event.target.checked)} /> 按最差收益排序</label>
         <div className="max-h-48 overflow-auto">{[...cases.cases].sort((left, right) => worstFirst ? (left.return_pct ?? Infinity) - (right.return_pct ?? Infinity) : left.date.localeCompare(right.date)).map(row => <div key={row.date}><button className={buttonClass} onClick={() => onDay(row.date)}>{row.date} · 回看当日</button> {row.status} · 收益 {formatValue(row.return_pct, '%')} · 最深跌幅 {formatValue(row.adverse_pct, '%')}</div>)}</div></div>}
       <div className="flex flex-wrap gap-2 items-center"><label>发送给当前 AI 模型 <select className={inputClass} value={scope} onChange={event => setScope(event.target.value)}><option value="current">选中指标</option><option value="multiple">勾选多张图</option><option value="all">整个看板</option>{view.panels.map(panel => <option key={panel.id} value={panel.id}>{panel.title || panelCurves(view, panel)[0]?.name}</option>)}</select></label>

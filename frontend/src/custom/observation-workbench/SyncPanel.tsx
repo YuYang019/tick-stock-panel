@@ -91,7 +91,7 @@ function DatasetRow({ item, tick, focused, automaticMemoryBlock }: { item: Obser
     {!isFund && <details className="text-muted">
       <summary className="cursor-pointer">补历史数据</summary>
       <div className="mt-2 flex flex-wrap items-center gap-2"><label>历史范围 <select className={inputClass} value={days} onChange={event => setDays(Number(event.target.value))}>
-        {[60, 120, 250, 400].map(value => <option key={value} value={value}>最近 {value} 个交易日</option>)}
+        {[60, 120, 250, 400, ...(['valuation', 'margin'].includes(item.key) ? [1250] : [])].map(value => <option key={value} value={value}>最近 {value} 个交易日</option>)}
       </select></label><button className={buttonClass} disabled={!canFetch} onClick={() => update.mutate('backfill')}>补历史</button></div>
     </details>}
     {update.isSuccess && <p role="status">已完成检查，具体覆盖见数据截至与检查详情。</p>}</div></details>

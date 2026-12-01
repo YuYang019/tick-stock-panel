@@ -634,6 +634,7 @@ export type ObservationSeries = {
 export interface ObservationPanel {
   id: string
   title: string
+  group?: string
   size: 'main' | 'aux'
   axis: 'raw' | 'base100'
   series: string[]
@@ -656,6 +657,8 @@ export interface ObservationEvents {
   cases: { date: string; status: string; return_pct: number | null; adverse_pct: number | null }[]
   events: { count: number; up: number; median: number | null; worst: number | null }
   baseline: ObservationEvents['events']
+  subperiods?: { start: string; end: string; events: ObservationEvents['events']; baseline: ObservationEvents['events'] }[]
+  sensitivity?: { threshold: number; events: ObservationEvents['events'] }[]
 }
 
 export interface ObservationReadingFact {
@@ -4126,6 +4129,9 @@ export const api = {
     method: 'POST', body: JSON.stringify({ period: key.period, symbol: key.symbol }), quiet: true, timeoutMs: 120_000 }),
   observationSyncPack: (pack: string, days: number) => request<{ rows: number; sessions: number; latest: string }>(
     `/api/observation-workbench/data-packs/${encodeURIComponent(pack)}/sync`, { method: 'POST', body: JSON.stringify({ days }), quiet: true, timeoutMs: 300_000 }),
+  observationAiCompose: (prompt: string, signal: AbortSignal) => request<{
+    intent: 'trend' | 'position' | 'comparison' | 'pattern'; sources: ObservationSource[]; condition: 'low' | 'high'; horizon: 5 | 20 | 60
+  }>('/api/observation-workbench/ai/compose', { method: 'POST', body: JSON.stringify({ prompt }), signal, quiet: true, timeoutMs: 190_000 }),
   async observationAiDraft(body: ObservationAiRequest, signal: AbortSignal): Promise<ObservationAiResult> {
     const response = await fetch(`${BASE}/api/observation-workbench/ai/draft`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
