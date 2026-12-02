@@ -9,6 +9,7 @@ import { Modal } from '@/components/Modal'
 /** 对外开放 scope 清单 (与后端 api_tokens.SCOPES 同步) */
 const SCOPES: { key: string; label: string; desc: string; default: boolean }[] = [
   { key: 'read:market', label: '行情读取', desc: '标的搜索 / 日K / 分时 / 指数 / 市场快照', default: true },
+  { key: 'read:ledger', label: '账本研究（只读）', desc: '汇总、脱敏成交及持仓周期、行情对齐与研究快照。无法导入交割单或改动账本。', default: false },
   { key: 'read:ext', label: '扩展数据读取', desc: '扩展表 rows / values / schema 查询', default: false },
   { key: 'write:ext', label: '扩展数据写入', desc: '向已配置的扩展表程序化写入行数据 (会进入策略/回测数据面, 谨慎授予)', default: false },
   { key: 'read:analysis', label: '分析结果读取', desc: '策略清单与结果 / 回测报告 / 市场环境 / 告警', default: false },

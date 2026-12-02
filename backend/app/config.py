@@ -167,6 +167,7 @@ class Settings(BaseSettings):
     tickflow_api_key: str = Field(default="", description="留空启用 free 模式")
 
     # AI
+    legacy_analysis_enabled: bool = False
     ai_provider: str = "openai_compat"
     # OpenAI 系请求协议: chat_completions (兼容面最广) | responses (OpenAI 官方新协议)。
     ai_protocol: str = "chat_completions"
@@ -194,6 +195,7 @@ class Settings(BaseSettings):
     # Server
     host: str = "0.0.0.0"
     port: int = 3018
+    local_admin_enabled: bool = True
     log_level: str = "INFO"
     backtest_range_guard: bool = False
     backtest_matrix_disk_cache_enabled: bool = True

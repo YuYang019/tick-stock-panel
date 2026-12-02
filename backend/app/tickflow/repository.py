@@ -1765,6 +1765,60 @@ class KlineRepository:
         except FileNotFoundError:
             return pl.DataFrame(schema={"date": pl.Date, "close": pl.Float64})
 
+    def get_review_asset_daily(
+        self, asset: str, symbol: str, start: date, end: date, columns: list[str],
+    ) -> pl.DataFrame:
+        """Read confirmed local enriched closes, without the live-cache overlay."""
+        from app.services.data_integrity import CLOSE_CUTOFF
+
+        scan = {'stock': self._scan_daily_symbol, 'etf': self._scan_etf_daily_symbol}.get(asset)
+        if not scan:
+            return pl.DataFrame()
+        self._assert_daily_usable(asset, symbols=[symbol], end=end)
+        frame = scan(symbol, start, end, list(dict.fromkeys([*columns, 'date', 'quote_ts'])))
+        if frame.is_empty() or 'quote_ts' not in frame.columns:
+            return pl.DataFrame()
+        quote = pl.from_epoch('quote_ts', time_unit='ms').dt.replace_time_zone('UTC').dt.convert_time_zone('Asia/Shanghai')
+        return frame.filter(pl.col('quote_ts').is_null() | (
+            (quote.dt.date() == pl.col('date')) & (quote.dt.time() >= CLOSE_CUTOFF)
+        )).select(columns)
+
+    def get_review_index_daily(
+        self, symbol: str, start: date, end: date, columns: list[str] | None = None,
+    ) -> pl.DataFrame:
+        """复盘专用 OHLCV：保留有效 enriched 日，仅从原始指数分区补缺。"""
+        from app.parquet import DAILY_STORAGE_SCHEMA
+        from app.services.data_integrity import CLOSE_CUTOFF
+
+        fields = ['symbol', 'date', 'open', 'high', 'low', 'close', 'volume']
+        selected = fields if columns is None else columns
+        if not selected or not set(selected) <= set(fields) or start > end:
+            raise ValueError('Invalid review index columns or date range')
+        self._assert_daily_usable('index', symbols=[symbol], end=end)
+        days = {date.fromordinal(i) for i in range(start.toordinal(), end.toordinal() + 1)}
+        valid = (
+            pl.all_horizontal(pl.col('open', 'high', 'low', 'close', 'volume').is_finite())
+            & (pl.col('low') > 0) & (pl.col('volume') >= 0)
+            & (pl.col('low') <= pl.min_horizontal('open', 'close'))
+            & (pl.col('high') >= pl.max_horizontal('open', 'close'))
+        )
+        quote = pl.from_epoch('quote_ts', time_unit='ms').dt.replace_time_zone('UTC').dt.convert_time_zone('Asia/Shanghai')
+        closed = pl.col('quote_ts').is_null() | ((quote.dt.date() == pl.col('date')) & (quote.dt.time() >= CLOSE_CUTOFF))
+        frames = [pl.DataFrame(schema={k: DAILY_STORAGE_SCHEMA[k] for k in fields})]
+        for layer, scan in [('kline_index_enriched', scan_enriched_parquet), ('kline_index_daily', scan_daily_parquet)]:
+            root = self.store.data_dir / layer
+            paths = [p for d in sorted(days) if (p := root / f'date={d}' / 'part.parquet').is_file()]
+            if not paths:
+                continue
+            frame = guarded_collect(
+                scan(paths, hive_partitioning=True)
+                .filter((pl.col('symbol') == symbol) & pl.col('date').is_in(sorted(days)) & valid & closed)
+                .select(fields).unique(['symbol', 'date'], keep='last')
+            )
+            frames.append(frame)
+            days.difference_update(frame['date'])
+        return pl.concat(frames).sort('date').select(selected)
+
     def get_index_daily(
         self,
         symbol: str,

@@ -20,6 +20,24 @@ from pathlib import Path
 
 from app.services import api_tokens
 
+CORE_PREFIX = "/api/core/v1"
+_CORE_EXACT = {
+    ("GET", "/catalog"): "*",
+    ("GET", "/schema/{dataset}"): "*",
+    ("POST", "/snapshots"): "read:ledger",  # local query artifact only
+    ("GET", "/snapshots"): "read:ledger",
+    ("GET", "/snapshots/{snapshot_id}"): "read:ledger",
+    ("GET", "/ledger/summary"): "read:ledger",
+    ("GET", "/ledger/cycles"): "read:ledger",
+    ("GET", "/ledger/fills"): "read:ledger",
+    ("GET", "/market/align"): "read:ledger",
+    ("GET", "/quality/gaps"): "read:market",
+    ("GET", "/instruments"): "read:market",
+    ("GET", "/bars/daily"): "read:market",
+    ("GET", "/financial/history"): "read:market",
+    ("GET", "/industry/history"): "read:market",
+}
+
 # (method, 路径前缀, scope) — method 用 "*" 表示任意; 顺序敏感, 具体规则在前
 _RULES: list[tuple[str, str, str]] = [
     # read:market — 行情读取
@@ -143,6 +161,13 @@ def required_scope(method: str, path: str) -> str | None:
 
     返回 "*" 表示仅需有效 Token (不做特定 scope 校验)。
     """
+    if path.startswith(CORE_PREFIX + "/"):
+        relative = path[len(CORE_PREFIX):]
+        if relative.startswith("/schema/") and relative.count("/") == 2 and relative != "/schema/":
+            relative = "/schema/{dataset}"
+        elif relative.startswith("/snapshots/") and relative.count("/") == 2 and relative != "/snapshots/":
+            relative = "/snapshots/{snapshot_id}"
+        return _CORE_EXACT.get((method, relative))
     for m, prefix, scope in _RULES:
         if (m == "*" or m == method) and (path == prefix or path.startswith(prefix.rstrip("/") + "/")):
             # read:ext 域内的拉取 Key 状态子路径属管理面 (脱敏也不外露)
@@ -179,7 +204,7 @@ def evaluate(data_dir: Path, method: str, path: str, plaintext: str) -> dict:
     """Token 请求裁决: {status: None=放行 | 401/403/429, detail, headers}。"""
     record = api_tokens.verify_token(data_dir, plaintext)
     if record is None:
-        return {"status": 401, "detail": "API Token 无效或已吊销", "headers": {}}
+        return {"status": 401, "code": "invalid_token", "detail": "API Token 无效或已吊销", "headers": {}}
 
     scope = required_scope(method, path)
     if scope is None:

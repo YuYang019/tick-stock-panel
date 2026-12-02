@@ -2257,6 +2257,10 @@ def update_review_schedule(req: ReviewScheduleIn, request: Request) -> dict:
     from app.services import preferences
 
     if req.enabled:
+        from app.config import settings
+
+        if not settings.legacy_analysis_enabled:
+            raise HTTPException(status_code=410, detail="内置定时复盘已停用")
         # 复盘必须有 AI Key, 否则每日报错刷日志
         from app import secrets_store
         if not secrets_store.get_ai_key():

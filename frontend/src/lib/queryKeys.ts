@@ -5,6 +5,8 @@
  * - SSE invalidation 基于 SSE_INVALIDATE_PREFIXES 列表，新增 key 无需改 useQuoteStream。
  */
 
+import type { TradeReviewScope } from './api'
+
 // ===== Query Key 工厂 =====
 
 /** 日K修正后的直接消费查询; SSE 与数据页共用, 不扩散到分钟和财务数据。 */
@@ -37,6 +39,12 @@ export const EXT_DATA_QUERY_PREFIXES = new Set([
 ])
 
 export const QK = {
+  tradeReviewAccounts: ['trade-review', 'accounts'] as const,
+  tradeReviewBatches: ['trade-review', 'batches'] as const,
+  tradeReviewOverviews: ['trade-review', 'overview'] as const,
+  tradeReviewOverview: (scope: TradeReviewScope) => ['trade-review', 'overview', scope] as const,
+  tradeReviewMarkets: ['trade-review', 'market'] as const,
+  tradeReviewMarket: (id: string) => ['trade-review', 'market', id] as const,
   dataVersions: ['data-versions'] as const,
   extensionPackages: ['extension-packages'] as const,
   // 全局 / 共享 (Layout 预取)

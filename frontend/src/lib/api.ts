@@ -3181,7 +3181,153 @@ export interface WebSearchSettings {
   usage: WebSearchUsage
 }
 
+export interface TradeReviewScope {
+  account_id?: string
+  batch_id?: string
+  batch_ids?: readonly string[]
+  start?: string
+  end?: string
+}
+
+export interface TradeReviewAccount {
+  id: string
+  name: string
+  start?: string | null
+  end?: string | null
+}
+
+export interface TradeReviewBatch {
+  id: string
+  account_id: string
+  filename: string
+  created_at: string
+  count: number
+  start: string | null
+  end: string | null
+}
+
+export interface TradeReviewImportDetection {
+  account_id: string | null
+  preview: TradeReviewImport | null
+  format_label: string
+  has_unverified_trade_dates: boolean
+}
+
+export interface TradeReviewImport {
+  format_label?: string
+  has_unverified_trade_dates?: boolean
+  count: number
+  buy_sell_count: number
+  new_count: number
+  duplicate_count: number
+  uncertain_count: number
+  start: string | null
+  end: string | null
+  batch_id?: string | null
+  preview_token?: string
+  confirmable_lines?: number[]
+  uncertain_lines?: number[]
+  warnings?: string[]
+}
+
+export interface TradeReviewTrade {
+  id: string
+  account_id: string
+  symbol: string
+  name: string | null
+  start: string | null
+  end: string | null
+  status: string
+  pnl: number | null
+  fees: number | null
+  cost_flags?: string[]
+  cash_currency?: 'CNY' | null
+  position_status?: 'open' | 'flat'
+  remaining_qty?: number
+  /** trade_date：全部有券商成交日；settlement_proxy：全部为交收日代理；mixed：混合。 */
+  review_basis?: 'trade_date' | 'settlement_proxy' | 'mixed'
+  fills: {
+    id: string
+    /** 券商提供的成交日；仅有交收日时为空，不得用交收日冒充。 */
+    trade_date?: string | null
+    /** 图表与历史对比使用的日期；review_basis 为 settlement_proxy 时是交收日代理。 */
+    review_date?: string | null
+    review_basis?: 'trade_date' | 'settlement_proxy'
+    settlement_date?: string | null
+    side: string
+    qty: number | null
+    price: number | null
+    fees: number | null
+  }[]
+}
+
+export interface TradeReviewOverview {
+  summary: { count: number; realized_pnl: number | null; fees: number | null; open_count: number; unknown_count: number }
+  trades: TradeReviewTrade[]
+  realized_groups?: Record<'close_year' | 'close_quarter' | 'account', { key: string; count: number; realized_pnl: number }[]>
+  corporate_actions?: { id: string | number; account_id: string; date: string; symbol: string; operation: string }[]
+  findings: {
+    id: string; title: string; detail?: string; count: number; total: number
+    history_count?: number | null; history_total?: number | null; trade_ids: string[]; pnl?: number | null
+    control_count?: number
+    largest_share?: number | null
+    matched_mean_pnl?: number | null
+    control_mean_pnl?: number | null
+    by_account?: { account_id: string; count: number; total: number; pnl: number | null }[]
+  }[]
+  transfers?: { id: string | number; account_id: string; batch_id: string; date: string; operation: string; amount: number }[]
+  warnings?: string[]
+}
+
+export interface TradeReviewMarket {
+  stock: { date: string; open: number; high: number; low: number; close: number; volume: number | null }[]
+  index: TradeReviewMarket['stock']
+  price_basis?: 'raw'
+  index_name: string | null
+  marker_dates?: string[]
+  marker_basis?: Record<string, 'trade_date' | 'settlement_proxy'>
+  reason?: string | null
+}
+
+const tradeReviewBase = '/api/trade-review'
+const tradeReviewApi = {
+  accounts: () => request<{ accounts: TradeReviewAccount[] }>(`${tradeReviewBase}/accounts`, { quiet: true }),
+  createAccount: (name: string) => request<TradeReviewAccount>(`${tradeReviewBase}/accounts`, {
+    method: 'POST', body: JSON.stringify({ name }), quiet: true,
+  }),
+  renameAccount: (id: string, name: string) => request<TradeReviewAccount>(`${tradeReviewBase}/accounts/${encodeURIComponent(id)}`, {
+    method: 'PATCH', body: JSON.stringify({ name }), quiet: true,
+  }),
+  batches: () => request<{ batches: TradeReviewBatch[] }>(`${tradeReviewBase}/batches`, { quiet: true }),
+  detectImport: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<TradeReviewImportDetection>(`${tradeReviewBase}/import/preview`, { method: 'POST', body, quiet: true })
+  },
+  import: (action: 'preview' | 'commit', accountId: string, file: File, confirmation?: { token: string; lines: number[] }) => {
+    const body = new FormData()
+    body.append('account_id', accountId)
+    body.append('file', file)
+    if (action === 'commit' && confirmation?.lines.length) {
+      body.append('preview_token', confirmation.token)
+      body.append('confirm_lines', confirmation.lines.join(','))
+    }
+    return request<TradeReviewImport>(`${tradeReviewBase}/import/${action}`, { method: 'POST', body, quiet: true })
+  },
+  overview: ({ account_id, batch_id, batch_ids, start, end }: TradeReviewScope) => {
+    const params = new URLSearchParams()
+    if (account_id) params.set('account_id', account_id)
+    if (batch_id) params.set('batch_id', batch_id)
+    batch_ids?.forEach(id => params.append('batch_ids', id))
+    if (start) params.set('start', start)
+    if (end) params.set('end', end)
+    return request<TradeReviewOverview>(`${tradeReviewBase}/overview${params.size ? `?${params}` : ''}`, { quiet: true })
+  },
+  market: (id: string) => request<TradeReviewMarket>(`${tradeReviewBase}/trades/${encodeURIComponent(id)}/market`, { quiet: true }),
+}
+
 export const api = {
+  tradeReview: tradeReviewApi,
   health: () => request<{ status: string; version: string; mode: string }>('/health'),
 
   // ===== Auth (访问认证) =====

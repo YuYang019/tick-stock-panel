@@ -1152,6 +1152,9 @@ async def _run_scheduled_review(repo, target=None) -> None:
 
     from app.jobs import post_close
 
+    if not settings.legacy_analysis_enabled:
+        return
+
     began = False
     archived = False
     day = target or cn_today()
@@ -1522,7 +1525,7 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # 复用 recap_market_once(非流式) + market_recap_reports.save_report(落盘)。
     # quote_service / depth_service 通过 _get_app_state() 延迟取用。
     review_sched = preferences.get_review_schedule()
-    if review_sched["enabled"]:
+    if settings.legacy_analysis_enabled and review_sched["enabled"]:
         _register_review_job(scheduler, repo, review_sched["hour"], review_sched["minute"])
         logger.info("scheduled_review enabled @%02d:%02d mon-fri",
                     review_sched["hour"], review_sched["minute"])

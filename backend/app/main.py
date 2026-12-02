@@ -17,6 +17,7 @@ from app.api import (
     analysis,
     backtest,
     config_backup,
+    core_data,
     data,
     definitions,
     events,
@@ -49,6 +50,7 @@ from app.api import (
     strategy,
     strategy_pool,
     task_registry,
+    trade_review,
     watchlist,
 )
 from app.api import auth as auth_api
@@ -65,6 +67,7 @@ from app.extensions.loader import (
 )
 from app.frontend_static import FrontendStaticFiles, frontend_file_response
 from app.jobs import daily_pipeline
+from app.services import local_admin
 from app.services.daily_health import DailyIntegrityError
 from app.services.heavy_job_limiter import HeavyJobLimitTimeoutError
 from app.services.matrix_prewarm_owner import MatrixCachePrewarmOwner
@@ -128,6 +131,12 @@ async def _application_lifespan(app: FastAPI):
         repo = KlineRepository(store)
     app.state.datastore = store
     app.state.repo = repo
+    app.state.local_admin_token = None
+    if settings.local_admin_enabled:
+        try:
+            app.state.local_admin_token = local_admin.load_or_create(store.data_dir)
+        except (OSError, ValueError):
+            logger.warning("Local administrator credentials unavailable; existing authentication remains active")
     # 去内置化种子迁移必须赶在下方 refresh_cache 之前: enriched 缓存构建时
     # 编译自定义信号表达式, 晚种会让本次启动的看板/梯队引用的 signal_limit_*
     # 列缺失 (跌停恒 0、连板梯队无数据), 直到下一次缓存刷新才自愈。
@@ -652,25 +661,36 @@ async def auth_middleware(request: Request, call_next):
     if path.startswith(_AUTH_WHITELIST_PREFIX) or path in _AUTH_WHITELIST_EXACT:
         return await call_next(request)
 
+    is_core = path == core_data.PREFIX or path.startswith(core_data.PREFIX + "/")
+
     # ── API Token 通道 (外部调用方; 与密码会话并行, 见 open-platform-plan §4) ──
     authz = request.headers.get("authorization", "")
     if authz.startswith("Bearer "):
+        supplied = authz[len("Bearer "):].strip()
+        if supplied.startswith(local_admin.PREFIX):
+            expected = getattr(request.app.state, "local_admin_token", None)
+            if settings.local_admin_enabled and local_admin.accepts(request, supplied, expected):
+                return await call_next(request)
+            return JSONResponse(status_code=401, content={
+                "code": "invalid_local_admin", "detail": "本机管理员凭据无效，或请求未直连本机后端。",
+            })
         from app.services import api_gateway
         # 网络门禁先行: 默认仅本机/内网可调 Token 通道 (API_TOKEN_LOCAL_ONLY=0 放开);
         # 先于 evaluate 拦截 → 不消耗限流额度, 公网探测者也拿不到 Token 有效性信号
         gate = api_gateway.token_network_verdict(auth_api._client_ip(request))
         if gate is not None:
             return JSONResponse(
-                status_code=gate["status"], content={"detail": gate["detail"]},
+                status_code=gate["status"],
+                content={"detail": gate["detail"], **({"code": "token_network_denied"} if is_core else {})},
             )
         verdict = api_gateway.evaluate(
             settings.data_dir, request.method, path, authz[len("Bearer "):].strip(),
         )
         if verdict["status"] is not None:
-            return JSONResponse(
-                status_code=verdict["status"], content={"detail": verdict["detail"]},
-                headers=verdict["headers"],
-            )
+            content = {"detail": verdict["detail"]}
+            if is_core:
+                content["code"] = verdict.get("code", "forbidden" if verdict["status"] == 403 else "rate_limited")
+            return JSONResponse(status_code=verdict["status"], content=content, headers=verdict["headers"])
         response = await call_next(request)
         for k, v in verdict["headers"].items():
             response.headers[k] = v
@@ -696,11 +716,36 @@ async def auth_middleware(request: Request, call_next):
     if token and auth_service.is_valid_session(token):
         return await call_next(request)
     # 未登录: 401(前端跳登录页)
-    return JSONResponse(status_code=401, content={"detail": "未登录或会话已过期"})
+    return JSONResponse(status_code=401, content={
+        "detail": "未登录或会话已过期", **({"code": "authentication_required"} if is_core else {}),
+    })
+
+
+_LEGACY_ANALYSIS_REQUESTS = frozenset({
+    ("POST", "/api/market-recap/analyze"),
+    ("POST", "/api/stock-analysis/analyze"),
+    ("POST", "/api/custom/assistant/chat"),
+    ("POST", "/api/observation-workbench/ai/compose"),
+    ("POST", "/api/observation-workbench/ai/draft"),
+    ("POST", "/api/observation-workbench/ai/interpret"),
+    ("POST", "/api/observation-workbench/fund-crowding/interpret"),
+})
+
+
+@app.middleware("http")
+async def legacy_analysis_middleware(request: Request, call_next):
+    route = (request.method, request.url.path.rstrip("/"))
+    if not settings.legacy_analysis_enabled and route in _LEGACY_ANALYSIS_REQUESTS:
+        return JSONResponse(status_code=410, content={
+            "code": "legacy_analysis_disabled",
+            "detail": "内置分析入口已停用，可使用 TSP CLI 或 Core API 查询数据。",
+        })
+    return await call_next(request)
 
 
 # 路由
 app.include_router(core_router)
+app.include_router(core_data.router)
 app.include_router(auth_api.router)
 app.include_router(kline.router)
 app.include_router(watchlist.router)
@@ -728,6 +773,7 @@ app.include_router(ext_pages.router)
 app.include_router(task_registry.router)
 app.include_router(financials.router)
 app.include_router(stock_analysis.router)
+app.include_router(trade_review.router)
 app.include_router(market_recap.router)
 app.include_router(settings_api.router)
 app.include_router(upgrade_guard_api.router)

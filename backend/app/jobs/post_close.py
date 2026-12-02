@@ -135,7 +135,11 @@ def auto_review_archived(day: date) -> bool:
 
 
 def _review_due(now: datetime) -> bool:
+    from app.config import settings
     from app.services import preferences
+
+    if not settings.legacy_analysis_enabled:
+        return False
     sched = preferences.get_review_schedule()
     if not sched["enabled"]:
         return False

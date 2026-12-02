@@ -157,6 +157,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(preferences, "_path", lambda: prefs_path)
     preferences._invalidate_cache()
     preferences.set_review_schedule(True, 16, 0)
+    monkeypatch.setattr(daily_pipeline.settings, "legacy_analysis_enabled", True)
 
     now = {"t": datetime(2026, 10, 13, 15, 40, tzinfo=CN_TZ)}
     monkeypatch.setattr(post_close, "cn_now", lambda: now["t"])
@@ -283,6 +284,7 @@ def _patch_review(monkeypatch, env, as_of: str | None = None):
         return "正文", {"as_of": (as_of_override or as_of.isoformat()), "emotion_label": ""}
 
     as_of_override = as_of
+    monkeypatch.setattr(daily_pipeline.settings, "legacy_analysis_enabled", True)
     monkeypatch.setattr("app.secrets_store.get_ai_key", lambda: "sk-test")
     monkeypatch.setattr(daily_pipeline, "_stream_review_with_retry", fake_stream)
     monkeypatch.setattr(daily_pipeline, "_maybe_push_review", lambda c, m: None)

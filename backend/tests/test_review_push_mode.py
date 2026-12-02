@@ -97,6 +97,7 @@ def _patch_scheduled_review(monkeypatch, pushed: list, archived: list):
 
     from app.jobs import post_close
 
+    monkeypatch.setattr(daily_pipeline.settings, "legacy_analysis_enabled", True)
     monkeypatch.setattr("app.secrets_store.get_ai_key", lambda: "sk-test")
     monkeypatch.setattr(daily_pipeline, "_stream_review_with_retry", _fake_stream)
     # 日期门控: 今天=报告日, 已开启, 交易日, 数据就绪, 未归档
