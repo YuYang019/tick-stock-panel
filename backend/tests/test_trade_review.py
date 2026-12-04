@@ -306,3 +306,89 @@ def test_cross_day_add_below_cost_excludes_same_day_splits(tmp_path):
     assert finding['by_account'] == [dict(account_id=a, count=1, total=2, pnl=56)]
     win = next(f for f in report['findings'] if f['id'] == 'net-win')
     assert win['largest_share'] == 0.5
+
+
+def comprehensive_statement(*rows):
+    header = (
+        '清算日期\t交收日期\t操作日期\t发生日期\t发生时间\t业务说明\t资金发生数\t资金本次余额'
+        '\t股份发生数\t股份本次余额\t合同序号\t证券代码\t证券名称\t买卖类别\t成交数量\t成交价格'
+        '\t成交金额\t港股通结算汇率\t货币代码\t市场代码\t证券全称\t备注\t'
+    )
+    lines = [header.encode('gb18030')]
+    for row in rows:
+        if isinstance(row, bytes):
+            lines.append(row)
+        else:
+            lines.append('\t'.join(str(v) for v in row).encode('gb18030'))
+    return b'\n'.join(lines)
+
+
+def test_23col_comprehensive_statement_hk_market_codes_and_truncated_repo(tmp_path):
+    api = client(tmp_path)
+    a = account(api)
+    hk_buy = ('20250805', '20250807', '20250807', '20250805', '09:49:33', '港股通买入', '-70205.14', '1000',
+              '1000', '1000', 'HKB1', '06855', '亚盛医药', '买入', '1000', '70.000', '69999.80', '0.92', '人民币', '8', '', '', '')
+    hk_sell = ('20250808', '20250812', '20250812', '20250808', '13:32:06', '港股通卖出', '74800.00', '75800',
+               '-1000', '0', 'HKS1', '06855', '亚盛医药', '卖出', '1000', '75.000', '75000.00', '0.92', '人民币', '8', '', '', '')
+    hk_fee = ('20250808', '20250808', '20250808', '0', '00:00:00', '港股通组合费', '-0.08', '75799.92',
+              '0', '0', '', '', '', '', '0', '0', '0.08', '0', '人民币', '8', '', '', '')
+    sz_buy = ('20250805', '20250805', '20250805', '20250805', '10:00:00', '证券买入', '-1005.00', '0',
+              '100', '100', 'SZ1', '300604', '长川科技', '买入', '100', '10.00', '1000.00', '0', '人民币', '1', '', '', '')
+    bj_buy = ('20250805', '20250805', '20250805', '20250805', '10:01:00', '证券买入', '-1005.00', '0',
+              '100', '100', 'BJ1', '830799', '艾融软件', '买入', '100', '10.00', '1000.00', '0', '人民币', ':', '', '', '')
+    sh_tax = ('20250806', '20250806', '20250806', '0', '10:02:25', '股息红利差异扣税', '-52.75', '0',
+              '0', '0', '', '688525', '佰维存储', '', '0', '0', '0', '0', '人民币', '2', '', '', '')
+    truncated_repo = (
+        b'20261123\t20261123\t20261116\t20261116\t00:00:00\t'
+        b'\xcd\xa8\xd3\xc3\xbb\xd8\xb9\xba\xc4\xe6\xbb\xd8\xb9\xba\xb9\xba\xbb'
+        b'\t1062279.03\t0\t0\t0\tDE00003334\t131801\tR-007\t\x82\xb9\xbb\xd8\t10620\t1.37\t1062279.03\t0\t\xc8\xcb\xc3\xf1\xb1\xd2\t1\t\t\t'
+    )
+    payload = comprehensive_statement(hk_buy, hk_sell, hk_fee, sz_buy, bj_buy, sh_tax, truncated_repo)
+    res = api.post('/api/trade-review/import/commit', data={'account_id': a},
+                   files={'file': ('comp.xls', payload)}).json()
+    assert (res['new_count'], res['uncertain_count']) == (7, 0)
+    report = api.get('/api/trade-review/overview').json()
+    by_sym = {t['symbol']: t for t in report['trades']}
+    assert set(by_sym) == {'06855.HK', '300604.SZ', '830799.BJ'}
+    hk = by_sym['06855.HK']
+    assert (hk['status'], hk['cash_currency'], hk['review_basis']) == ('closed', 'CNY', 'trade_date')
+    assert (hk['start'], hk['end'], hk['pnl']) == ('2025-08-05', '2025-08-08', 4594.86)
+    assert (hk['fills'][0]['trade_date'], hk['fills'][0]['settlement_date']) == ('2025-08-05', '2025-08-07')
+    assert report['corporate_actions'][0]['symbol'] == '688525.SH'
+
+
+def test_23col_reimport_over_legacy_statement_deduplicates_without_conflicts(tmp_path):
+    api = client(tmp_path)
+    a = account(api)
+    legacy_buy = ('600000', '测试证券', '证券买入', 10, 10, 100, 10, -101, 'B1', '20250701')
+    legacy_transfer = ('', '', '银行转证券', 0, 0, 0, 0, 5000, '', '20250701')
+    legacy_repo = ('131801', 'R-007', '通用回购逆回', 100, 1.3, 10000, 0, 10002, 'R1', '20250708')
+    assert upload(api, a, legacy_buy, legacy_transfer, legacy_repo)['new_count'] == 3
+
+    comp_buy = ('20250701', '20250701', '20250701', '20250701', '09:34:50', '证券买入', '-101', '0',
+                '10', '10', 'B1', '600000', '测试证券', '买入', '10', '10', '100', '0', '人民币', '2', '', '', '')
+    comp_transfer = ('20250701', '20250701', '20250701', '20250701', '09:33:33', '银行转证券', '5000', '5000',
+                     '0', '0', '', '', '', '', '0', '0', '0', '0', '人民币', '', '', '', '')
+    comp_repo = ('20250708', '20250708', '20250701', '20250701', '00:00:00', '通用回购逆回购', '10002', '15002',
+                 '0', '0', 'R1', '131801', 'R-007', '', '100', '1.3', '10002', '0', '人民币', '1', '', '', '')
+    comp_hk = ('20250702', '20250704', '20250704', '20250702', '10:00:00', '港股通买入', '-2005', '2894',
+               '100', '100', 'HK1', '01810', '小米集团', '买入', '100', '20', '2000', '0.92', '人民币', '8', '', '', '')
+    res = api.post(
+        '/api/trade-review/import/commit',
+        data={'account_id': a},
+        files={'file': ('comp.xls', comprehensive_statement(comp_buy, comp_transfer, comp_repo, comp_hk))},
+    ).json()
+    assert res['new_count'] == 1
+    assert res['duplicate_count'] == 1
+    assert res['confirmable_lines'] == [3, 4]
+    assert set(res['uncertain_lines']) == {3, 4}
+
+    # Genuine conflict on same identity with changed net must still fail closed into uncertain.
+    conflict_buy = ('20250701', '20250701', '20250701', '20250701', '09:34:50', '证券买入', '-102', '0',
+                    '10', '10', 'B1', '600000', '测试证券', '买入', '10', '10', '100', '0', '人民币', '2', '', '', '')
+    bad = api.post(
+        '/api/trade-review/import/preview',
+        data={'account_id': a},
+        files={'file': ('conflict.xls', comprehensive_statement(conflict_buy))},
+    ).json()
+    assert (bad['new_count'], bad['duplicate_count'], bad['uncertain_lines'], bad['confirmable_lines']) == (0, 0, [2], [])

@@ -43,6 +43,22 @@ class StalePreviewError(ValueError):
     pass
 
 
+CORE_FIELDS = ('date', 'settlement_date', 'symbol', 'side', 'qty', 'price', 'fees', 'net', 'balance')
+
+
+def _same_sparse_entry(existing, incoming):
+    if any(existing.get(k) != incoming.get(k) for k in CORE_FIELDS):
+        return False
+    ex_trade_date, in_trade_date = existing.get('reported_trade_date'), incoming.get('reported_trade_date')
+    if ex_trade_date != in_trade_date and not (
+        (ex_trade_date is None and in_trade_date == existing.get('date'))
+        or (in_trade_date is None and ex_trade_date == incoming.get('date'))
+    ):
+        return False
+    ex_time, in_time = existing.get('time', ''), incoming.get('time', '')
+    return ex_time == in_time or not ex_time or not in_time
+
+
 def _account(row):
     result = dict(row)
     result.pop('dates_confirmed', None)
@@ -127,9 +143,15 @@ class Ledger:
                 WHERE account_id=? AND day BETWEEN ? AND ?''', (aid, first, last)).fetchall()
             identities = {r['identity']: r['fingerprint'] for r in prior_rows if r['identity']}
             fingerprints = {r['fingerprint'] for r in prior_rows}
+            prior_by_identity = {}
+            prior_by_slot = defaultdict(list)
             slots = defaultdict(set)
             for r in prior_rows:
-                slots[(r['day'], r['symbol'], json.loads(r['data'])['side'])].add(r['identity'])
+                data = json.loads(r['data'])
+                slots[(r['day'], r['symbol'], data['side'])].add(r['identity'])
+                prior_by_slot[(r['day'], r['symbol'], data['side'])].append(data)
+                if r['identity']:
+                    prior_by_identity[r['identity']] = data
             incoming = defaultdict(set)
             for row in records:
                 if row['identity']:
@@ -147,13 +169,20 @@ class Ledger:
                 if identity and len(incoming[identity]) > 1:
                     uncertain.append(line)
                 elif identity and identity in identities:
-                    if identities[identity] == fp:
+                    if identities[identity] == fp or (
+                        identity in prior_by_identity and _same_sparse_entry(prior_by_identity[identity], row)
+                    ):
                         duplicate_count += 1
                     else:
                         uncertain.append(line)
-                elif (not identity and (fp in fingerprints or (slot in slots and row['side'] in {'buy', 'sell'}))) or (
-                    identity and None in slots.get(slot, ())
-                ):
+                elif (
+                    not identity
+                    and (
+                        fp in fingerprints
+                        or any(_same_sparse_entry(p, row) for p in prior_by_slot.get(slot, ()))
+                        or (slot in slots and row['side'] in {'buy', 'sell'})
+                    )
+                ) or (identity and None in slots.get(slot, ())):
                     candidates[line] = row
                 else:
                     safe.append((line, row))
