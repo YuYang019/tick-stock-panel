@@ -266,7 +266,7 @@ def test_temporarily_unreadable_watchlist_keeps_market_and_detail_demand(market,
     service, quotes, _ = market
     service._fetch_full_market_quotes()
     path = service._repo.store.data_dir / 'user_data' / 'watchlist.parquet'
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b'unreadable concurrent replacement')
     monkeypatch.setattr(watchlist, 'list_symbols', Mock(side_effect=OSError('temporarily unavailable')))
     service.subscribe_quotes('detail', ['000300.SH'])

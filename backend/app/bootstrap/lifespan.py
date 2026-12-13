@@ -192,7 +192,7 @@ def _bootstrap_providers_and_extensions(
 
     start_managed_extensions(
         app,
-        current_extension_context(data_dir=store.data_dir, repository=repo, scheduler=app.state.scheduler),
+        current_extension_context(data_dir=store.data_dir, repository=repo),
     )
 
     # 二次开发升级保护: 后台常备备份用户修改的程序文件 (无清单时自动停用)

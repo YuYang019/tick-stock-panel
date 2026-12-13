@@ -102,8 +102,10 @@ def _verify(client, release, day):
     from app.data_providers.custom import loader
 
     samples = _sample(release, day)
-    capabilities = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
+    matrix = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
+    capabilities = [c for c in matrix if c["id"] in samples]
     assert {c["id"] for c in capabilities} == samples.keys()
+    assert all(c["effective"] != NAME for c in matrix if c["id"] not in samples)
     assert all(c["usable"] and c["effective"] == NAME for c in capabilities)
     routes = resolve_capability_sources()
     assert {row["id"]: row["source"] for row in routes if row["usable"]} == dict.fromkeys(
@@ -154,14 +156,16 @@ def _session(stage, endpoint, day):
         if stage == "install":
             _install(client, _package(1, endpoint, day))
             caps = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
-            choices = {c["field"]: NAME for c in caps}
-            assert _json(client.put(route_url, json=choices)) == choices
-            separate = {**choices, "financial_data_provider": "tickflow"}
+            choices = {c["field"]: NAME for c in caps if c["id"] in _sample(1, day)}
+            defaults = {c["field"]: "" for c in caps if c["field"] not in choices}
+            configured = {**defaults, **choices}
+            assert _json(client.put(route_url, json=choices)) == configured
+            separate = {**configured, "financial_data_provider": "tickflow"}
             assert (
                 _json(client.put(route_url, json={"financial_data_provider": "tickflow"}))
                 == separate
             )
-            assert _json(client.put(route_url, json={"financial_data_provider": NAME})) == choices
+            assert _json(client.put(route_url, json={"financial_data_provider": NAME})) == configured
             _verify(client, 1, day)
             _install(client, _package(2, endpoint, day))
             assert packages.read_state(NAME)["pending"] == "2.0.0"

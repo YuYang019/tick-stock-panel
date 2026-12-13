@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Loader2, Lock, RefreshCw } from 'lucide-react'
+import { Activity, Loader2, RefreshCw } from 'lucide-react'
 import { api, type IndexInstrument, type KlineRow, type MinuteKlineRow } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useCapabilities } from '@/lib/useSharedQueries'
@@ -282,38 +282,22 @@ export function Indices() {
                   activeIndicators={INDEX_DAILY_INDICATORS}
                 />
               </div>
-              <div className="min-w-0 lg:flex-1 lg:border-l lg:border-border lg:pl-3" style={{ height: 620 }}>
-                {!hasMinuteCap ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-                    <Lock className="h-5 w-5 text-muted" />
-                    <div className="text-xs text-secondary">指数分时数据不可用</div>
-                    <div className="text-[10px] text-muted">分钟K(批量)数据不可用</div>
-                  </div>
-                ) : (
-                  <>
-                    {minute.isLoading && <div className="py-2 text-xs text-muted">分时加载中…</div>}
-                    {!minute.isLoading && minuteRows.length === 0 && (
-                      <div className="flex h-full items-center justify-center text-xs text-muted">
-                        暂无分时数据
-                      </div>
-                    )}
-                    {minuteRows.length > 0 && (
-                      <LightweightIntraday
-                        key={`${selectedSymbol}:${selectedDate}`}
-                        symbol={selectedSymbol}
-                        assetType="index"
-                        data={minuteRows}
-                        height={620}
-                        prevClose={prevClose}
-                        date={selectedDate ?? undefined}
-                        showLimitLines={false}
-                        showAvgLine={false}
-                        onPriceHover={setLinkedPrice}
-                      />
-                    )}
-                  </>
-                )}
-              </div>
+              {showMinutePanel && (
+                <section aria-label="指数分时" className="min-w-0 lg:flex-1 lg:border-l lg:border-border lg:pl-3" style={{ height: 620 }}>
+                  <LightweightIntraday
+                    key={`${selectedSymbol}:${selectedDate}`}
+                    symbol={selectedSymbol}
+                    assetType="index"
+                    data={minuteRows}
+                    height={620}
+                    prevClose={prevClose}
+                    date={selectedDate ?? undefined}
+                    showLimitLines={false}
+                    showAvgLine={false}
+                    onPriceHover={setLinkedPrice}
+                  />
+                </section>
+              )}
             </div>
           )}
         </section>

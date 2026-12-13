@@ -49,7 +49,7 @@ async function click(label: string) {
   await act(async () => button!.click())
 }
 
-function mockAiTest(fetcher: (url: string, init?: RequestInit) => Promise<Response>) {
+function mockSettingsFetch(fetcher: (url: string, init?: RequestInit) => Promise<Response>) {
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     if (url === '/api/settings/web-search') {
       return Promise.resolve(Response.json({
@@ -66,7 +66,7 @@ it('both test buttons show the complete routing error and clear it after a succe
   const fetcher = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Method Not Allowed' }), { status: 405 }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, model: 'codex_cli', response: 'OK' })))
-  mockAiTest(fetcher)
+  mockSettingsFetch(fetcher)
   await setup()
   await click('测试连接')
   expect(host.querySelector('[role=alert]')?.textContent).toContain('前后端版本一致')
@@ -84,7 +84,7 @@ it('both test buttons show the complete routing error and clear it after a succe
 
 it('shows the full CLI login guidance without replacing it with a deployment error', async () => {
   const error = 'Codex CLI 调用失败: 401 Unauthorized\n请执行 codex login'
-  mockAiTest(vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error }))))
+  mockSettingsFetch(vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error }))))
   await setup()
   await click('测试')
   expect(host.querySelector('[role=alert]')?.textContent).toBe(error)
@@ -101,7 +101,7 @@ it('edits a saved OpenAI configuration under Custom without an OpenAI preset car
     ai_configured: true,
   }
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true })))
-  vi.stubGlobal('fetch', fetcher)
+  mockSettingsFetch(fetcher)
   await setup()
 
   const cards = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
@@ -133,7 +133,7 @@ it('places Modelflare after Custom and tests its Chat Completions preset with it
     ai_configured: true,
   }
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, model: 'gpt-5.6-sol' })))
-  vi.stubGlobal('fetch', fetcher)
+  mockSettingsFetch(fetcher)
   await setup()
 
   const [custom, modelflare, runningHub] = host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
@@ -193,7 +193,7 @@ it('offers the x6.ai preset and keeps an existing Kimi configuration available u
     ai_configured: true,
   }
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true })))
-  vi.stubGlobal('fetch', fetcher)
+  mockSettingsFetch(fetcher)
   await setup()
 
   const cards = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
@@ -229,7 +229,7 @@ it('offers the x6.ai preset and keeps an existing Kimi configuration available u
 
 it('offers the OpenDesign Go preset with prefilled Chat Completions endpoint and default model', async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, model: 'deepseek-v4.1-flash' })))
-  vi.stubGlobal('fetch', fetcher)
+  mockSettingsFetch(fetcher)
   await setup()
   expect(host.querySelector('h2')?.textContent).toBe('AI 设置')
 
