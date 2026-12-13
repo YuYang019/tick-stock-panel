@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { createChart, CandlestickSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, createSeriesMarkers, ColorType, CrosshairMode,
-  type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesType, type Time, type SeriesMarker, type MouseEventParams } from 'lightweight-charts'
+  type IChartApi, type IPaneApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesType, type Time, type SeriesMarker, type MouseEventParams } from 'lightweight-charts'
 import { useChartTheme } from '@/lib/theme'
 import { fmtBigNum } from '@/lib/format'
 import { CHART_LAYOUT } from '@/lib/chart-layout'
@@ -8,6 +8,8 @@ import { formatAxisPercent } from '@/lib/intraday-scale'
 import { intradayTimeLabel, timeKey, type PlotSeries, type PlotData } from '@/lib/lightweight-model'
 import { axisLabelCoordinate, ChartAnnotations, type AnnotationData } from './ChartAnnotations'
 import { DailyVolumeSeries } from './DailyVolumeSeries'
+import { ChartTimeAxis } from './ChartTimeAxis'
+import type { PlotDrawing } from '@/lib/custom-chart-indicators'
 
 const PRICE_MARGINS = { daily: { top: 0.08, bottom: 0.06 }, intraday: { top: 0, bottom: 0 } }
 const markersForView = (markers: SeriesMarker<Time>[] = [], compact: boolean) => compact
@@ -19,15 +21,24 @@ interface Props {
   scope: string
   series: PlotSeries[]
   height: number
+  /** 下方预留占位高度(px)，用 margin 维持父布局总高而不改变主图画布高度 */
+  reservedBottomSpace?: number
   paneHeights: number[]
+  lockPaneHeights?: boolean
+  mainTimeAxis?: boolean
   visibleBars?: number | 'all'
+  /** 日线首屏至少显示的根数，以容纳较早的标记和最新行情。 */
+  minimumInitialBars?: number
   intraday?: boolean
   markers?: SeriesMarker<Time>[]
   annotations?: AnnotationData
   volumeLabels?: AnnotationData['labels']
+  paneLabels?: (AnnotationData['labels'] | undefined)[]
+  paneDrawings?: PlotDrawing[][]
   paneTitles?: string[]
   paneReadouts?: AnnotationData['readouts'][]
   linkedPrice?: number | null
+  focusTime?: Time
   onHover?: (time: string | null) => void
   /** 十字线价格与像素比例(仅主价格 pane)，供价位命中判断使用 */
   onCrosshairMove?: (point: { time: string; price: number; pixelsPerPrice: number } | null) => void
@@ -54,7 +65,10 @@ export function FinancialPlot(props: Props) {
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef(new Map<string, { api: ISeriesApi<SeriesType>; data: PlotData[]; pane: number; type: PlotSeries['type']; scale?: string }>())
   const propsRef = useRef(props); propsRef.current = props
+  const minBarSpacing = props.intraday || props.minimumInitialBars ? 0.01 : 0.5
   const scopeRef = useRef<string | null>(null)
+  const focusRef = useRef<string | null>(null)
+  const initialRange = useRef({ pending: false, frame: 0 })
   const markerRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const annotationRef = useRef(new ChartAnnotations())
   const attachedMain = useRef<ISeriesApi<SeriesType> | null>(null)
@@ -64,6 +78,8 @@ export function FinancialPlot(props: Props) {
   const ct = useChartTheme()
   const themeRef = useRef(ct); themeRef.current = ct
   const compactRef = useRef(false)
+  const timeAxis = useRef(new ChartTimeAxis())
+  const axisPane = useRef<IPaneApi<Time> | null>(null)
 
   useEffect(() => {
     if (!host.current) return
@@ -75,24 +91,26 @@ export function FinancialPlot(props: Props) {
       layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: theme.text,
         // 归属声明与链接统一放在设置的关于页，避免每个画布重复显示角标。
         fontFamily: 'JetBrains Mono, monospace', fontSize: 11, attributionLogo: false,
-        panes: { separatorColor: theme.border, separatorHoverColor: theme.crosshair, enableResize: !propsRef.current.intraday } },
+        panes: { separatorColor: theme.border, separatorHoverColor: theme.crosshair, enableResize: !propsRef.current.intraday && !propsRef.current.lockPaneHeights } },
       grid: { vertLines: { visible: false }, horzLines: { color: theme.grid } },
       crosshair: { mode: CrosshairMode.Normal,
         vertLine: { color: theme.crosshair, labelBackgroundColor: theme.crosshairLabelBg },
         horzLine: { color: theme.crosshair, labelBackgroundColor: theme.crosshairLabelBg } },
       rightPriceScale: { borderVisible: false, minimumWidth: 58, entireTextOnly: !!propsRef.current.intraday,
         scaleMargins: propsRef.current.intraday ? PRICE_MARGINS.intraday : PRICE_MARGINS.daily },
-      timeScale: { borderColor: theme.border, minimumHeight: CHART_LAYOUT.timeAxis,
+      timeScale: { visible: !propsRef.current.mainTimeAxis, borderColor: theme.border, minimumHeight: CHART_LAYOUT.timeAxis,
         // 右侧像素留白与 fixRightEdge 互斥: 固定右缘会钳制 rightOffset。
         rightOffset: 0, fixLeftEdge: true, fixRightEdge: !propsRef.current.intraday && !propsRef.current.rightOffsetPixels,
         timeVisible: !!propsRef.current.intraday,
         ...(propsRef.current.rightOffsetPixels ? { rightOffsetPixels: propsRef.current.rightOffsetPixels } : {}),
-        lockVisibleTimeRangeOnResize: propsRef.current.visibleBars === 'all',
-        // 20 日约 4820 个分钟位置，窄屏也要能完整适配所选时段。
-        minBarSpacing: propsRef.current.intraday ? 0.01 : 0.5,
+        lockVisibleTimeRangeOnResize: propsRef.current.visibleBars !== undefined,
+        // 多日分时或跨度较长的策略复盘在窄屏也要能完整适配。
+        minBarSpacing: propsRef.current.intraday || propsRef.current.minimumInitialBars ? 0.01 : 0.5,
         tickMarkFormatter: (time: Time, kind: number) => {
           const key = timeKey(time)
-          return typeof time === 'number' && kind >= 3 ? intradayTimeLabel(time).slice(11) : key.slice(5, 10)
+          return typeof time === 'number' && kind >= 3 ? intradayTimeLabel(time).slice(11)
+            : typeof time === 'number' ? key.slice(5, 16)
+              : key.slice(5, 10)
         } },
       localization: { locale: 'zh-CN', timeFormatter: (time: Time) => propsRef.current.intraday ? intradayTimeLabel(time) : timeKey(time) },
     })
@@ -106,6 +124,7 @@ export function FinancialPlot(props: Props) {
           annotationRef.current.setHoverY(y); leftAnnotation.current.setHoverY(y)
         }
         const time = event.time != null ? timeKey(event.time) : null
+        if (propsRef.current.mainTimeAxis) timeAxis.current.setHoverTime(event.time)
         propsRef.current.onHover?.(time)
         const reportCrosshair = propsRef.current.onCrosshairMove
         if (reportCrosshair) {
@@ -126,13 +145,41 @@ export function FinancialPlot(props: Props) {
     const select = (event: MouseEventParams<Time>) => {
       if (event.paneIndex === 0 && event.time != null) propsRef.current.onSelect?.(timeKey(event.time))
     }
-    const doubleClick = (event: MouseEventParams<Time>) => {
-      if (event.paneIndex !== 0 || !event.point || event.point.x > chart.timeScale().width()) return
+    let lastDoubleClickAt = -Infinity
+    const triggerPriceDoubleClick = (y: number) => {
+      if (!propsRef.current.onPriceDoubleClick) return
+      const now = performance.now()
+      if (now - lastDoubleClickAt < 250) return
       const primarySpec = propsRef.current.series.find(s => s.pane === 0 && s.visible !== false && s.priceScaleId !== 'left')
       const primary = primarySpec && seriesRef.current.get(primarySpec.id)
-      const price = primary?.api.coordinateToPrice(event.point.y)
+      const price = primary?.api.coordinateToPrice(y)
       const current = propsRef.current.currentPrice
-      if (price != null && Number.isFinite(price) && price > 0 && current != null && current > 0) propsRef.current.onPriceDoubleClick?.(price, current)
+      if (price != null && Number.isFinite(price) && price > 0 && current != null && current > 0) {
+        lastDoubleClickAt = now
+        propsRef.current.onPriceDoubleClick(price, current)
+      }
+    }
+    const doubleClick = (event: MouseEventParams<Time>) => {
+      if (event.paneIndex !== 0 || !event.point || event.point.x > chart.timeScale().width()) return
+      triggerPriceDoubleClick(event.point.y)
+    }
+    // TradingView lightweight-charts 桌面端按 mousedown/mouseup 间隔与 <5px 位移手算双击，
+    // 触控板或轻微移动鼠标时易吞掉事件；监听容器原生 dblclick 并严格限定在 Pane 0 主图区兜底。
+    const containerEl = host.current
+    const nativeDoubleClick = (event: MouseEvent) => {
+      if (event.button !== 0 || !propsRef.current.onPriceDoubleClick) return
+      const primarySpec = propsRef.current.series.find(s => s.pane === 0 && s.visible !== false && s.priceScaleId !== 'left')
+      const primary = primarySpec && seriesRef.current.get(primarySpec.id)
+      if (!primary) return
+      const rect = containerEl.getBoundingClientRect()
+      const plotWidth = chart.timeScale().width()
+      const paneHeight = primary.api.getPane().getHeight()
+      if (rect.width <= 0 || rect.height <= 0 || plotWidth <= 0 || paneHeight <= 0) return
+      const leftWidth = typeof chart.priceScale === 'function' ? (chart.priceScale('left', 0)?.width?.() ?? 0) : 0
+      const localX = event.clientX - rect.left - leftWidth
+      const localY = event.clientY - rect.top
+      if (localX < 0 || localX > plotWidth || localY < 0 || localY > paneHeight) return
+      triggerPriceDoubleClick(localY)
     }
     const zoom = () => {
       const range = chart.timeScale().getVisibleLogicalRange()
@@ -150,17 +197,22 @@ export function FinancialPlot(props: Props) {
       })
     }
     chart.subscribeCrosshairMove(hover); chart.subscribeClick(select); chart.subscribeDblClick(doubleClick)
+    containerEl.addEventListener('dblclick', nativeDoubleClick)
     chart.timeScale().subscribeVisibleLogicalRangeChange(zoom)
     chart.timeScale().subscribeSizeChange(resize)
     return () => {
       cancelAnimationFrame(frame)
       cancelAnimationFrame(resizeFrame)
+      cancelAnimationFrame(initialRange.current.frame)
+      initialRange.current.pending = false
+      containerEl.removeEventListener('dblclick', nativeDoubleClick)
       chart.unsubscribeCrosshairMove(hover); chart.unsubscribeClick(select); chart.unsubscribeDblClick(doubleClick)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(zoom)
       chart.timeScale().unsubscribeSizeChange(resize)
       markerRef.current?.detach(); markerRef.current = null
       chart.remove(); chartRef.current = null; seriesRef.current.clear(); scopeRef.current = null
       paneAnnotations.current.clear(); attachedMain.current = null; attachedLeft.current = null
+      axisPane.current = null
     }
   }, [])
 
@@ -177,19 +229,20 @@ export function FinancialPlot(props: Props) {
     // 分时固定完整时段；不能锁到最后一根实值，否则尚未到达的时段会被挤到左侧。
     chartRef.current?.applyOptions({
       handleScale: !intraday, handleScroll: !intraday,
-      layout: { panes: { enableResize: !intraday } },
+      layout: { panes: { enableResize: !intraday && !props.lockPaneHeights } },
       rightPriceScale: { ...(intraday ? { autoScale: true } : {}), entireTextOnly: intraday,
         scaleMargins: intraday ? PRICE_MARGINS.intraday : PRICE_MARGINS.daily },
-      timeScale: { timeVisible: intraday, fixRightEdge: !intraday && !props.rightOffsetPixels, rightOffset: 0,
-        minBarSpacing: intraday ? 0.01 : 0.5, lockVisibleTimeRangeOnResize: props.visibleBars === 'all' },
+      timeScale: { visible: !props.mainTimeAxis, timeVisible: intraday || props.series.some(s => typeof s.data[0]?.time === 'number'), fixRightEdge: !intraday && !props.rightOffsetPixels, rightOffset: 0,
+        minBarSpacing, lockVisibleTimeRangeOnResize: props.visibleBars !== undefined },
     })
-  }, [props.intraday, props.visibleBars])
+  }, [props.intraday, props.visibleBars, props.lockPaneHeights, props.mainTimeAxis, minBarSpacing])
 
   useEffect(() => {
     const chart = chartRef.current
     if (!chart) return
     const reset = scopeRef.current !== props.scope
-    const paneChanged = props.series.some(spec => {
+    const initializeView = reset || initialRange.current.pending
+    const paneChanged = !!props.mainTimeAxis !== !!axisPane.current || props.series.some(spec => {
       const old = seriesRef.current.get(spec.id)
       return old && (old.pane !== spec.pane || old.type !== spec.type || old.scale !== spec.priceScaleId)
     })
@@ -200,20 +253,35 @@ export function FinancialPlot(props: Props) {
       grid: { horzLines: { visible: !props.annotations?.gridTicks } },
     })
     // 原生移除空 pane 会重排索引；拓扑变化时统一重建系列，图表实例与视口仍保留。
-    const view = reset || props.intraday ? null : chart.timeScale().getVisibleLogicalRange()
+    const view = initializeView || props.intraday ? null : chart.timeScale().getVisibleLogicalRange()
     if (reset || paneChanged) {
+      if (reset) timeAxis.current.setHoverTime(undefined)
       markerRef.current?.detach(); markerRef.current = null
       for (const { api } of [...seriesRef.current.values()].reverse()) chart.removeSeries(api)
       seriesRef.current.clear()
       paneAnnotations.current.clear()
+    }
+    if (props.mainTimeAxis && !axisPane.current) {
+      // 保留主 pane，清空／重建指标时横轴和主图的位置不随空 pane 删除而变化。
+      const main = chart.panes()[0] ?? chart.addPane(true)
+      main.setPreserveEmptyPane(true)
+      axisPane.current = chart.addPane(true)
+      axisPane.current.attachPrimitive(timeAxis.current)
+    } else if (!props.mainTimeAxis && axisPane.current) {
+      chart.removePane(axisPane.current.paneIndex())
+      axisPane.current = null
+      chart.panes()[0]?.setPreserveEmptyPane(false)
     }
     const wanted = new Set(props.series.map(s => s.id))
     for (const [id, item] of [...seriesRef.current].reverse()) if (!wanted.has(id)) {
       if (id === props.series[0]?.id) { markerRef.current?.detach(); markerRef.current = null }
       chart.removeSeries(item.api); seriesRef.current.delete(id)
     }
+    // 均量线与成交量柱共享价格轴，不能用最后一条曲线的边距覆盖标注留白。
+    const volumePanes = new Set(props.series.filter(s => s.id === 'volume' || s.type === 'Volume').map(s => s.pane))
     for (const spec of props.series) {
-      const options = { ...(spec.color ? { color: spec.color } : {}), lineWidth: spec.lineWidth ?? 1, lastValueVisible: false, priceLineVisible: false,
+      const options = { ...(spec.color ? { color: spec.color } : {}), lineWidth: spec.lineWidth ?? 1, lineVisible: spec.lineVisible ?? true,
+        lineStyle: spec.lineStyle ?? 0, pointMarkersVisible: spec.pointMarkersVisible ?? false, lastValueVisible: false, priceLineVisible: false,
         ...(spec.priceScaleId ? { priceScaleId: spec.priceScaleId, lineVisible: false } : {}),
         crosshairMarkerVisible: false, visible: spec.visible ?? true,
         priceFormat: spec.priceFormat === 'volume' ? { type: 'custom' as const, formatter: fmtBigNum, minMove: 1 }
@@ -247,8 +315,9 @@ export function FinancialPlot(props: Props) {
       let item = seriesRef.current.get(spec.id)
       if (!item) {
         const definition = spec.type === 'Candlestick' ? CandlestickSeries : spec.type === 'Area' ? AreaSeries : spec.type === 'Baseline' ? BaselineSeries : spec.type === 'Histogram' ? HistogramSeries : LineSeries
-        const api = (spec.type === 'Volume' ? chart.addCustomSeries(new DailyVolumeSeries(), options, spec.pane)
-          : chart.addSeries(definition, options, spec.pane)) as ISeriesApi<SeriesType>
+        const pane = spec.pane + (props.mainTimeAxis && spec.pane > 0 ? 1 : 0)
+        const api = (spec.type === 'Volume' ? chart.addCustomSeries(new DailyVolumeSeries(), options, pane)
+          : chart.addSeries(definition, options, pane)) as ISeriesApi<SeriesType>
         item = { api, data: [], pane: spec.pane, type: spec.type, scale: spec.priceScaleId }; seriesRef.current.set(spec.id, item)
         api.setData(spec.data)
       } else {
@@ -259,7 +328,9 @@ export function FinancialPlot(props: Props) {
       if (spec.pane > 0) item.api.priceScale().applyOptions({
         ...(props.invertPriceScale !== undefined ? { invertScale: false } : {}),
         entireTextOnly: !!props.intraday,
-        scaleMargins: spec.id === 'volume' ? { top: props.intraday ? 0.22 : 0.3, bottom: 0 } : { top: 0.28, bottom: 0.08 },
+        scaleMargins: volumePanes.has(spec.pane)
+          ? { top: props.intraday ? 0.22 : props.paneLabels?.[spec.pane]?.length ? 0.38 : 0.3, bottom: 0 }
+          : { top: 0.28, bottom: 0.08 },
       })
     }
     const primarySpec = props.series.find(s => s.pane === 0 && s.visible !== false && s.priceScaleId !== 'left')
@@ -276,17 +347,21 @@ export function FinancialPlot(props: Props) {
       const api = seriesRef.current.get(spec.id)!.api
       if (paneAnnotations.current.get(pane)?.api !== api) {
         const annotation = new ChartAnnotations(); api.attachPrimitive(annotation)
-        paneAnnotations.current.set(pane, { api, annotation, volume: spec.id === 'volume' })
+        paneAnnotations.current.set(pane, { api, annotation, volume: spec.id === 'volume' || spec.type === 'Volume' })
       }
     }
-    props.paneHeights.forEach((value, i) => chart.panes()[i]?.setStretchFactor(value))
+    // 原先最底部的 28px 横轴挪到主图下面，含上方 1px 分隔线；主副图高度保持不变。
+    const heights = props.mainTimeAxis
+      ? [props.paneHeights[0], CHART_LAYOUT.timeAxis - CHART_LAYOUT.separator, ...props.paneHeights.slice(1)] : props.paneHeights
+    heights.forEach((value, i) => chart.panes()[i]?.setStretchFactor(value))
     if (props.intraday) chart.timeScale().fitContent()
-    else if (reset) {
+    else if (initializeView) {
       const count = Math.max(...props.series.map(s => s.data.length), 0)
       if (props.visibleBars === 'all') chart.timeScale().fitContent()
       else if (count > 0) {
         // 默认每格约 12 px；宽窗不画粗柱，窄窗也保留可读的实体和间隔。
-        const bars = props.visibleBars ?? Math.max(32, Math.min(90, Math.round(chart.timeScale().width() / 12)))
+        const preferredBars = props.visibleBars ?? Math.max(32, Math.min(90, Math.round(chart.timeScale().width() / 12)))
+        const bars = Math.max(preferredBars, props.minimumInitialBars ?? 0)
         const offsetPixels = props.rightOffsetPixels
         if (offsetPixels && chart.timeScale().width() > offsetPixels) {
           // 右侧像素留白按比例换算成额外的空白 bar，保证标签带出现后可见蜡烛数不变。
@@ -296,11 +371,44 @@ export function FinancialPlot(props: Props) {
         } else {
           chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - bars), to: count - 1 })
         }
+        if (typeof props.visibleBars === 'number') {
+          // 原生图表在下一帧应用范围。期间更新指标时继续使用初始范围。
+          const initial = initialRange.current
+          initial.pending = true
+          cancelAnimationFrame(initial.frame)
+          initial.frame = requestAnimationFrame(() => { initial.pending = false })
+        }
       }
     } else if (view) chart.timeScale().setVisibleLogicalRange(view)
     if (reset) props.onHover?.(null)
     scopeRef.current = props.scope
-  }, [props.scope, props.series, props.paneHeights, props.intraday, props.visibleBars, props.pricePrecision])
+  }, [props.scope, props.series, props.paneHeights, props.intraday, props.visibleBars, props.minimumInitialBars, props.pricePrecision, props.mainTimeAxis, props.paneLabels])
+
+  useEffect(() => {
+    const scale = chartRef.current?.timeScale()
+    if (!scale || props.focusTime == null) {
+      focusRef.current = null
+      return
+    }
+    const key = `${props.scope}:${timeKey(props.focusTime)}`
+    if (focusRef.current === key) return
+    const index = scale.timeToIndex(props.focusTime, false)
+    const range = scale.getVisibleLogicalRange()
+    if (index == null || !range) return
+    focusRef.current = key
+    if (range.from <= index && index <= range.to) return
+    const width = Math.max(1, range.to - range.from)
+    const last = Math.max(0, ...props.series.map(series => series.data.length - 1))
+    const from = Math.max(0, Math.min(index - width / 2, last - width))
+    scale.setVisibleLogicalRange({ from, to: Math.min(last, from + width) })
+  }, [props.focusTime, props.scope, props.series])
+
+  useEffect(() => {
+    if (props.mainTimeAxis) {
+      const minuteTimes = props.series.some(s => typeof s.data[0]?.time === 'number')
+      timeAxis.current.update(props.series.flatMap(series => series.data.map(row => row.time)), !!props.intraday || minuteTimes, ct)
+    }
+  }, [props.mainTimeAxis, props.series, props.intraday, ct])
 
   useEffect(() => {
     if (props.invertPriceScale === undefined) return
@@ -314,9 +422,9 @@ export function FinancialPlot(props: Props) {
       precision: props.pricePrecision })
     leftAnnotation.current.update({ dates: [], axisTicks: props.series.find(s => s.priceScaleId === 'left')?.axisTicks, textColor: ct.text })
     paneAnnotations.current.forEach((item, pane) => item.annotation.update({ dates: [],
-      labels: item.volume ? props.volumeLabels : undefined, title: props.paneTitles?.[pane], readouts: props.paneReadouts?.[pane], textColor: ct.text }))
+      labels: props.paneLabels?.[pane] ?? (item.volume ? props.volumeLabels : undefined), drawings: props.paneDrawings?.[pane], title: props.paneTitles?.[pane], readouts: props.paneReadouts?.[pane], textColor: ct.text }))
     markerRef.current?.setMarkers(markersForView(props.markers, compactRef.current))
-  }, [props.annotations, props.markers, props.volumeLabels, props.paneTitles, props.paneReadouts, props.linkedPrice, props.series, props.pricePrecision, ct])
+  }, [props.annotations, props.markers, props.volumeLabels, props.paneLabels, props.paneDrawings, props.paneTitles, props.paneReadouts, props.linkedPrice, props.series, props.pricePrecision, ct])
 
-  return <div ref={host} role="group" aria-label={props.intraday ? '分时价格与成交量图' : '日 K 与技术指标图'} data-chart-engine="lightweight" className="w-full min-w-0" style={{ height: props.height }} />
+  return <div ref={host} role="group" aria-label={props.intraday ? '分时价格与成交量图' : '日 K 与技术指标图'} data-chart-engine="lightweight" className="w-full min-w-0" style={{ height: props.height, marginBottom: props.reservedBottomSpace || undefined }} />
 }

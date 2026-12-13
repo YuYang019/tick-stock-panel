@@ -17,12 +17,22 @@
 from __future__ import annotations
 
 import copy
-import re
+import math
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
 import polars as pl
+from tivelo_backtest.research.dsl import (  # noqa: F401
+    _KEYWORDS,
+    _TOKEN_RE,
+    DslError,
+    _ast_depth,
+    _const_value,
+    _Parser,
+    _safe_div,
+    _tokenize,
+)
 
 from app.factors.registry import factor_dependencies, factor_warmup_bars, get_factor
 
@@ -84,20 +94,14 @@ GROUP_KEYS: dict[str, str] = {"industry": "_ind2"}
 GROUP_MIN_MEMBERS = 5
 
 
-@dataclass
-class DslError:
-    code: str
-    message: str
-    offset: int = 0
-    detail: dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict:
-        return {
-            "code": self.code,
-            "message": self.message,
-            "position": {"offset": self.offset, "line": 1},
-            "detail": self.detail,
-        }
+_CHART_OPERATORS = {
+    "ts_ema": (1, ("n",)),
+    "ts_sma": (1, ("n", "m")),
+    "ts_ema_first": (1, ("n",)),
+    "ts_sma_first": (1, ("n", "m")),
+}
+_ALL_OPERATORS = {**OPERATORS, **_CHART_OPERATORS}
+_ALL_TS_OPERATORS = TS_OPERATORS | _CHART_OPERATORS.keys()
 
 
 @dataclass
@@ -112,191 +116,17 @@ class CompiledFormula:
     cross_sectional: bool = False
     formula_text: str = ""
     group_keys: frozenset[str] = frozenset()  # 引用的分组键 (如 industry), 运行期按需挂列
+    price_ast: dict | None = field(default=None, repr=False)
 
 
 # ---------------------------------------------------------------- tokenizer
-
-_TOKEN_RE = re.compile(
-    r"\s*(?:(?P<num>\d+(?:\.\d+)?)|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)|(?P<op>>=|<=|==|!=|[+\-*/><(),]))"
-)
-_KEYWORDS = frozenset({"and", "or", "not"})
-
-
-def _tokenize(text: str) -> tuple[list[tuple[str, Any, int]], DslError | None]:
-    tokens: list[tuple[str, Any, int]] = []
-    pos = 0
-    while pos < len(text):
-        match = _TOKEN_RE.match(text, pos)
-        if match is None or match.end() == pos:
-            rest = text[pos:].strip()
-            if not rest:
-                break
-            return [], DslError("E014", f"语法错误: 无法识别的字符 '{rest[0]}'", offset=pos)
-        if match.group("num") is not None:
-            tokens.append(("num", float(match.group("num")), match.start("num")))
-        elif match.group("ident") is not None:
-            tokens.append(("ident", match.group("ident"), match.start("ident")))
-        else:
-            tokens.append(("op", match.group("op"), match.start("op")))
-        pos = match.end()
-    return tokens, None
 
 
 # ------------------------------------------------------------------- parser
 # AST 节点: dict(kind, value, children, offset[, _constants])
 
 
-class _Parser:
-    _CMP = frozenset({">", ">=", "<", "<=", "==", "!="})
-
-    def __init__(self, tokens: list[tuple[str, Any, int]], text: str) -> None:
-        self.tokens = tokens
-        self.text = text
-        self.index = 0
-
-    def _peek(self) -> tuple[str, Any, int] | None:
-        return self.tokens[self.index] if self.index < len(self.tokens) else None
-
-    def _next(self) -> tuple[str, Any, int]:
-        token = self.tokens[self.index]
-        self.index += 1
-        return token
-
-    def parse(self) -> tuple[dict | None, DslError | None]:
-        if not self.tokens:
-            return None, DslError("E014", "语法错误: 表达式为空", offset=0)
-        node, error = self._or_expr()
-        if error:
-            return None, error
-        if self._peek() is not None:
-            _, value, offset = self._peek()
-            return None, DslError("E014", f"语法错误: 多余的记号 '{value}'", offset=offset)
-        return node, None
-
-    def _or_expr(self):
-        left, error = self._and_expr()
-        if error:
-            return None, error
-        while (token := self._peek()) and token[0] == "ident" and token[1] == "or":
-            self._next()
-            right, error = self._and_expr()
-            if error:
-                return None, error
-            left = {"kind": "bin", "value": "or", "children": [left, right], "offset": token[2]}
-        return left, None
-
-    def _and_expr(self):
-        left, error = self._cmp_expr()
-        if error:
-            return None, error
-        while (token := self._peek()) and token[0] == "ident" and token[1] == "and":
-            self._next()
-            right, error = self._cmp_expr()
-            if error:
-                return None, error
-            left = {"kind": "bin", "value": "and", "children": [left, right], "offset": token[2]}
-        return left, None
-
-    def _cmp_expr(self):
-        left, error = self._add_expr()
-        if error:
-            return None, error
-        while (token := self._peek()) and token[0] == "op" and token[1] in self._CMP:
-            self._next()
-            right, error = self._add_expr()
-            if error:
-                return None, error
-            left = {"kind": "bin", "value": token[1], "children": [left, right], "offset": token[2]}
-        return left, None
-
-    def _add_expr(self):
-        left, error = self._mul_expr()
-        if error:
-            return None, error
-        while (token := self._peek()) and token[0] == "op" and token[1] in ("+", "-"):
-            self._next()
-            right, error = self._mul_expr()
-            if error:
-                return None, error
-            left = {"kind": "bin", "value": token[1], "children": [left, right], "offset": token[2]}
-        return left, None
-
-    def _mul_expr(self):
-        left, error = self._unary()
-        if error:
-            return None, error
-        while (token := self._peek()) and token[0] == "op" and token[1] in ("*", "/"):
-            self._next()
-            right, error = self._unary()
-            if error:
-                return None, error
-            left = {"kind": "bin", "value": token[1], "children": [left, right], "offset": token[2]}
-        return left, None
-
-    def _unary(self):
-        token = self._peek()
-        if token and token[0] == "op" and token[1] == "-":
-            self._next()
-            operand, error = self._unary()
-            if error:
-                return None, error
-            return {"kind": "unary", "value": "-", "children": [operand], "offset": token[2]}, None
-        return self._primary()
-
-    def _primary(self):
-        token = self._peek()
-        if token is None:
-            return None, DslError("E014", "语法错误: 表达式意外结束", offset=len(self.text))
-        kind, value, offset = self._next()
-        if kind == "num":
-            return {"kind": "num", "value": value, "children": [], "offset": offset}, None
-        if kind == "ident":
-            if value in _KEYWORDS:
-                return None, DslError("E014", f"语法错误: 关键字 '{value}' 不能作为操作数", offset=offset)
-            nxt = self._peek()
-            if nxt and nxt[0] == "op" and nxt[1] == "(":
-                return self._call(value, offset)
-            return {"kind": "col", "value": value, "children": [], "offset": offset}, None
-        if kind == "op" and value == "(":
-            inner, error = self._or_expr()
-            if error:
-                return None, error
-            closing = self._peek()
-            if not (closing and closing[0] == "op" and closing[1] == ")"):
-                return None, DslError("E014", "语法错误: 缺少右括号 ')'", offset=offset)
-            self._next()
-            return inner, None
-        return None, DslError("E014", f"语法错误: 意外的记号 '{value}'", offset=offset)
-
-    def _call(self, name: str, offset: int):
-        self._next()  # consume '('
-        args: list[dict] = []
-        token = self._peek()
-        if not (token and token[0] == "op" and token[1] == ")"):
-            while True:
-                arg, error = self._or_expr()
-                if error:
-                    return None, error
-                args.append(arg)
-                token = self._peek()
-                if token and token[0] == "op" and token[1] == ",":
-                    self._next()
-                    continue
-                break
-        closing = self._peek()
-        if not (closing and closing[0] == "op" and closing[1] == ")"):
-            return None, DslError("E014", f"语法错误: 函数 '{name}' 缺少右括号", offset=offset)
-        self._next()
-        return {"kind": "call", "value": name, "children": args, "offset": offset}, None
-
-
 # ---------------------------------------------------------- semantic checks
-
-
-def _ast_depth(node: dict) -> int:
-    if not node["children"]:
-        return 1
-    return 1 + max(_ast_depth(child) for child in node["children"])
 
 
 def _collect_identifiers(node: dict, found: set[str]) -> None:
@@ -318,22 +148,15 @@ def _collect_group_keys(node: dict, found: set[str]) -> None:
         _collect_group_keys(child, found)
 
 
-def _const_value(node: dict) -> float | None:
-    if node["kind"] == "num":
-        return float(node["value"])
-    if node["kind"] == "unary" and node["value"] == "-" and node["children"][0]["kind"] == "num":
-        return -float(node["children"][0]["value"])
-    return None
-
-
-def _check_call(node: dict, errors: list[DslError]) -> dict[str, float]:
+def _check_call(node: dict, errors: list[DslError], *, chart: bool) -> dict[str, float]:
     """检查函数签名与常量参数范围; 返回解析出的常量参数表。"""
     name = node["value"]
     args = node["children"]
-    if name not in OPERATORS:
+    operators = _ALL_OPERATORS if chart else OPERATORS
+    if name not in operators:
         errors.append(DslError("E002", f"未知函数: {name}", offset=node["offset"], detail={"name": name}))
         return {}
-    n_expr, const_names = OPERATORS[name]
+    n_expr, const_names = operators[name]
     has_optional_k = name == "winsorize"
     total_min, total_max = n_expr + (0 if has_optional_k else len(const_names)), n_expr + len(const_names)
     if not (total_min <= len(args) <= total_max):
@@ -365,6 +188,9 @@ def _check_call(node: dict, errors: list[DslError]) -> dict[str, float]:
                 offset=arg["offset"], detail={"name": name, "param": const_name},
             ))
             continue
+        if not math.isfinite(value):
+            errors.append(DslError("E004", "参数必须是有限数字", offset=arg["offset"]))
+            continue
         constants[const_name] = value
     if "n" in constants:
         n_value = constants["n"]
@@ -385,6 +211,8 @@ def _check_call(node: dict, errors: list[DslError]) -> dict[str, float]:
                 errors.append(DslError(
                     "E004", f"窗口 n 必须在 [{WINDOW_MIN},{WINDOW_MAX}] 内", offset=node["offset"], detail={"n": n_int},
                 ))
+    if "m" in constants and not (0 < constants["m"] <= constants.get("n", 0)):
+        errors.append(DslError("E004", "SMA 的权重 m 必须满足 0 < m ≤ n", offset=node["offset"]))
     if "q" in constants and not (0.0 < constants["q"] < 1.0):
         errors.append(DslError("E004", "ts_quantile 的 q 必须在 (0,1) 开区间内", offset=node["offset"], detail={"q": constants["q"]}))
     if "c" in constants and abs(constants["c"]) > POWER_ABS_MAX:
@@ -396,19 +224,21 @@ def _check_call(node: dict, errors: list[DslError]) -> dict[str, float]:
     return constants
 
 
-def _semantic_walk(node: dict, errors: list[DslError], constants_by_call: dict[int, dict]) -> None:
+def _semantic_walk(
+    node: dict, errors: list[DslError], constants_by_call: dict[int, dict], *, chart: bool
+) -> None:
     if node["kind"] == "call":
-        constants_by_call[id(node)] = _check_call(node, errors)
+        constants_by_call[id(node)] = _check_call(node, errors, chart=chart)
         children = node["children"][:1] if node["value"] in GROUP_OPERATORS else node["children"]
         for child in children:
-            _semantic_walk(child, errors, constants_by_call)
+            _semantic_walk(child, errors, constants_by_call, chart=chart)
         return
     if node["kind"] == "bin" and node["value"] == "/":
         right = node["children"][1]
         if _const_value(right) == 0:
             errors.append(DslError("E008", "静态除零: 分母为常量 0", offset=right["offset"]))
     for child in node["children"]:
-        _semantic_walk(child, errors, constants_by_call)
+        _semantic_walk(child, errors, constants_by_call, chart=chart)
 
 
 # ------------------------------------------------------------- code generation
@@ -416,18 +246,18 @@ def _semantic_walk(node: dict, errors: list[DslError], constants_by_call: dict[i
 _CMP_METHOD = {">": "gt", ">=": "ge", "<": "lt", "<=": "le", "==": "eq", "!=": "ne"}
 
 
-def _safe_div(numerator: pl.Expr, denominator: pl.Expr) -> pl.Expr:
-    return (
-        pl.when(denominator.is_not_null() & (denominator != 0))
-        .then(numerator / denominator)
-        .otherwise(None)
-    )
-
-
 def _rolling_apply(inner: pl.Expr, op: str, n: int, extra: dict[str, float]) -> pl.Expr:
     """对无 over 的内层序列应用窗口逻辑; 返回值同样不挂 over。"""
     if op == "ts_mean":
         return inner.rolling_mean(n, min_samples=n)
+    if op == "ts_ema":
+        return inner.ewm_mean(span=n, adjust=False, min_samples=n)
+    if op == "ts_sma":
+        return inner.ewm_mean(alpha=extra["m"] / n, adjust=False, min_samples=n)
+    if op == "ts_ema_first":
+        return inner.ewm_mean(span=n, adjust=False)
+    if op == "ts_sma_first":
+        return inner.ewm_mean(alpha=extra["m"] / n, adjust=False, ignore_nulls=True)
     if op == "ts_std":
         return inner.rolling_std(n, min_samples=n)
     if op == "ts_sum":
@@ -514,9 +344,9 @@ def _compile_call(node: dict, partition_by: str | None) -> tuple[pl.Expr | None,
     name = node["value"]
     children = node["children"]
     constants: dict[str, float] = node.get("_constants", {})
-    n_expr, _ = OPERATORS[name]
+    n_expr, _ = _ALL_OPERATORS[name]
 
-    if name in TS_OPERATORS:
+    if name in _ALL_TS_OPERATORS:
         inner, _, _ = _compile_node(children[0], partition_by)
         if inner is None:
             return None, False, False
@@ -620,9 +450,16 @@ def _compile_call(node: dict, partition_by: str | None) -> tuple[pl.Expr | None,
 
 
 def compile_formula(
-    text: str, *, input_columns: frozenset[str] | None = None, partition_by: str | None = "symbol",
+    text: str,
+    *,
+    input_columns: frozenset[str] | None = None,
+    partition_by: str | None = "symbol",
+    parameters: dict[str, float] | None = None,
+    aliases: dict[str, str] | None = None,
+    call_aliases: dict[str, str] | None = None,
+    allow_constant: bool = False,
 ) -> CompiledFormula:
-    """显式输入模式不查询因子注册表；调用方必须先按交易日排序。"""
+    """编译公式文本; 永不抛异常, 失败以 errors 表达 (fail-closed)。"""
     if not isinstance(text, str) or not text.strip():
         return CompiledFormula(ok=False, errors=[DslError("E014", "语法错误: 表达式为空")], formula_text=text)
 
@@ -637,12 +474,29 @@ def compile_formula(
     if parse_error:
         return CompiledFormula(ok=False, errors=[parse_error], formula_text=text)
 
+    # Chart callers bind numeric parameters in the validated tree; never splice
+    # user strings into expressions. Ordinary factor compilation is unchanged.
+    def bind(node: dict) -> None:
+        if node["kind"] == "col" and parameters and node["value"] in parameters:
+            value = parameters[node["value"]]
+            if not math.isfinite(value):
+                errors.append(DslError("E004", "参数必须是有限数字", offset=node["offset"]))
+            node.update(kind="num", value=value)
+        elif call_aliases is not None and node["kind"] == "call":
+            node["value"] = call_aliases.get(node["value"], node["value"])
+        elif aliases and node["kind"] in {"col", "call"}:
+            node["value"] = aliases.get(node["value"], node["value"])
+        for child in node["children"]:
+            bind(child)
+
+    if parameters or aliases or call_aliases is not None:
+        bind(ast)
     if _ast_depth(ast) > MAX_AST_DEPTH:
         errors.append(DslError("E006", f"嵌套深度超限: AST 深度 {_ast_depth(ast)} > {MAX_AST_DEPTH}"))
 
     identifiers: set[str] = set()
     _collect_identifiers(ast, identifiers)
-    if not identifiers:
+    if not identifiers and not allow_constant:
         errors.append(DslError("E016", "常量表达式: 公式必须引用至少一个数据列或因子"))
 
     from app.factors.relative_strength import reject_retired_factors
@@ -661,7 +515,7 @@ def compile_formula(
             errors.append(DslError("E001", f"未知标识符: {name}", detail={"name": name}))
 
     constants_by_call: dict[int, dict] = {}
-    _semantic_walk(ast, errors, constants_by_call)
+    _semantic_walk(ast, errors, constants_by_call, chart=input_columns is not None)
     group_key_names: set[str] = set()
     _collect_group_keys(ast, group_key_names)
     group_keys = frozenset(key for key in group_key_names if key in GROUP_KEYS)
@@ -685,9 +539,13 @@ def compile_formula(
         if node["kind"] == "col":
             name = node["value"]
             windows[name] = max(windows.get(name, 0), bars)
-        if node["kind"] == "call" and node["value"] in TS_OPERATORS:
+        if node["kind"] == "call" and node["value"] in _ALL_TS_OPERATORS:
             n = constants_by_call.get(id(node), {}).get("n", 0)
             if 0 <= n <= max(WINDOW_MAX, DELAY_MAX):
+                if node["value"] in {"ts_ema", "ts_ema_first"}:
+                    n *= 10
+                elif node["value"] in {"ts_sma", "ts_sma_first"}:
+                    n *= 20 / max(constants_by_call.get(id(node), {}).get("m", 1), 1e-12)
                 bars += int(n)
         children = node["children"]
         if node["kind"] == "call" and node["value"] in GROUP_OPERATORS:
@@ -738,7 +596,7 @@ def compile_formula(
         return any(_contains_cross(child) for child in node["children"])
 
     def _reject_cross_in_ts(node: dict) -> None:
-        if node["kind"] == "call" and node["value"] in TS_OPERATORS:
+        if node["kind"] == "call" and node["value"] in _ALL_TS_OPERATORS:
             for child in node["children"]:
                 if _contains_cross(child):
                     errors.append(DslError(
@@ -767,7 +625,7 @@ def compile_formula(
             return False
         if kind == "unary":
             return _needs_symbol_window(node["children"][0])
-        if node["kind"] == "call" and node["value"] in TS_OPERATORS:
+        if node["kind"] == "call" and node["value"] in _ALL_TS_OPERATORS:
             return True
         return any(_needs_symbol_window(child) for child in node["children"])
 
@@ -775,12 +633,13 @@ def compile_formula(
         # 含时序窗口 或 含截面算子(编译后自带 over("date")) 的子树都不能直接进截面上下文
         return _needs_symbol_window(node) or _contains_cross(node)
 
+    price_ast = copy.deepcopy(ast)
     temp_roots: list[dict] = []
     pending: list[dict] = [ast]
     while pending:
         current = pending.pop(0)
-        if current["kind"] == "call" and current["value"] in TS_OPERATORS | CROSS_OPERATORS:
-            expr_count, _ = OPERATORS[current["value"]]
+        if current["kind"] == "call" and current["value"] in _ALL_TS_OPERATORS | CROSS_OPERATORS:
+            expr_count, _ = _ALL_OPERATORS[current["value"]]
             for index, operand in enumerate(current["children"][:expr_count]):
                 if _has_any_over(operand):
                     alias = f"__tsfx_{len(temp_roots)}__"
@@ -858,6 +717,7 @@ def compile_formula(
         cross_sectional=cross_sectional,
         formula_text=text,
         group_keys=group_keys,
+        price_ast=price_ast,
     )
 
 

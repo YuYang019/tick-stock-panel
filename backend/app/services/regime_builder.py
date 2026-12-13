@@ -22,6 +22,7 @@ from threading import RLock
 import polars as pl
 
 from app.market_time import cn_today
+from app.parquet import parquet_glob
 from app.services import market_breadth
 from app.services.daily_health import DailyIntegrityError
 from app.services.daily_readiness import ready_stock_dates
@@ -345,7 +346,7 @@ def _compute_batch(repo, enriched_dir, instruments, historical_shares,
 
     from app.indicators.pipeline import compute_indicators, compute_limit_signals
     warmup_start = batch_start - timedelta(days=warmup_days)
-    scan = pl.scan_parquet(enriched_dir / "**" / "*.parquet")
+    scan = pl.scan_parquet(parquet_glob(enriched_dir))
     df = scan.filter(
         (pl.col("date") >= warmup_start) & (pl.col("date") <= batch_end)
     ).collect()
@@ -646,7 +647,7 @@ def load_regime_history(data_dir: Path) -> pl.DataFrame:
     if _REGIME_HISTORY_CACHE is not None and sig == _REGIME_HISTORY_SIG:
         return _REGIME_HISTORY_CACHE
     try:
-        df = pl.read_parquet(p)
+        df = pl.read_parquet(p, glob=False)
         _REGIME_HISTORY_CACHE = df
         _REGIME_HISTORY_SIG = sig
         return df

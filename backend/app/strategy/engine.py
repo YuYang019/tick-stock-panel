@@ -15,8 +15,9 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import polars as pl
@@ -217,6 +218,10 @@ class StrategyDef:
     # 模块 TAKE_PROFIT 常量（正收益比例, 如 0.10 = +10% 止盈）; 与 STOP_LOSS 对称,
     # 供回测/实盘风控读取（此前遗漏, 模块常量不生效）
     take_profit: float | None = None
+    # 可选风控扩展: HOLD_LIMIT_UP 涨停锁仓, TAKE_PROFIT_MODE ("intraday" | "close")
+    hold_limit_up: bool = False
+    take_profit_mode: Literal["intraday", "close"] = "intraday"
+    filter_backtest_fn: Callable[[pl.DataFrame, dict], pl.DataFrame] | None = None
 
 
 @dataclass
@@ -274,6 +279,11 @@ def _resolve_required_features(meta: dict, mod, filter_history_fn, path: Path) -
         len(inferred),
     )
     return inferred
+
+
+@lru_cache(maxsize=32)
+def _validate_dependency_source(source, validate):
+    validate(source, extra_allowed_import_modules=frozenset({"collections.abc", "types", "typing"}))
 
 
 class StrategyEngine:
@@ -440,8 +450,8 @@ class StrategyEngine:
         return None
 
     @staticmethod
-    def _load_file(path: Path) -> StrategyDef:
-        """从 Python 文件加载策略定义"""
+    def _validate_file(path: Path) -> tuple[str, frozenset[str]]:
+        """校验策略及同目录依赖，返回源码和可导入的依赖名称。"""
         # 纵深防御: 执行前再跑一次 AST 安全校验, 防止策略文件被直接篡改
         # 绕过 API 校验后, 在 exec_module 时执行恶意代码。
         dependency_paths = [
@@ -458,13 +468,12 @@ class StrategyEngine:
                 extra_allowed_import_modules=dependency_names,
             )
             for dependency_path in dependency_paths:
-                AIStrategyGenerator._validate_safety(
+                # Local helpers can be shared by dozens of strategies. Read
+                # their actual content each time and cache only a successful
+                # check of that exact source.
+                _validate_dependency_source(
                     dependency_path.read_text(encoding="utf-8"),
-                    extra_allowed_import_modules=frozenset({
-                        "collections.abc",
-                        "types",
-                        "typing",
-                    }),
+                    AIStrategyGenerator._validate_safety,
                 )
         except ValueError:
             raise
@@ -474,6 +483,12 @@ class StrategyEngine:
             # fail-closed: 文件读不到/读不懂时不得放行到 exec_module,
             # 否则异常输入即可让校验静默跳过 (GH #475 同类逃逸)。
             raise ValueError(f"策略安全校验失败: {e}") from e
+        return code, dependency_names
+
+    @staticmethod
+    def _load_file(path: Path) -> StrategyDef:
+        """从 Python 文件加载策略定义"""
+        _, dependency_names = StrategyEngine._validate_file(path)
 
         spec = importlib.util.spec_from_file_location(path.stem, path)
         if spec is None or spec.loader is None:
@@ -552,6 +567,7 @@ class StrategyEngine:
 
         filter_fn = getattr(mod, "filter", None)
         filter_history_fn = getattr(mod, "filter_history", None)
+        filter_backtest_fn = getattr(mod, "filter_backtest", None)
         filter_minute_history_fn = getattr(mod, "filter_minute_history", None)
         execution_backend = str(
             getattr(
@@ -641,6 +657,9 @@ class StrategyEngine:
         elif filter_history_fn is None or filter_fn is not None:
             raise ValueError("python_history_legacy strategy must declare only filter_history")
 
+        if filter_backtest_fn is not None and (execution_backend != "polars_expr" or not callable(filter_backtest_fn)):
+            raise ValueError("filter_backtest must be callable and can only be used with polars_expr")
+
         return StrategyDef(
             meta=meta,
             basic_filter=bf,
@@ -648,6 +667,8 @@ class StrategyEngine:
             exit_signals=getattr(mod, "EXIT_SIGNALS", []),
             stop_loss=getattr(mod, "STOP_LOSS", None),
             take_profit=getattr(mod, "TAKE_PROFIT", None),
+            hold_limit_up=bool(getattr(mod, "HOLD_LIMIT_UP", False)),
+            take_profit_mode=getattr(mod, "TAKE_PROFIT_MODE", "intraday") or "intraday",
             trailing_stop=getattr(mod, "TRAILING_STOP", None),
             trailing_take_profit_activate=getattr(mod, "TRAILING_TAKE_PROFIT_ACTIVATE", None),
             trailing_take_profit_drawdown=getattr(mod, "TRAILING_TAKE_PROFIT_DRAWDOWN", None),
@@ -664,6 +685,7 @@ class StrategyEngine:
             filter_minute_history_fn=filter_minute_history_fn,
             minute_daily_bars=minute_daily_bars,
             scoring_columns=scoring_columns,
+            filter_backtest_fn=filter_backtest_fn,
         )
 
     def reload(self) -> None:
@@ -935,10 +957,12 @@ class StrategyEngine:
                 raise ValueError("matrix strategy realtime context requires history data")
             if history is None or history.is_empty():
                 raise ValueError("matrix strategy realtime history is empty")
-            if timestamp_col in history.columns:
-                history = history.filter(pl.col(timestamp_col) != latest_value)
-            elif "date" in history.columns:
-                history = history.filter(pl.col("date") != as_of)
+            history_col = timestamp_col if timestamp_col in history.columns else "date"
+            if history_col in history.columns:
+                current_value = latest_value if history_col == timestamp_col else as_of
+                stamps = history[history_col]
+                if stamps.null_count() or current_value in stamps:
+                    history = history.filter(pl.col(history_col) != current_value)
             panel = pl.concat([history, current], how="diagonal_relaxed")
             previous_builds = entry.buffer.build_count if entry is not None else 0
             buffer = RealtimeMarketDataMatrix(
@@ -1205,11 +1229,11 @@ class StrategyEngine:
         limit = self._result_limit(s, overrides)
         order_desc = s.meta.get("descending", True)
         if "score" in df.columns:
-            df = df.sort("score", descending=order_desc)
+            df = df.sort("score", descending=order_desc, nulls_last=True)
         elif s.meta.get("order_by") and s.meta["order_by"] != "score":
             ob = s.meta["order_by"]
             if ob in df.columns:
-                df = df.sort(ob, descending=order_desc)
+                df = df.sort(ob, descending=order_desc, nulls_last=True)
         if limit is not None:
             df = df.head(limit)
 
@@ -1649,9 +1673,11 @@ class StrategyEngine:
                 continue
             score = float(signals.score[target_time, int(asset_id)])
             ranked.append((score, {**row, "score": score}))
+        # build_matrix_score 已将 descending=False / SCORING_DIRECTION_LOW 统一折算为
+        # 「分值越高越优」口径, 此处固定降序排列 (非有限值恒垫底), 避免对升序策略二次反转。
         ranked.sort(
-            key=lambda item: item[0],
-            reverse=bool(strategy.meta.get("descending", True)),
+            key=lambda item: (bool(np.isfinite(item[0])), item[0] if np.isfinite(item[0]) else 0.0),
+            reverse=True,
         )
         limit = self._result_limit(strategy, overrides)
         selected_rows = ranked if limit is None else ranked[:limit]

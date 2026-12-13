@@ -390,8 +390,10 @@ def test_api_env_key_backup_restores_on_new_device(src_env, tmp_path_factory, mo
     from app.api.config_backup import router
     from app.config import settings
     from app.data_providers.custom import loader
+    from app.services import auth as auth_service
     from app.services.ext_data import get_ext_api_key
 
+    monkeypatch.setattr(auth_service, "is_configured", lambda: False)
     (src_env / "user_data" / "secrets.json").unlink()
     monkeypatch.setattr(settings, "ai_api_key", "test-env-ai")
     monkeypatch.setattr(settings, "tickflow_api_key", "test-env-tickflow")
@@ -404,7 +406,7 @@ def test_api_env_key_backup_restores_on_new_device(src_env, tmp_path_factory, mo
     monkeypatch.setenv("EXT_EXT1_API_KEY", "test-env-ext")
     app = FastAPI()
     app.include_router(router)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
         for params in ({}, {"categories": "preferences"}, {"categories": "auth"}):
             response = client.get("/api/config-backup/export", params=params)
             assert response.status_code == 200
@@ -542,7 +544,7 @@ def test_apply_into_fresh_env_roundtrip(src_env, tmp_path_factory, monkeypatch):
     assert imported["history"] == 2
     assert all(not c["failed"] for c in result["categories"])
     assert result["reload_hints"] == {
-        "strategies": True, "monitor_rules": True, "data_sources": True, "watchlist": True,
+        "strategies": True, "custom_signals": True, "monitor_rules": True, "data_sources": True, "watchlist": True,
     }
 
     assert (root / "strategies" / "custom" / "custom_demo.py").read_text(encoding="utf-8") == SAFE_STRATEGY
@@ -588,6 +590,127 @@ def test_apply_preferences_merges_not_replaces(src_env):
     assert after["local_only_key"] == "keep"  # 本地新增键保留 (merge 而非整替)
     # 备份导出时已脱敏 → 导入不清掉本地已有敏感键, 也不写入新的
     assert after["feishu_webhook_secret"] == "s3cret"
+
+
+def test_stock_preview_bars_persist_and_roundtrip_in_config_backup(src_env, tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import settings as settings_api
+    from app.config import settings
+    from app.services import preferences
+
+    monkeypatch.setattr(settings_api, "_realtime_allowed", lambda: False)
+    monkeypatch.setattr(settings_api, "_minute_history_days", lambda: None)
+    app = FastAPI()
+    app.include_router(settings_api.router)
+    path = "/api/settings/preferences"
+    field = "stock_preview_daily_bars"
+    old_backup, _ = config_backup.build_backup(categories=["preferences"])
+    source_stamp = preferences.data_source_stamp()
+    with TestClient(app) as client:
+        assert client.get(path).json()[field] == 60
+        response = client.put(f"{path}/stock-preview", json={field: 85})
+        assert response.status_code == 200
+        assert response.json() == {field: 85}
+        for invalid in (0, True, 5.5, "85", 2**53):
+            assert client.put(f"{path}/stock-preview", json={field: invalid}).status_code == 422
+        assert preferences.data_source_stamp() == source_stamp
+        preferences._invalidate_cache()
+        assert client.get(path).json()[field] == 85
+
+        archive, _ = config_backup.build_backup(categories=["preferences"])
+        backed_up = json.loads(_zip_entries(archive)["user_data/preferences.json"])
+        assert backed_up[field] == 85
+
+        monkeypatch.setattr(settings, "data_dir", tmp_path / "restored")
+        preferences._invalidate_cache()
+        assert client.get(path).json()[field] == 60
+        assert config_backup.apply_archive(archive)["preferences_merged"] is True
+        assert client.get(path).json()[field] == 85
+        config_backup.apply_archive(old_backup)
+        assert client.get(path).json()[field] == 85
+
+
+def test_stock_preview_bars_reject_invalid_backup_before_merging(src_env):
+    from app.services import preferences
+
+    preferences.save({"stock_preview_daily_bars": 0, "quote_interval": 99})
+    archive, _ = config_backup.build_backup(categories=["preferences"])
+    preferences.save({"stock_preview_daily_bars": 85, "quote_interval": 5})
+    with pytest.raises(config_backup.ConfigBackupError, match="日 K 默认显示根数"):
+        config_backup.apply_archive(archive)
+    assert preferences.get_stock_preview_daily_bars() == 85
+    assert preferences.load()["quote_interval"] == 5
+
+
+def test_stock_info_bar_migration_and_backup_roundtrip(src_env, tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import settings as settings_api
+    from app.config import settings
+    from app.services import preferences
+
+    monkeypatch.setattr(settings_api, "_realtime_allowed", lambda: False)
+    monkeypatch.setattr(settings_api, "_minute_history_days", lambda: None)
+    app = FastAPI()
+    app.include_router(settings_api.router)
+    path = "/api/settings/preferences"
+    update = f"{path}/stock-info-bar"
+    key = "stock_info_bar_layout"
+    size = {
+        "id": "builtin:market_cap", "source": {"type": "builtin", "key": "market_cap"},
+        "label": "市值", "visible": True,
+    }
+    sector = {
+        "id": "ext:sector:theme",
+        "source": {"type": "ext", "configId": "sector", "fieldName": "theme", "fieldType": "STRING"},
+        "label": "题材", "visible": True, "standalone": True,
+        "extDisplay": {"displayMode": "tag", "separator": "、", "maxTags": 6, "hiddenIndices": [1]},
+    }
+    legacy = {"fields": [size, sector], "baseline": [size, sector]}
+    edited = {"fields": [{**sector, "visible": False}, size], "baseline": legacy["baseline"]}
+    old_archive, _ = config_backup.build_backup(categories=["preferences"])
+    source_stamp = preferences.data_source_stamp()
+
+    with TestClient(app) as client:
+        assert client.get(path).json()[key] is None
+        assert client.put(f"{update}?only_if_unset=true", json=legacy).json() == {key: legacy}
+        assert client.put(update, json=edited).json() == {key: edited}
+        assert client.put(f"{update}?only_if_unset=true", json=legacy).json() == {key: edited}
+        invalid = {**edited, "fields": [{**sector, "source": {"type": "ext"}}]}
+        assert client.put(update, json=invalid).status_code == 422
+        assert preferences.data_source_stamp() == source_stamp
+        preferences._invalidate_cache()
+        assert client.get(path).json()[key] == edited
+
+        archive, _ = config_backup.build_backup(categories=["preferences"])
+        backed_up = json.loads(_zip_entries(archive)["user_data/preferences.json"])
+        assert backed_up[key] == edited
+
+        monkeypatch.setattr(settings, "data_dir", tmp_path / "info-layout-restored")
+        preferences._invalidate_cache()
+        assert client.get(path).json()[key] is None
+        assert config_backup.apply_archive(archive)["preferences_merged"] is True
+        assert client.get(path).json()[key] == edited
+        config_backup.apply_archive(old_archive)
+        assert client.get(path).json()[key] == edited
+        assert client.get(path).json()["stock_preview_daily_bars"] == 60
+
+
+def test_stock_info_bar_rejects_malformed_backup_before_merging(src_env):
+    from app.services import preferences
+
+    key = "stock_info_bar_layout"
+    preferences.save({key: {"fields": [None], "baseline": []}, "quote_interval": 99})
+    archive, _ = config_backup.build_backup(categories=["preferences"])
+    layout = {"fields": [], "baseline": None}
+    preferences.save({key: layout, "quote_interval": 5})
+    with pytest.raises(config_backup.ConfigBackupError, match="个股信息条配置无效"):
+        config_backup.apply_archive(archive)
+    assert preferences.load()[key] == layout
+    assert preferences.load()["quote_interval"] == 5
 
 
 def test_apply_secrets_via_store(src_env, tmp_path_factory, monkeypatch):
@@ -723,7 +846,7 @@ def test_apply_category_selection(src_env, tmp_path_factory, monkeypatch):
     assert set(by_key) == {"monitor_rules", "preferences"}
     assert by_key["monitor_rules"]["imported"] == 1
     assert result["reload_hints"] == {
-        "strategies": False, "monitor_rules": True, "data_sources": False, "watchlist": False,
+        "strategies": False, "custom_signals": False, "monitor_rules": True, "data_sources": False, "watchlist": False,
     }
     # 未勾选的类别确实没有落盘
     assert (root / "user_data" / "monitor_rules" / "mr_demo.json").is_file()
@@ -767,3 +890,189 @@ def test_sensitive_categories_require_explicit_selection(src_env):
         zf.writestr("paper/accounts/acc1/evil.sh", "x")
     summary = config_backup.inspect_archive(out2.getvalue())
     assert summary["out_of_scope_files"] == 1
+
+
+def test_paper_backup_roundtrips_large_ledger_and_order_history(src_env, tmp_path_factory, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import config_backup as backup_api
+    from app.api import import_center
+    from app.services import auth
+
+    monkeypatch.setattr(auth, "is_configured", lambda: False)
+    account = Path("paper/accounts/acc1")
+    fill = b'{"order_id":"ord_91","symbol":"600001.SH","quantity":100,"fill_price":10.2}\n'
+    ledger = fill * (11 * 1024 * 1024 // len(fill) + 1)
+    (src_env / account / "fills.jsonl").write_bytes(ledger)
+    orders = {f"order_{i}.json": json.dumps({"id": i}) for i in range(1999)}
+    for name, content in orders.items():
+        _write(src_env / account / "orders" / name, content)
+
+    app = FastAPI()
+    app.include_router(backup_api.router)
+    app.include_router(import_center.router)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
+        download = client.get("/api/config-backup/export", params={"categories": "paper"})
+        assert download.status_code == 200
+        archive = ("backup.zip", download.content, "application/zip")
+        root = _fresh_env(tmp_path_factory, monkeypatch)
+        app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=root))
+        preview = client.post("/api/import-center/inspect", files={"files": archive})
+        assert preview.status_code == 200
+        assert preview.json()["kind"] == "backup"
+        restored = client.post("/api/config-backup/apply", files={"file": archive}, data={"categories": "paper"})
+        assert restored.status_code == 200
+        category = restored.json()["categories"][0]
+        assert category["imported"] == len(orders) + 3
+        assert not category["failed"]
+    assert (root / account / "fills.jsonl").read_bytes() == ledger
+    assert {p.name: p.read_text() for p in (root / account / "orders").iterdir()} == orders
+
+
+@pytest.mark.parametrize(("limit", "value", "category", "message"), [
+    ("MAX_FILE_BYTES", 8, "sound_packs", "ding.mp3"),
+    ("MAX_TOTAL_BYTES", 1, "paper", "上限"),
+    ("MAX_ENTRIES", 1, "sound_packs", "条目"),
+    ("MAX_ARCHIVE_BYTES", 64, "lots", "上限"),
+])
+def test_export_rejects_incomplete_archive(src_env, monkeypatch, limit, value, category, message):
+    from fastapi import HTTPException
+
+    from app.api.config_backup import export_backup
+
+    monkeypatch.setattr(config_backup, limit, value)
+    with pytest.raises(HTTPException, match=message) as err:
+        export_backup(category)
+    assert err.value.status_code == 400
+
+
+def test_order_count_limit_is_enforced_on_export_and_restore(src_env, monkeypatch):
+    for i in range(3):
+        _write(src_env / f"paper/accounts/acc1/orders/order_{i}.json", "{}")
+    data, _ = config_backup.build_backup(categories={"paper"})
+    monkeypatch.setattr(config_backup, "MAX_PAPER_ORDERS", 2)
+    for operation in (lambda: config_backup.build_backup(categories={"paper"}),
+                      lambda: config_backup.inspect_archive(data),
+                      lambda: config_backup.apply_archive(data)):
+        with pytest.raises(config_backup.ConfigBackupError, match="模拟盘订单条目数"):
+            operation()
+
+
+def test_restore_updates_warm_signal_and_monitor_caches(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api.config_backup import _apply_backup
+    from app.config import settings
+    from app.indicators import pipeline
+    from app.services import watchlist
+    from app.strategy import monitor
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    _, group = watchlist.create_group("测试分组")
+    rule = {"id": "test_rule", "group_id": group["id"]}
+    watchlist.add("600001.SH", group_id=group["id"])
+    signal_path = tmp_path / "user_data/custom_signals/threshold.json"
+
+    def write_signal(threshold):
+        _write(signal_path, json.dumps({
+            "id": "threshold", "name": "阈值", "mode": "all",
+            "conditions": [{"left": "close", "op": ">", "right": str(threshold)}],
+        }))
+
+    def evaluate():
+        frame = pl.DataFrame({"symbol": ["600001.SH"], "close": [10.0]})
+        return pipeline.compute_signals(frame, attach_extensions=False)["csg_threshold"].item()
+
+    write_signal(5)
+    data, _ = config_backup.build_backup(categories={"custom_signals", "watchlist"})
+    watchlist.remove("600001.SH")
+    watchlist.add("600002.SH", group_id=group["id"])
+    write_signal(15)
+    pipeline.invalidate_custom_signals()
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(repo=repo)))
+    try:
+        assert not evaluate()
+        assert monitor._group_members_or_none(rule) == {"600002.SH"}
+        result = _apply_backup(request, data, True, "custom_signals,watchlist")
+        assert all(not c["failed"] for c in result["categories"])
+        assert evaluate()
+        assert monitor._group_members_or_none(rule) == {"600001.SH"}
+    finally:
+        pipeline.invalidate_custom_signals()
+
+
+def test_stock_preview_periods_persist_validate_and_roundtrip(src_env, tmp_path, monkeypatch):
+    from app.api import settings as settings_api
+    from app.config import settings
+    from app.services import preferences
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(settings_api, "_realtime_allowed", lambda: False)
+    monkeypatch.setattr(settings_api, "_minute_history_days", lambda: None)
+    app = FastAPI()
+    app.include_router(settings_api.router)
+    path = "/api/settings/preferences"
+    source_stamp = preferences.data_source_stamp()
+    valid_periods = {
+        "default_period": "weekly",
+        "pinned": ["daily", "weekly", "intraday"],
+        "menu": ["monthly", "m1", "custom:3d", "custom:120m"],
+        "custom": [
+            {"id": "custom:3d", "unit": "day", "multiplier": 3, "label": "3日"},
+            {"id": "custom:120m", "unit": "minute", "multiplier": 120, "label": "2小时"},
+        ],
+        "side_intraday": "always",
+        "side_panel": "extension:market.auction",
+        "side_indicator_mode": "custom",
+        "side_auto_pairs": {"monthly": "custom:3d"},
+    }
+    with TestClient(app) as client:
+        default_cfg = client.get(path).json()["stock_preview_periods"]
+        assert default_cfg["pinned"] == ["daily", "intraday"]
+        assert default_cfg["side_intraday"] == "daily_only"
+        assert default_cfg["side_panel"] == "intraday"
+        assert default_cfg["side_indicator_mode"] == "compact"
+        assert default_cfg["side_auto_pairs"] == {}
+
+        resp = client.put(f"{path}/stock-preview", json={"stock_preview_periods": valid_periods})
+        assert resp.status_code == 200
+        assert resp.json()["stock_preview_periods"] == valid_periods
+        assert preferences.data_source_stamp() == source_stamp
+        resp = client.put(f"{path}/stock-preview", json={"stock_preview_periods": {"side_panel": "custom:3d"}})
+        assert resp.json()["stock_preview_periods"] == {**valid_periods, "side_panel": "custom:3d"}
+        resp = client.put(f"{path}/stock-preview", json={"stock_preview_periods": {"side_panel": valid_periods["side_panel"]}})
+        assert resp.json()["stock_preview_periods"] == valid_periods
+
+        for bad in (
+            {"pinned": []},
+            {"pinned": ["daily"], "custom": [{"unit": "day", "multiplier": 1}]},
+            {"pinned": ["daily"], "custom": [{"unit": "minute", "multiplier": 15}]},
+            {"pinned": ["daily"], "custom": [{"unit": "minute", "multiplier": 1}]},
+            {"pinned": ["unknown_period"]},
+            {"pinned": ["daily"], "side_intraday": "bad"},
+            {"side_panel": "extension:../invalid"},
+            {"side_panel": "custom:99d"},
+            {"side_indicator_mode": "unknown"},
+            {"side_auto_pairs": {"weekly": "weekly"}},
+            {"side_auto_pairs": {"daily": ["intraday"]}},
+            {"side_auto_pairs": {"weekly": "extension:demo"}},
+        ):
+            assert client.put(f"{path}/stock-preview", json={"stock_preview_periods": bad}).status_code == 422
+
+        archive, _ = config_backup.build_backup(categories=["preferences"])
+        preferences.save({"stock_preview_periods": {"pinned": ["invalid"]}})
+        corrupted, _ = config_backup.build_backup(categories=["preferences"])
+        preferences.save({"stock_preview_periods": valid_periods})
+        with pytest.raises(config_backup.ConfigBackupError, match="个股详情周期配置无效"):
+            config_backup.apply_archive(corrupted)
+
+        monkeypatch.setattr(settings, "data_dir", tmp_path / "restore_periods")
+        preferences._invalidate_cache()
+        assert preferences.get_stock_preview_periods()["pinned"] == ["daily", "intraday"]
+        config_backup.apply_archive(archive)
+        assert preferences.get_stock_preview_periods() == valid_periods

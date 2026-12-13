@@ -1,3 +1,5 @@
+import type { EntryFilters, MarketFilterSource } from './entryFilterTypes'
+import type { BacktestPriceBasis } from './api'
 import type { DailyMarkerStyle } from './chart-types'
 import type { MarketMetricCondition, ObservationView } from './api'
 
@@ -74,6 +76,11 @@ export const storage = {
   /** 个股详情日K异动显示方式 */
   stockDailyMarkerStyle: kv<DailyMarkerStyle>('stock_daily_marker_style'),
 
+  /** 个股 K 线未回补跳空缺口显示状态（默认关闭） */
+  stockDailyShowGaps: kv<boolean>('stock_daily_show_gaps'),
+  /** 个股详情副图的未回补跳空缺口显示状态 */
+  stockPreviewSideShowGaps: kv<boolean>('stock_preview_side_show_gaps'),
+
   /** 个股详情多日分时周期 */
   stockPreviewIntradayDays: kv<number>('stock_preview_intraday_days'),
 
@@ -108,6 +115,9 @@ export const storage = {
 
   /** 策略结果列表"策略"列标签展开状态 (false=默认收起: 每行首个+计数, 行内可单独展开) */
   screenerStrategyTags: kv<boolean>('screener_strategyTagsExpanded'),
+
+  /** 策略结果列表视图层条件过滤 (板块/排除ST/自定义扩展与指标条件, 跨策略持久化) */
+  screenerConditionFilter: kv<unknown>('screener_condition_filter'),
 
   /** 自选列表板块筛选 */
   watchlistBoardFilter: kv<string[]>('watchlist_boardFilter'),
@@ -168,10 +178,11 @@ export const storage = {
     selectedStrategy: string | null
     symbols: string
     assetType?: 'stock' | 'etf'
+    priceBasis?: BacktestPriceBasis
     start: string
     end: string
-    matching: 'close_t' | 'open_t+1'
-    entryFill: 'close_t' | 'open_t+1'
+    matching: 'close_t' | 'open_t' | 'open_t+1'
+    entryFill: 'close_t' | 'open_t' | 'open_t+1'
     exitFill: 'close_t' | 'open_t+1' | 'signal_next_minute'
     fees: string
     stampTax?: string
@@ -188,6 +199,9 @@ export const storage = {
     regimeStates?: string[]
     regimeMinScore?: number | ''
     marketConditions?: MarketMetricCondition[]
+    marketFilterSource?: MarketFilterSource
+    entryFilters?: EntryFilters
+    auditFutureLeak?: boolean
     params?: Record<string, any>
     overrides?: Record<string, any>
     strategyConfigSignature?: string

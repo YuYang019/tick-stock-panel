@@ -12,6 +12,9 @@ import { LightweightIntraday } from './LightweightIntraday'
 import { minuteTime, type PlotSeries } from '@/lib/lightweight-model'
 import { CHART_LAYOUT, dailyChartHeight } from '@/lib/chart-layout'
 import { ChartAnnotations } from './ChartAnnotations'
+import { ChartTimeAxis } from './ChartTimeAxis'
+import { type IndicatorEvaluation, type VolumeCompareSettings } from '@/lib/custom-chart-indicators'
+import { legacyChartIndicator as newChartIndicator } from '@/lib/chart-indicator-fixtures'
 
 const native = vi.hoisted(() => {
   const appearance = { theme: 'dark' }
@@ -19,6 +22,7 @@ const native = vi.hoisted(() => {
   const series: any[] = []
   const stretch = vi.fn()
   const mainPriceScale = { applyOptions: vi.fn() }
+  const axisPane = { attachPrimitive: vi.fn(), detachPrimitive: vi.fn(), paneIndex: () => 1 }
   const timeScale = { width: () => 500, applyOptions: vi.fn(), getVisibleLogicalRange: vi.fn(() => ({ from: 0, to: 10 })),
     setVisibleLogicalRange: vi.fn(), fitContent: vi.fn(),
     subscribeSizeChange: vi.fn((cb: any) => { handlers.resize = cb }), unsubscribeSizeChange: vi.fn(),
@@ -26,7 +30,8 @@ const native = vi.hoisted(() => {
   const chart = {
     applyOptions: vi.fn(), remove: vi.fn(), removeSeries: vi.fn(), addCustomSeries: vi.fn(), timeScale: () => timeScale,
     priceScale: vi.fn(() => mainPriceScale),
-    panes: () => Array.from({ length: 5 }, (_, pane) => ({ setStretchFactor: (value: number) => stretch(pane, value) })),
+    addPane: vi.fn(() => axisPane), removePane: vi.fn(),
+    panes: () => Array.from({ length: 5 }, (_, pane) => ({ setStretchFactor: (value: number) => stretch(pane, value), setPreserveEmptyPane: vi.fn() })),
     addSeries: vi.fn((_type: any, options: any, pane: number) => {
       const priceScale = { applyOptions: vi.fn() }
       const api = { setData: vi.fn(), update: vi.fn(), applyOptions: vi.fn(), attachPrimitive: vi.fn(),
@@ -41,7 +46,7 @@ const native = vi.hoisted(() => {
     subscribeDblClick: vi.fn((cb: any) => { handlers.double = cb }), unsubscribeDblClick: vi.fn(),
   }
   const markers = { setMarkers: vi.fn(), detach: vi.fn() }
-  return { appearance, handlers, series, chart, timeScale, markers, stretch, mainPriceScale, createChart: vi.fn((_host: HTMLElement, _options: unknown) => chart) }
+  return { appearance, handlers, series, chart, timeScale, markers, stretch, axisPane, mainPriceScale, createChart: vi.fn((_host: HTMLElement, _options: unknown) => chart) }
 })
 vi.mock('lightweight-charts', () => ({
   createChart: native.createChart, createSeriesMarkers: () => native.markers,
@@ -101,6 +106,37 @@ it('inverts only the main price scale without rewriting candles or resetting zoo
   expect(native.mainPriceScale.applyOptions).toHaveBeenLastCalledWith({ invertScale: true })
   await render(false, withRsi)
   expect(native.mainPriceScale.applyOptions).toHaveBeenLastCalledWith({ invertScale: false })
+})
+
+it('places one shared time axis between price and all subpanes, preserving the viewport on indicator changes', async () => {
+  const volume: PlotSeries = { id: 'volume', type: 'Histogram', pane: 1, data }
+  const render = (extra = false) => act(async () => root.render(<FinancialPlot scope="daily" mainTimeAxis
+    series={[...model, volume, ...(extra ? [{ id: 'rsi', type: 'Line' as const, pane: 2, data }] : [])]}
+    height={extra ? 507 : 411} paneHeights={extra ? [288, 95, 95] : [288, 95]} />))
+  await render()
+  expect(native.createChart.mock.calls[0][1]).toMatchObject({ timeScale: { visible: false } })
+  expect(native.axisPane.attachPrimitive).toHaveBeenCalledOnce()
+  expect(native.chart.addSeries.mock.calls.map(call => call[2])).toEqual([0, 2])
+  expect(native.stretch.mock.calls).toEqual([[0, 288], [1, 27], [2, 95]])
+  await render(true)
+  expect(native.chart.addSeries.mock.calls.at(-1)?.[2]).toBe(3)
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 0, to: 10 })
+  expect(native.axisPane.attachPrimitive).toHaveBeenCalledOnce()
+  expect(native.createChart).toHaveBeenCalledOnce()
+})
+
+it('shows subpane hover time in the shared axis and clears it on symbol changes', async () => {
+  const hover = vi.spyOn(ChartTimeAxis.prototype, 'setHoverTime')
+  try {
+    const render = (scope: string) => act(async () => root.render(<FinancialPlot scope={scope} mainTimeAxis
+      series={model} height={400} paneHeights={[372]} />))
+    await render('A')
+    await act(async () => native.handlers.hover({ time: '2026-11-05', paneIndex: 2, point: { x: 10, y: 20 } }))
+    expect(hover).toHaveBeenLastCalledWith('2026-11-05')
+    await render('B')
+    expect(hover).toHaveBeenLastCalledWith(undefined)
+    expect(native.axisPane.attachPrimitive).toHaveBeenCalledOnce()
+  } finally { hover.mockRestore() }
 })
 
 it('preserves the replay time range when opening intraday or resizing the window', async () => {
@@ -182,6 +218,23 @@ it('plots a selected Zhixing main line by date and removes it when unchecked', a
   expect(host.textContent).not.toContain('知行多空线')
 })
 
+it('marks the exact strategy candle even with event markers hidden and handles a missing session', async () => {
+  const rows = ['2026-11-04', '2026-11-06'].map(date => ({ date, open: 10, high: 11, low: 9, close: 10 }))
+  const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
+  try {
+    const render = (strategyDate: string, addedDate?: string) => act(async () => root.render(
+      <LightweightDaily data={rows} strategyDate={strategyDate} addedDate={addedDate} showMarkers={false} />))
+    const lines = () => updates.mock.calls.map(([annotations]) => annotations)
+      .filter(annotations => annotations.verticals).at(-1)?.verticals
+    await render('2026-11-06')
+    expect(lines()).toEqual([expect.objectContaining({ time: '2026-11-06', label: '策略日' })])
+    await render('2026-11-06', '2026-11-06')
+    expect(lines()).toEqual([expect.objectContaining({ time: '2026-11-06', label: '策略日 · 自选' })])
+    await render('2026-11-05')
+    expect(lines()).toEqual([])
+  } finally { updates.mockRestore() }
+})
+
 it('draws bounded replay prices across the selected minute session and omits them outside the holding period', async () => {
   const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
   try {
@@ -197,6 +250,34 @@ it('draws bounded replay prices across the selected minute session and omits the
     expect(fillLine.end).toBeUndefined()
     await render('2026-11-06')
     expect(annotations().priceLines?.some(line => line.label === '买入价')).toBe(false)
+  } finally { updates.mockRestore() }
+})
+
+it('anchors fills to the selected trading day and its price scale, including open and the shared lunch slot', async () => {
+  const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
+  try {
+    const render = async (date: string) => act(async () => root.render(
+      <LightweightIntraday symbol="600000.SH" date={date} prevClose={10}
+        data={[{ datetime: `${date} 09:35:00`, open: 10, high: 11, low: 10, close: 10.5, volume: 100, amount: 105000 }]}
+        priceLines={[{ value: 10.2, start: '2026-11-03', end: '2026-11-05', fills: [
+          { date: '2026-11-03', minute: '09:35', kind: 'buy', text: '买 09:35 10.20' },
+          { date: '2026-11-05', minute: '09:30', kind: 'sell', text: '卖 09:30 10.20' },
+        ] }, { value: 11, fills: [{ date: '2026-11-05', minute: '11:30', kind: 'buy', text: '买 11:30 11.00' }] }]} />))
+    const annotations = () => updates.mock.calls.map(([value]) => value).filter(value => value.dates.length === 1).at(-1)!
+    const points = () => annotations().fillPoints
+    await render('2026-11-03')
+    expect(annotations().fillTheme).toBe('dark')
+    expect(annotations().priceLines?.[0].fills?.[0]).toMatchObject({ minute: '09:35', kind: 'buy' })
+    expect(points()).toEqual([{ time: minuteTime('2026-11-03 09:35'), kind: 'buy', value: 10.2, text: '买 09:35 10.20' }])
+    await render('2026-11-04')
+    expect(points()).toEqual([])
+    native.appearance.theme = 'light'
+    await render('2026-11-05')
+    expect(annotations().fillTheme).toBe('light')
+    expect(points()).toEqual([
+      { time: minuteTime('2026-11-05 09:30'), kind: 'sell', value: 10.2, text: '卖 09:30 10.20' },
+      { time: minuteTime('2026-11-05 13:00'), kind: 'buy', value: 11, text: '买 11:30 11.00' },
+    ])
   } finally { updates.mockRestore() }
 })
 
@@ -241,6 +322,33 @@ it('ETF 日K价格、均线和轴刻度为三位, 切换股票后恢复两位', 
   await act(async () => root.render(<LightweightDaily assetType="stock" data={rows} activeIndicators={['boll']} />))
   expect(host.textContent).toContain('收 0.83')
   expect(native.series[0].applyOptions.mock.calls.at(-1)![0].priceFormat).toMatchObject({ precision: 2, minMove: 0.01 })
+})
+
+it('按当前 K 线的前收盘价分别给开高低收着色', async () => {
+  const rows = [
+    { date: '2026-11-04', open: 9, high: 10, low: 8, close: 10 },
+    { date: '2026-11-05', open: 10, high: 13, low: 9, close: 12 },
+    { date: '2026-11-06', open: 10, high: 12, low: 9, close: 11 },
+  ]
+  const readouts = () => Array.from(host.querySelectorAll('span.text-muted > span'), span => [span.textContent, span.className])
+  await act(async () => root.render(<LightweightDaily data={rows} />))
+  expect(readouts()).toEqual([
+    ['10.00', expect.stringContaining('text-bear')],
+    ['12.00', 'text-secondary'],
+    ['9.00', expect.stringContaining('text-bear')],
+    ['11.00', expect.stringContaining('text-bear')],
+  ])
+
+  await act(async () => native.handlers.hover({ time: rows[1].date }))
+  expect(readouts()).toEqual([
+    ['10.00', 'text-secondary'],
+    ['13.00', expect.stringContaining('text-bull')],
+    ['9.00', expect.stringContaining('text-bear')],
+    ['12.00', expect.stringContaining('text-bull')],
+  ])
+
+  await act(async () => native.handlers.hover({ time: rows[0].date }))
+  expect(readouts().map(([, color]) => color)).toEqual(Array(4).fill('text-secondary'))
 })
 
 it('updates the tail incrementally but replaces corrected history and removed bars', () => {
@@ -341,6 +449,79 @@ it('shows every indicator readout at the hovered date, including MACD histogram 
   } finally { updates.mockRestore() }
 })
 
+it('renders per-indicator volume multiples with matching hovered readouts and no ratio curve or duplicate legacy labels', async () => {
+  const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
+  try {
+    const rows = [100, 200, 300, 600].map((volume, index) => ({ date: `2026-11-0${index + 3}`, open: 10, high: 12, low: 9, close: 11, volume }))
+    const volume = { ...newChartIndicator('blank'), id: 'custom_volume', name: '我的成交量', format: 'volume' as const,
+      outputs: [{ key: 'BARS', label: '量', formula: 'V*2', style: 'volume' as const, color: '#C74040' }] }
+    const evaluation: IndicatorEvaluation = { times: rows.map(row => row.date),
+      results: [{ ...volume, outputs: volume.outputs.map(output => ({ ...output, values: rows.map(row => row.volume * 2) })) }],
+      errors: [], warnings: [], elapsed_ms: 1, cache_hit: false }
+    const render = (settings: VolumeCompareSettings) => act(async () => root.render(<LightweightDaily symbol="A" data={rows}
+      mainTimeAxis activeIndicators={[]} showMA={false} customIndicatorValues={evaluation} volumeCompare={{ enabled: false, days: 1 }}
+      customVolumeCompare={{ custom_volume: settings }} />))
+    const annotation = () => updates.mock.calls.map(([value]) => value).filter(value => value.title === volume.name).at(-1)!
+    await render({ days: 2, show_labels: true, show_readout: true })
+    expect(annotation().labels).toEqual([
+      { time: rows[2].date, value: 600, text: '2.0x' }, { time: rows[3].date, value: 1200, text: '2.4x' },
+    ])
+    expect(annotation().readouts?.map(item => item.text)).toEqual(['量 1200.00', '量比2 2.40x'])
+    expect(native.chart.addSeries.mock.calls.map(call => call[0])).toEqual(['Candlestick', 'Volume'])
+    expect(native.series[1].priceScale().applyOptions).toHaveBeenLastCalledWith(expect.objectContaining({ scaleMargins: { top: 0.38, bottom: 0 } }))
+    await act(async () => native.handlers.hover({ time: rows[2].date, paneIndex: 2 }))
+    expect(annotation().readouts?.map(item => item.text)).toEqual(['量 600.00', '量比2 2.00x'])
+    await render({ days: 1, show_labels: false, show_readout: true })
+    expect(annotation().labels).toEqual([])
+    expect(native.series[1].priceScale().applyOptions).toHaveBeenLastCalledWith(expect.objectContaining({ scaleMargins: { top: 0.3, bottom: 0 } }))
+    expect(annotation().readouts?.at(-1)?.text).toBe('量比1 1.50x')
+    await render({ days: 2, show_labels: true, show_readout: false })
+    expect(annotation().labels).toHaveLength(2)
+    expect(annotation().readouts?.map(item => item.text)).toEqual(['量 600.00'])
+  } finally { updates.mockRestore() }
+})
+
+it.each(['preset_volume', 'builtin_volume'])('shows only three-color minute volume bars for %s and preserves other indicators', async id => {
+  const date = '2026-11-05'
+  const bars: MinuteKlineRow[] = [11, 11, 10].map((close, index) => ({
+    datetime: `${date} 09:${30 + index}:00`, open: 12, high: 13, low: 10, close, volume: 10 * (index + 1), amount: null,
+  }))
+  const volume = { ...newChartIndicator('blank'), id, name: '成交量', format: 'volume' as const, outputs: [
+      { key: 'VOLBAR', label: '量', style: 'volume' as const, color: '#C74040', values: [10, 20, 30] },
+      { key: 'VOL5', label: 'VOL5', style: 'line' as const, color: '#f59e0b', values: [10, 15, 20] },
+      { key: 'VOL10', label: 'VOL10', style: 'line' as const, color: '#a855f7', values: [10, 15, 20] },
+    ] }
+  const custom = { ...newChartIndicator('blank'), name: '我的副图',
+    outputs: [{ key: 'LINE', label: '自定义', style: 'line' as const, color: '#3B82F6', values: [1, 2, 3] }] }
+  const evaluation: IndicatorEvaluation = { times: bars.map(row => row.datetime), results: [volume, custom],
+    errors: [], warnings: [], elapsed_ms: 1, cache_hit: false }
+  const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
+  try {
+    await act(async () => root.render(<LightweightIntraday symbol="A" date={date} prevClose={10} showVolume={false}
+      data={bars} customIndicatorValues={evaluation} />))
+    const volumeReadouts = () => updates.mock.calls.map(([value]) => value).filter(value => value.title === '成交量').at(-1)?.readouts
+    expect(native.chart.addSeries.mock.calls.filter(call => call[2] === 1).map(call => call[0])).toEqual(['Volume'])
+    expect(native.series.find(series => series.pane === 1).setData.mock.calls[0][0].slice(0, 3)).toEqual([
+      { time: minuteTime(bars[0].datetime), value: 10, color: 'rgba(199,64,64,0.55)' },
+      { time: minuteTime(bars[1].datetime), value: 20, color: 'rgba(161,161,170,0.45)' },
+      { time: minuteTime(bars[2].datetime), value: 30, color: 'rgba(45,155,101,0.55)' },
+    ])
+    expect(volumeReadouts()).toEqual([{ text: '量 30' }])
+    await act(async () => native.handlers.hover({ time: minuteTime(bars[1].datetime), paneIndex: 1 }))
+    expect(volumeReadouts()).toEqual([{ text: '量 20' }])
+    expect(native.chart.addSeries.mock.calls.filter(call => call[2] === 2).map(call => call[0])).toEqual(['Line'])
+  } finally { updates.mockRestore() }
+})
+
+it('keeps label headroom on the shared volume scale when moving-average lines follow the volume bars', async () => {
+  const series: PlotSeries[] = [...model, { id: 'bars', type: 'Volume', pane: 1, data }, { id: 'mean', type: 'Line', pane: 1, data }]
+  await act(async () => root.render(<FinancialPlot scope="volume" series={series} height={411} paneHeights={[288, 95]}
+    paneLabels={[undefined, [{ time: '2026-11-05', value: 11, text: '1.1x' }]]} />))
+  for (const api of native.series.filter(s => s.pane === 1)) {
+    expect(api.priceScale().applyOptions).toHaveBeenLastCalledWith(expect.objectContaining({ scaleMargins: { top: 0.38, bottom: 0 } }))
+  }
+})
+
 it('preserves missing and invalid indicator values instead of showing zero or an older date', async () => {
   const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
   try {
@@ -372,13 +553,33 @@ it('intraday keeps missing open blank and honors authoritative and no-limit pric
   expect(limit.disabled).toBe(true)
 })
 
-it('labels adjusted daily OHLC separately from the minute price and its change', async () => {
-  await act(async () => root.render(<LightweightIntraday symbol="ETF" date="2026-11-05" prevClose={10}
-    data={[{ datetime: '2026-11-05 09:30:00', open: 12, high: 13, low: 12, close: 12.5, volume: 10, amount: null }]}
-    dailySummary={{ date: '2026-11-05', open: 14, high: 16, low: 14, close: 15 }} />))
+it('colors adjusted daily OHLC and hovered minute OHLC against the session previous close', async () => {
+  const date = '2026-11-05'
+  const row = { datetime: `${date} 09:30:00`, open: null, high: 13, low: 12, close: 12.5, volume: 10, amount: null }
+  const render = (prevClose?: number) => act(async () => root.render(<LightweightIntraday symbol="A" date={date} prevClose={prevClose}
+    data={[row]} dailySummary={{ date, open: 10, high: 16, low: 9, close: 15 }} />))
+  const readouts = () => Array.from(host.querySelectorAll('span.text-muted > span'), span => [span.textContent, span.className]).slice(0, 4)
+  await render(10)
   expect(host.textContent).toContain('日K（前复权）')
-  expect(host.textContent).toContain('收 15.00')
   expect(host.textContent).toContain('分时价 12.50 +25.00%')
+  expect(readouts()).toEqual([
+    ['10.00', 'text-secondary'],
+    ['16.00', expect.stringContaining('text-bull')],
+    ['9.00', expect.stringContaining('text-bear')],
+    ['15.00', expect.stringContaining('text-bull')],
+  ])
+
+  await act(async () => native.handlers.hover({ time: minuteTime(row.datetime) }))
+  expect(readouts()).toEqual([
+    ['—', 'text-secondary'],
+    ['13.00', expect.stringContaining('text-bull')],
+    ['12.00', expect.stringContaining('text-bull')],
+    ['12.50', expect.stringContaining('text-bull')],
+  ])
+
+  await act(async () => native.handlers.hover({}))
+  await render()
+  expect(readouts().map(([, color]) => color)).toEqual(Array(4).fill('text-secondary'))
 })
 
 it('labels both axes at actual limit prices and percentages in adaptive and limit modes', async () => {
@@ -466,6 +667,13 @@ it('aligns daily and minute price/volume panes using the same geometry, with att
   expect(native.createChart.mock.calls.at(-1)?.[1]).toMatchObject({
     layout: { attributionLogo: false }, timeScale: { minimumHeight: CHART_LAYOUT.timeAxis },
   })
+})
+
+it('locks paired pane heights while retaining resizing for independent daily charts', async () => {
+  await act(async () => root.render(<FinancialPlot scope="pair" series={model} height={400} paneHeights={[300]} lockPaneHeights />))
+  expect(native.createChart.mock.calls[0][1]).toMatchObject({ layout: { panes: { enableResize: false } } })
+  await act(async () => root.render(<FinancialPlot scope="pair" series={model} height={400} paneHeights={[300]} />))
+  expect(native.chart.applyOptions).toHaveBeenCalledWith(expect.objectContaining({ layout: { panes: { enableResize: true } } }))
 })
 
 it('bounds daily scrolling at the latest bar while keeping the intraday session timeline', async () => {
@@ -594,6 +802,94 @@ it('starts daily candles at a readable density and keeps the viewport when chang
   expect(native.chart.addCustomSeries).toHaveBeenCalledTimes(2)
 })
 
+it('fits the strategy candle and the latest bar together on open and preserves subsequent manual zoom', async () => {
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10),
+    open: 10, high: 12, low: 9, close: 11,
+  }))
+  const render = (strategyDate: string, activeIndicators: string[] = [], data = rows) => act(async () => root.render(
+    <LightweightDaily symbol="A" data={data} strategyDate={strategyDate} visibleBars={60} activeIndicators={activeIndicators} />))
+  await render(rows[10].date)
+  const initial = native.timeScale.setVisibleLogicalRange.mock.lastCall![0]
+  expect(initial.from).toBeLessThanOrEqual(10)
+  expect(initial.to).toBe(119)
+  native.timeScale.getVisibleLogicalRange.mockReturnValueOnce({ from: 45, to: 82 })
+  await render(rows[10].date, ['vol'])
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 45, to: 82 })
+  native.timeScale.getVisibleLogicalRange.mockReturnValueOnce({ from: 45, to: 82 })
+  await render(rows[10].date, ['vol'], [...rows, { ...rows[119], date: '2026-05-01' }])
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 45, to: 82 })
+  await render(rows[100].date, ['vol'])
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 60, to: 119 })
+})
+
+it('keeps the initial 60 bars when indicators update before the first draw', async () => {
+  const frames = new Map<number, FrameRequestCallback>()
+  let nextFrame = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++nextFrame, callback)
+    return nextFrame
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    date: new Date(Date.UTC(2026, 6, i + 1)).toISOString().slice(0, 10),
+    open: 10, high: 12, low: 9, close: 11, volume: 10,
+  }))
+  const render = (activeIndicators: string[]) => act(async () => root.render(
+    <LightweightDaily symbol="A" data={rows} visibleBars={60} activeIndicators={activeIndicators} />))
+
+  await render([])
+  await render(['vol'])
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 40, to: 99 })
+
+  for (const frame of frames.values()) frame(0)
+  frames.clear()
+  native.timeScale.getVisibleLogicalRange.mockReturnValueOnce({ from: 20, to: 39 })
+  await render([])
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 20, to: 39 })
+})
+
+it('opens a fixed 60-bar daily window and fits the available history when there are fewer bars', async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    date: new Date(Date.UTC(2026, 6, i + 1)).toISOString().slice(0, 10),
+    open: 10, high: 12, low: 9, close: 11, volume: 10,
+  }))
+  const render = (symbol: string, data: typeof rows, visibleBars = 60) => act(async () => root.render(
+    <LightweightDaily symbol={symbol} data={data} visibleBars={visibleBars} />))
+
+  await render('A', rows)
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 40, to: 99 })
+  expect(native.createChart.mock.calls[0][1]).toMatchObject({ timeScale: { lockVisibleTimeRangeOnResize: true } })
+  expect(native.chart.applyOptions).toHaveBeenCalledWith(expect.objectContaining({
+    timeScale: expect.objectContaining({ lockVisibleTimeRangeOnResize: true }),
+  }))
+
+  await render('A', rows, 85)
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 15, to: 99 })
+  await render('B', rows.slice(0, 12), 85)
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 0, to: 11 })
+})
+
+it('refits a full daily range when its end date changes and keeps manual zoom on quote updates', async () => {
+  const rows = [
+    { date: '2026-11-04', open: 10, high: 11, low: 9, close: 10, volume: 100 },
+    { date: '2026-11-05', open: 10, high: 12, low: 10, close: 11, volume: 120 },
+    { date: '2026-11-06', open: 11, high: 12, low: 10, close: 11, volume: 100 },
+  ]
+  const render = async (data: typeof rows) => act(async () => root.render(
+    <LightweightDaily symbol="600000.SH" data={data} visibleBars="all" />))
+
+  await render(rows.slice(0, 2))
+  expect(native.timeScale.fitContent).toHaveBeenCalledOnce()
+  await render(rows.slice(0, 2).map(row => ({ ...row, volume: row.volume + 1 })))
+  expect(native.timeScale.fitContent).toHaveBeenCalledOnce()
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 0, to: 10 })
+
+  await render(rows)
+  expect(native.timeScale.fitContent).toHaveBeenCalledTimes(2)
+  expect(native.createChart).toHaveBeenCalledOnce()
+})
+
 it('switches text labels and candle-body colors while preserving strategy markers and source OHLC', async () => {
   const rows = [
     { date: '2026-11-03', open: 10, high: 11, low: 9, close: 11 },
@@ -688,15 +984,16 @@ it('distinguishes limit-down bodies from ordinary candles while preserving direc
   await render()
   expect(candleData().slice(1).every((row: any) => row.color === '#0891B2')).toBe(true)
   await render('label', true, markers.slice(0, 3))
-  expect(candleData().every((row: any) => row.color === undefined)).toBe(true)
+  expect(candleData().map((row: any) => row.color)).toEqual([undefined, undefined, undefined, '#2D9B65'])
+  expect(candleData()[3].wickColor).toBe('#2D9B65')
   expect(native.markers.setMarkers.mock.calls.at(-1)![0]).toEqual(rows.slice(1).map(row => expect.objectContaining({
     time: row.date, text: '跌', position: 'belowBar', shape: 'circle', size: 0, color: '#0E7490',
   })))
   await render('candle', false)
-  expect(candleData().every((row: any) => row.color === undefined)).toBe(true)
+  expect(candleData().map((row: any) => row.color)).toEqual([undefined, undefined, undefined, '#2D9B65'])
   expect(native.markers.setMarkers.mock.calls.at(-1)![0]).toEqual([])
   await render('candle', true, [])
-  expect(candleData().every((row: any) => row.color === undefined)).toBe(true)
+  expect(candleData().map((row: any) => row.color)).toEqual([undefined, undefined, undefined, '#2D9B65'])
   expect(rows.some(row => 'color' in row)).toBe(false)
 })
 
@@ -743,7 +1040,35 @@ it('keeps compact event labels visible as small dots when zooming out', async ()
   expect(native.markers.setMarkers.mock.calls.at(-1)![0][0]).toMatchObject({ text: '', shape: 'circle', size: 0.5 })
 })
 
-it('keeps trade directions and prices readable when fitting a long holding period', async () => {
+it('renders replay tags separately from native event markers and clears them on a symbol switch', async () => {
+  const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
+  try {
+    const date = '2026-11-05'
+    const data = [{ date, open: 10, high: 11, low: 9, close: 11 }]
+    const markers: ChartMarker[] = [
+      { date, kind: 'buy', label: '买 10.00', trade: { chartPrice: 10 } },
+      { date, kind: 'sell', label: '卖 11.00', trade: { chartPrice: 11 } },
+      { date, kind: 'buy', above: true, event: 'limit_up', label: '板' },
+    ]
+    const tags = () => updates.mock.calls.map(([data]) => data).filter(data => data.dates.length).at(-1)?.tradeMarkers
+    await act(async () => root.render(<LightweightDaily symbol="A" data={data} markers={markers} markerStyle="candle" />))
+    expect(native.markers.setMarkers.mock.calls.at(-1)![0]).toEqual([])
+    expect(tags()).toMatchObject([
+      { time: date, kind: 'buy', text: '买 10.00', price: 10, wick: 9 },
+      { time: date, kind: 'sell', text: '卖 11.00', price: 11, wick: 11, besideEvent: false },
+    ])
+    const dark = tags()![0].color
+    native.appearance.theme = 'light'
+    await act(async () => root.render(<LightweightDaily symbol="A" data={data} markers={markers} markerStyle="label" />))
+    expect(native.markers.setMarkers.mock.calls.at(-1)![0]).toMatchObject([{ text: '板' }])
+    expect(tags()![1].besideEvent).toBe(true)
+    expect(tags()![0].color).not.toBe(dark)
+    await act(async () => root.render(<LightweightDaily symbol="B" data={data} />))
+    expect(tags()).toEqual([])
+  } finally { updates.mockRestore() }
+})
+
+it('keeps ordinary strategy arrows readable when fitting a long holding period', async () => {
   await act(async () => root.render(<LightweightDaily symbol="A" visibleBars="all"
     data={[{ date: '2026-11-05', open: 10, high: 11, low: 9, close: 11 }]}
     markers={[{ date: '2026-11-05', kind: 'buy', label: '买 10.00' }, { date: '2026-11-05', kind: 'sell', label: '卖 11.00' }]} />))
@@ -780,4 +1105,112 @@ it('keeps the requested candle count visible while reserving the right label ban
     height={400} paneHeights={[300]} visibleBars={120} rightOffsetPixels={140} />))
   expect(native.createChart.mock.calls[0][1]).toMatchObject({ timeScale: { fixRightEdge: false, rightOffsetPixels: 140 } })
   expect(native.timeScale.applyOptions).toHaveBeenLastCalledWith({ rightOffsetPixels: 140 })
+})
+
+it('支持容器原生 dblclick 命中主图价格区（含左侧百分比轴偏移）并避开坐标轴和副图', async () => {
+  const onPriceDoubleClick = vi.fn()
+  const leftScaleWidth = vi.fn(() => 64)
+  ;(native.chart as any).priceScale = vi.fn(() => ({ width: leftScaleWidth }))
+
+  await act(async () => root.render(<FinancialPlot scope="INTRADAY" series={[
+    { id: 'timeline', type: 'Line', pane: 0, visible: false, data: [{ time: data[0].time }] }, ...model,
+  ]} height={400} paneHeights={[276, 100]} currentPrice={13} onPriceDoubleClick={onPriceDoubleClick} />))
+
+  const el = host.querySelector<HTMLDivElement>('[data-chart-engine="lightweight"]')!
+  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+    left: 100, top: 50, right: 722, bottom: 450, width: 622, height: 400, x: 100, y: 50, toJSON: () => ({}),
+  } as DOMRect)
+  native.series[1].coordinateToPrice.mockImplementation((y: number) => 10 + (276 - y) / 100)
+
+  // 点在左侧百分比轴 (clientX=120 -> localX=120-100-64=-44 < 0): 忽略
+  act(() => { el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: 120, clientY: 150 })) })
+  // 点在右侧价格轴 (clientX=680 -> localX=516 > 500): 忽略
+  act(() => { el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: 680, clientY: 150 })) })
+  // 点在下方副图区 (clientY=350 -> localY=300 > 276): 忽略
+  act(() => { el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: 300, clientY: 350 })) })
+  expect(onPriceDoubleClick).not.toHaveBeenCalled()
+
+  // 点在 Pane 0 主图画布内 (clientX=300 -> localX=136, clientY=150 -> localY=100)
+  act(() => { el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: 300, clientY: 150 })) })
+  expect(onPriceDoubleClick).toHaveBeenCalledTimes(1)
+  expect(onPriceDoubleClick).toHaveBeenLastCalledWith(11.76, 13)
+
+  // 紧接着同一次双击若库内 subscribeDblClick 也到达则去重，不重复触发
+  act(() => { native.handlers.double({ paneIndex: 0, point: { x: 136, y: 100 } }) })
+  expect(onPriceDoubleClick).toHaveBeenCalledTimes(1)
+})
+
+it('LightweightDaily 在 showGaps 时于日线与分钟模式均传递无文字标签的未回补缺口 priceZones', async () => {
+  const gapRows = [
+    { date: '2026-11-03', open: 1.0, high: 1.02, low: 0.99, close: 1.01 },
+    { date: '2026-11-04', open: 1.05, high: 1.08, low: 1.045, close: 1.07 },
+  ]
+  const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
+  const latestMain = () => updates.mock.calls.map(([v]) => v).filter(v => v.dates.length > 0).at(-1)!
+  try {
+    await act(async () => root.render(<LightweightDaily symbol="510300.SH" assetType="etf" data={gapRows} showGaps={false} />))
+    expect(latestMain().priceZones).toBeUndefined()
+
+    await act(async () => root.render(<LightweightDaily symbol="510300.SH" assetType="etf" data={gapRows} showGaps />))
+    const zones = latestMain().priceZones
+    expect(zones).toEqual([
+      expect.objectContaining({
+        startDate: '2026-11-04',
+        low: 1.02,
+        high: 1.045,
+      }),
+    ])
+    expect(zones?.[0].label).toBeUndefined()
+
+    await act(async () => root.render(<LightweightDaily symbol="510300.SH" assetType="etf" timeMode="minute"
+      data={[
+        { date: '2026-11-03 11:30', open: 1.0, high: 1.02, low: 0.99, close: 1.01 },
+        { date: '2026-11-03 13:00', open: 1.05, high: 1.08, low: 1.045, close: 1.07 },
+      ]}
+      showGaps />))
+    const minuteZones = latestMain().priceZones
+    expect(minuteZones).toEqual([
+      expect.objectContaining({
+        startDate: '2026-11-03 13:00:00',
+        low: 1.02,
+        high: 1.045,
+      }),
+    ])
+    expect(minuteZones?.[0].label).toBeUndefined()
+  } finally { updates.mockRestore() }
+})
+
+it('LightweightDaily 按前收修正平盘一字涨跌停的K线、成交量柱与量读数颜色', async () => {
+  const flatRows = [
+    { date: '2026-12-04', open: 10, high: 10, low: 10, close: 10, volume: 100 },
+    { date: '2026-12-07', open: 10, high: 11.2, low: 10, close: 11, volume: 200 },
+    { date: '2026-12-08', open: 9.9, high: 9.9, low: 9.9, close: 9.9, volume: 50 },
+    { date: '2026-12-09', open: 9.9, high: 9.9, low: 9.9, close: 9.9, volume: 40 },
+    { date: '2026-12-10', open: 10.89, high: 10.89, low: 10.89, close: 10.89, volume: 120 },
+  ]
+  const updates = vi.spyOn(ChartAnnotations.prototype, 'update')
+  try {
+    await act(async () => root.render(
+      <LightweightDaily symbol="002036.SZ" data={flatRows} activeIndicators={['vol']} />,
+    ))
+    const candles = native.series[0].setData.mock.calls.at(-1)![0]
+    expect(candles.map((row: any) => row.color)).toEqual([undefined, undefined, '#2D9B65', undefined, undefined])
+    expect(candles.map((row: any) => row.wickColor)).toEqual([undefined, undefined, '#2D9B65', undefined, undefined])
+
+    const volumes = native.chart.addCustomSeries.mock.results[0].value.setData.mock.calls.at(-1)![0]
+    expect(volumes.map((row: any) => row.color)).toEqual([
+      'rgba(199,64,64,0.55)',
+      'rgba(199,64,64,0.55)',
+      'rgba(45,155,101,0.55)',
+      'rgba(199,64,64,0.55)',
+      'rgba(199,64,64,0.55)',
+    ])
+
+    await act(async () => native.handlers.hover({ time: flatRows[2].date }))
+    const volReadout = updates.mock.calls
+      .map(([payload]) => payload.readouts?.find(item => item.text.startsWith('量 ')))
+      .filter(Boolean)
+      .at(-1)
+    expect(volReadout?.color).toBe('#2D9B65')
+  } finally { updates.mockRestore() }
 })

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import polars as pl
 
-from app.factors.registry import FactorSpec, get_factor, register_factor, unregister_factor
+from app.factors.registry import FactorSpec, IndicatorFactorSpec, get_factor, register_factor, unregister_factor
 from app.indicators.tdx.compiler import compile_indicator, compile_indicator_cached, evaluate
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ def to_specs(definition: dict) -> list[FactorSpec]:
         raise ValueError(f"公式无效 [{first.code}]: {first.message}")
     name = str(definition.get("name") or indicator_id)
     return [
-        FactorSpec(
+        IndicatorFactorSpec(
             id=factor_id(indicator_id, output.key),
             label=f"{name}.{output.name}",
             group=GROUP,

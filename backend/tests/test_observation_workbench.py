@@ -320,8 +320,9 @@ def test_check_without_repository_returns_formula_errors_and_offsets():
     assert valid == {"ok": True, "errors": [], "warmup_bars": 6}
     assert all(not item["ok"] for item in invalid)
     errors = [item["errors"][0] for item in invalid]
+    # Tivelo tokenizer points directly at the out-of-range numeric literal.
     assert [(item["code"], item["offset"]) for item in errors] == [
-        ("E001", 4), ("E005", 4), ("E014", 4), ("E009", 0), ("E004", 0),
+        ("E001", 4), ("E005", 4), ("E014", 4), ("E009", 0), ("E004", 12),
     ]
 
 

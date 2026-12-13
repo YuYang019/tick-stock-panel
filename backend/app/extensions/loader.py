@@ -104,6 +104,8 @@ def start_backend_extensions(
 
 
 def current_extension_context(*, data_dir, repository, scheduler=None) -> ExtensionContext:
+    from app.extensions.market_access import CoreMarketAccess
+
     def register_interval(job_id, minutes, callback):
         from datetime import timedelta
 
@@ -117,4 +119,6 @@ def current_extension_context(*, data_dir, repository, scheduler=None) -> Extens
         data_dir=data_dir,
         repository=repository,
         register_interval=register_interval if scheduler is not None else None,
+
+        market=CoreMarketAccess(data_dir, repository),
     )
