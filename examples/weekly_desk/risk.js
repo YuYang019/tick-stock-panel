@@ -1,3 +1,22 @@
+// Keep the first follow-up independent of later recovery or a second loss.
+function lineReview(bars,key) {
+  const known=b=>Number.isFinite(b?.close)&&Number.isFinite(b?.[key])
+  const below=b=>known(b)&&b.close<b[key]*(1-1e-12)
+  const i=bars.findIndex(below)
+  const first=bars[i], next=first?bars[i+1]:null, last=bars.at(-1)
+  const outcome=!first?'none':!next?'pending':!known(next)?'unknown':below(next)?'twice':'back'
+  const current=!known(last)?'unknown':below(last)?(below(bars.at(-2))?'twice':'below'):first?'back':'above'
+  return {first,next,last,outcome,current,key}
+}
+function lineCard(r,title){
+  const {first,next,last,outcome,current,key}=r
+  const state={unknown:'数据不足',below:'本周线下',twice:'连续线下',back:'已收回',above:'线上或持平'}
+  const status={none:'未见失守',pending:'等下一完整周',unknown:'次周缺数',twice:'次周仍在线下',back:'次周收回'}
+  const move=current==='unknown'?'—':pct(last.close/last[key]-1)
+  return `<div><small>${title} · 最新 ${money(last?.[key])}</small>
+    <b style="font-size:15px">${state[current]}　${move}</b>
+    <small>${first?'首破 '+esc(first.day)+' · ':''}${next?esc(next.day)+' ':''}${status[outcome]}</small></div>`
+}
 // The request contains public market identifiers only. Lot dates stay in this view.
 function riskWindow(history, start) {
   const {sessions, weeks:bars, missing}=history
@@ -6,15 +25,16 @@ function riskWindow(history, start) {
   // A prior close can arm protection only if it was a completed market week.
   const prior=sessions[i-1]||start
   const after=bars.filter(b=>b.day>=start)
-  const weak=after.find(b=>b.below)
-  const confirmation=after.find(b=>b.confirmed)
+  const trend=lineReview(after,'ma10'), cycle=lineReview(after,'ma24')
+  const weak=trend.first
+  const confirmation=after.find((b,k)=>k>0 && b.confirmed)
   const hot=bars.find(b=>b.day>=prior && b.guard)
   const setup=after.find((b,k)=>b.setup && after.slice(Math.max(0,k-13),k).some(p=>p.confirmed))
   const trigger=hot?.guard.trigger
   const hit=trigger && (!confirmation||trigger<confirmation.day)
   const anchor=bars.findIndex(b=>b.day>=prior)
   const warm=anchor<26 || missing.some(d=>d>=(bars[anchor-26]?.day||prior))
-  return {weak,confirmation,hot,setup,hit,warm}
+  return {weak,confirmation,hot,setup,hit,warm,trend,cycle}
 }
 function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf}) {
   let closed=false
@@ -47,10 +67,15 @@ function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf}) {
       const note=known && start===buyDate?'按最早登记批次复核':buyDate&&start===value&&!known?'批次日超出窗口，按近 26 周复核':'按所选日期复核，非持仓盈亏'
       const g=hot?.guard
       const prior=hot&&(!confirmation||hot.day<confirmation.day)
-      const state=confirmation?'已连续两周破位':hit?'回撤已触发':weak?'曾跌破十周线':hot?'已进入加速观察':'未观察到破位或加速'
+      const state=confirmation?'曾连续两周破十周线':hit?'回撤曾触发':weak?'曾跌破十周线':hot?'曾进入加速观察':'未见十周破位或加速'
       const point=(label,val,detail)=>`<div><small>${label}</small><b style="font-size:15px">${esc(val||'—')}</b><small>${esc(detail)}</small></div>`
       body.innerHTML=`<p><span class="tag ${confirmation||hit?'risk':hot?'hot':'soft'}">${state}</span>　${note}</p>
         ${warm||!h.verified?'<small class="note">部分历史或交易日历不完整，以下仅列可核对的事件，空白不代表没有风险。</small>':''}
+        <div class="metrics" style="grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))">
+        ${lineCard(v.trend,'趋势 · 十周线')}
+        ${lineCard(v.cycle,'周期反转 · 二十四周线')}
+        </div>
+        <small>按观察期内首次周收失守看紧接的一周，收平也计收回。收回后仍要复核下行风险，不自动解除提醒。下列历史事件沿用十周线口径。</small>
         <div class="metrics">
         ${point('首次周收破十周线',weak?.day,weak?'周收 '+money(weak.close)+' / 线 '+money(weak.ma10):'观察期内')}
         ${point('首次连续两周线下',confirmation?.day,confirmation?'周收 '+money(confirmation.close)+' / 线 '+money(confirmation.ma10):'按每周各自均线')}

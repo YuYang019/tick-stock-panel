@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from fastapi import HTTPException
 import polars as pl
 
-from . import extension
+from . import extension, lead
 
 VERSION = "sw3-1"
 ROUTES = ("reclaim", "trend")
@@ -131,9 +131,11 @@ def _stock(start, price_rows, days, code, route):
     )
 
 
-def report(frames, index=None):
+def report(frames, index=None, *, marks=(), benchmark=None):
     if len(frames) < 5:
         raise ValueError("need four prior observations")
+    observations = lead.observe(frames, marks, benchmark)
+    frames = frames[-WINDOW:]
     markets, groups, active, frames = zip(*(_groups(f) for f in frames))
     days = [m["day"] for m in markets]
     if sorted(set(days)) != days:
@@ -239,6 +241,7 @@ def report(frames, index=None):
         previous_market=markets[-2],
         index=index,
         events=events,
+        lead=observations,
     )
     data["revision"] = sha256(_encode(data)).hexdigest()
     return data
@@ -330,21 +333,38 @@ def read(data, as_of=None):
     from . import history
 
     cut = extension.complete_friday(as_of)
+    count = lead.WINDOW
 
     def inputs():
-        weeks = extension.calendar(data, cut, WINDOW + 48)
+        weeks = extension.calendar(data, cut, count + history.WARMUP)
         index = _index(data, weeks)
+        csi = [
+            data / "kline_index_enriched" / f"date={w[-1][0]}" / "part.parquet"
+            for w in weeks[history.WARMUP :]
+        ]
         files = [
             data / "research/p0/current.json",
+            *(path for path in csi if path.is_file()),
             *[p for w in weeks for _, p in w],
             *index[2],
         ]
-        return extension._stamp(files), index
+        return extension._stamp(files), index, csi
 
-    stamp, index = inputs()
+    stamp, index, csi = inputs()
 
     def compute():
-        result = report(history.frames(data, cut, count=WINDOW), _benchmark(*index))
+        marks = []
+        try:
+            frames = history.frames(data, cut, count=count, marks=marks)
+        except HTTPException as exc:
+            if exc.status_code != 422 or len(csi) <= WINDOW:
+                raise
+            # An unavailable older P0 month must not disable the original event window.
+            marks.clear()
+            frames = history.frames(data, cut, count=WINDOW, marks=marks)
+        result = report(
+            frames, _benchmark(*index), marks=marks, benchmark=lead.read_index(csi)
+        )
         if stamp != inputs()[0]:
             raise HTTPException(409, "行情或行业归档已变化，请重试。")
         try:

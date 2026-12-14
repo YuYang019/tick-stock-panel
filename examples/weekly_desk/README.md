@@ -11,11 +11,17 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.2.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.3.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 2.3 突破前观察
+
+基线 `d2ffc80a`。沿用 2.2 的接口和集中事件 ID。扩展的 `changes.lead` 通过 `rotation.py`、`stock_lead.py` 复用研究筛选。`lead.py` 从不含后续周的输入重建四、十三周前的名单，随后按原成分计价。缺指数时个股观察为空，行业仍可用。最多一次聚合 74 周日线，预热 48 周后最多取 26 个截面。旧集中窗口仍只用最后 18 帧。在额外历史月份不够时尝试保留原窗口。中证全指来自 `kline_index_enriched` 中的 000985.CSI 或 000985.SH，分区版本计入缓存，缺价不沿用上期。
+
+`risk.weeks` 增加各周自己的 `ma24`。浏览器按用户输入的观察起点复核，比较均线的数值容差为 1e-12。原持仓数据仍然留在页面。导出的提前观察任务使用 `weekly-desk.lead.v1`。主页面、因子库和日线策略定义无需变更。复算详见[研究索引](../../docs/research/weekly-evidence-v23.md)。回退至 2.2 并重启后，新字段不会进入旧版显示。
 
 ## 2.2 的同一份公开证据
 

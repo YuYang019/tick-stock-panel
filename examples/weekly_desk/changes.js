@@ -65,21 +65,43 @@ function closePath(prices){
   })
   return '<svg class="change-path" viewBox="0 0 115 34" role="img" aria-label="最近 '+prices.length+' 个交易周的前复权周收盘走势，缺失不连线"><path d="'+path+'" stroke="currentColor" stroke-width="1.8" fill="none"/></svg>'
 }
+function showHandoff(slot,task,text,title,file){
+  const find=id=>slot.querySelector('#'+id)
+  slot.innerHTML=`<div class="note"><div class="heading"><b>交给金融 Agent · ${esc(title)}</b><button id="closeTask">收起</button></div>
+    <textarea aria-label="深度研究任务" readonly></textarea>
+    <div class="fields"><button id="copyTask">复制 Markdown</button><button id="saveTask">下载 JSON</button><small role="status" id="copied">仅含公开行情，不自动发送。</small></div></div>`
+  const area=slot.querySelector('textarea')
+  area.value=text
+  find('closeTask').onclick=()=>slot.replaceChildren()
+  find('copyTask').onclick=async()=>{
+    const msg=find('copied')
+    try{await navigator.clipboard.writeText(text);msg.textContent='已复制，可交给金融 Agent。'}
+    catch{area.focus();area.select();msg.textContent='请手动复制选中的任务。'}
+  }
+  find('saveTask').onclick=()=>{
+    const url=URL.createObjectURL(new Blob([JSON.stringify(task,null,2)],{type:'application/json'}))
+    const a=document.createElement('a')
+    a.href=url;a.download='weekly-'+task.day+'-'+file+'.json'
+    a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }
+  slot.scrollIntoView({block:'nearest'})
+}
 function mountChanges(el,ctx,tools) {
   const find=id=>el.querySelector('#'+id)
   const percent=(x,k=1)=>Number.isFinite(x)?(100*x).toFixed(k)+'%':'—'
   const tag=(s)=>s.outside?'已出池':s.suspended?'停牌':s.missing?'缺数据':s.lost?'已失守':s.above?(s.repaired?'已收回':'线上'):'待确认'
-  let token=0,report,mode,selected,expand,showAll,tab,code,task
+  let stopLead,token=0,report,mode,selected,expand,showAll,tab,code,task
   const meter=(label,value,hint)=>`<div><small>${label}</small><b>${value}</b><small>${hint}</small></div>`
   function render(){
     if(!report)return
+    stopLead?.();stopLead=null
     const {events,market:m,previous_market:p,index:idx}=report
     const parts={
       fresh:['本周新方向',events.filter(e=>!e.age)],
       follow:['跟踪中',events.filter(e=>e.age)],
       risk:['失守复核',events.filter(e=>e.lost)]
     }
-    const list=parts[mode][1]
+    const list=parts[mode]?.[1]||[]
     const shown=focusEvents(list,expand)
     const e=shown.find(event=>event.id===selected)||shown[0]
     selected=e?.id
@@ -90,7 +112,10 @@ function mountChanges(el,ctx,tools) {
       ${meter('上证距二十周线',pct(ix),'收盘 '+money(idx?.close))}
       ${meter('上一完整月 · 上证',pct(idx?.monthly),esc(idx?.month||'指数数据不足'))}
     </div><div class="heading change-title"><h2>本周变化</h2>
-    <div class="fields">${Object.entries(parts).map(([id,[label,data]])=>`<button data-list="${id}" class="${mode===id?'on':''}" aria-pressed="${mode===id}">${label} <b>${data.length}</b></button>`).join('')}</div></div>
+    <div class="fields">
+    <button data-list="lead" aria-pressed="${mode==='lead'}" class="${mode==='lead'?'on':''}">突破前观察</button>
+    ${Object.entries(parts).map(([id,[label,data]])=>`<button data-list="${id}" class="${mode===id?'on':''}" aria-pressed="${mode===id}">${label} <b>${data.length}</b></button>`).join('')}</div></div>
+    ${mode==='lead'?'<section id="leadBoard"></section>':`
     <small>申万三级 · 近 ${report.window.length} 个交易周 · 同行业同路线间隔四周无集中后重新计入。下方筛选只作用于全市场榜单。</small>
     ${!report.archived?'<p class="note">本地存档不可写，展示本次计算。请下载需要保留的证据。</p>':''}
     <div class="change-grid">${shown.map((x,i)=>`<button class="direction ${x===e?'on':''}" data-event="${i}" aria-pressed="${x===e}">
@@ -102,7 +127,7 @@ function mountChanges(el,ctx,tools) {
     <div id="eventPanel" class="card">${e?'':mode==='fresh'?'本周没有首次集中触发。可以切换到跟踪中，复核此前的名单。':'该范围内暂无事件。'}</div>
     <details><summary>判断条件与数据版本</summary>
       <p>每组至少 3 只且达到 25%。反转观察剔除重复触发。首屏按比例、家数排序，每个行业只展开一条，其余可查看全部。新高新低按周收与此前 26 周周收比较，有效 ${m.highs_valid} 只。本周归类 ${m.classified}/${m.total} 只，成交额有效 ${m.amount_valid} 只。成交额占比按当周股票池可得数据计算，不能推断净流入。RPS 为全市场 13 周涨幅百分位。</p>
-      <p>反转收盘跌破 24 周线，趋势连续两周收盘跌破 10 周线，标记失守。重新站上才记录修复。缺数据、退出股票池不判失败。确认时间下限 ${esc(report.available_at)}，复权 ${esc(report.price_basis)} · ${esc(report.rule)} · ${esc(report.revision)}</p></details>`
+      <p>反转收盘跌破 24 周线，趋势连续两周收盘跌破 10 周线，标记失守。重新站上才记录修复。缺数据、退出股票池不判失败。确认时间下限 ${esc(report.available_at)}，复权 ${esc(report.price_basis)} · ${esc(report.rule)} · ${esc(report.revision)}</p></details>`}`
     for(const b of el.querySelectorAll('[data-list]'))b.onclick=()=>{
       mode=b.dataset.list;expand=false;reset();render()
     }
@@ -110,6 +135,7 @@ function mountChanges(el,ctx,tools) {
       reset();selected=shown[+b.dataset.event].id;render()
     }
     if(find('moreEvents'))find('moreEvents').onclick=()=>{expand=!expand;reset();render()}
+    if(mode==='lead')stopLead=mountLead(find('leadBoard'),ctx,report)
     if(e)detail(e)
   }
   function reset(){
@@ -180,30 +206,13 @@ function mountChanges(el,ctx,tools) {
     for(const b of el.querySelectorAll('[data-task]'))b.onclick=()=>{
       task=taskData(report,e,b.dataset.task==='stock'?focus:null)
       const text=taskText(task)
-      const slot=find('handoff')
-      slot.innerHTML=`<div class="note"><div class="heading"><b>交给金融 Agent · ${esc(task.scope==='stock'?focus.name:e.industry)}</b><button id="closeTask">收起</button></div>
-        <textarea aria-label="深度研究任务" readonly></textarea>
-        <div class="fields"><button id="copyTask">复制 Markdown</button><button id="saveTask">下载 JSON</button><small role="status" id="copied">仅含公开行情，不自动发送。</small></div></div>`
-      const area=slot.querySelector('textarea')
-      area.value=text
-      find('closeTask').onclick=()=>{task=null;slot.replaceChildren()}
-      find('copyTask').onclick=async()=>{
-        const msg=find('copied')
-        try{await navigator.clipboard.writeText(text);msg.textContent='已复制，可交给金融 Agent。'}
-        catch{area.focus();area.select();msg.textContent='请手动复制选中的任务。'}
-      }
-      find('saveTask').onclick=()=>{
-        const url=URL.createObjectURL(new Blob([JSON.stringify(task,null,2)],{type:'application/json'}))
-        const a=document.createElement('a')
-        a.href=url;a.download='weekly-'+report.day+'-'+(task.scope==='stock'?focus.symbol:e.code)+'-'+e.route+'.json'
-        a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
-      }
-      slot.scrollIntoView({block:'nearest'})
+      const target=task.scope==='stock'?focus.symbol:e.code
+      showHandoff(find('handoff'),task,text,task.scope==='stock'?focus.name:e.industry,target+'-'+e.route)
     }
   }
   const off=tools.research.subscribe(syncEnrollment)
   return {
-    clear(){token++;report=task=null;el.replaceChildren()},
+    clear(){stopLead?.();token++;report=task=null;el.replaceChildren()},
     async load(asOf,day){
       const here=++token
       el.textContent='正在核对原始名单与行业变化…'
@@ -216,6 +225,6 @@ function mountChanges(el,ctx,tools) {
         if(token===here){report=null;el.textContent='跟踪暂不可用。'+err.message+' 可继续查看下方榜单。'}
       }
     },
-    dispose(){token++;off();report=task=null}
+    dispose(){stopLead?.();token++;off();report=task=null}
   }
 }

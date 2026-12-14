@@ -65,7 +65,7 @@ def _extremes(close):
     }
 
 
-def frames(data: Path, cut: date, count: int = 18) -> list[pl.DataFrame]:
+def frames(data: Path, cut: date, count: int = 18, *, marks=None) -> list[pl.DataFrame]:
     """Oldest first, ending at or before complete_friday. No latest-pool fallback."""
     if count < MIN_FRAMES:
         raise HTTPException(422, "周线跟踪至少需要对比 5 周。")
@@ -80,6 +80,13 @@ def frames(data: Path, cut: date, count: int = 18) -> list[pl.DataFrame]:
         .with_row_index("j")
     )
     *prices, amount = extension.price_arrays(weeks, symbols, include_amount=True)
+    if marks is not None:
+        names = symbols["symbol"].to_list()
+        # One more price than sector frames is needed for the 13-week return.
+        marks.extend(
+            dict(zip(names, pl.Series(row, nan_to_null=True).to_list(), strict=True))
+            for row in prices[0][WARMUP - 1 :]
+        )
     result = []
     for i, pool in enumerate(pools, start=WARMUP):
         indexed = pool.join(symbols, on="symbol", how="left")

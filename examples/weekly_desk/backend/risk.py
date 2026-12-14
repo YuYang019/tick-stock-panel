@@ -64,8 +64,11 @@ def review_sessions(days, close, ends):
     weekly = close[ends]
     hot = acceleration(weekly)
     mid = aligned_mean(weekly, 10)
-    low = weekly < mid
-    confirmed = below_twice(weekly, mid)
+    slow = aligned_mean(weekly, 24)
+    # Ignore sub-tick roundoff on a flat line in the review UI.
+    threshold = mid * (1 - 1e-12)
+    low = weekly < threshold
+    confirmed = below_twice(weekly, threshold)
     retry = return_setup(weekly, mid, aligned_mean(weekly, 30))
     stamps = [d.isoformat() for d in days]
 
@@ -78,6 +81,7 @@ def review_sessions(days, close, ends):
             day=stamps[t],
             close=num(weekly[w]),
             ma10=num(mid[w]),
+            ma24=num(slow[w]),
             below=bool(low[w]),
             confirmed=bool(confirmed[w]),
             setup=bool(retry[w]),

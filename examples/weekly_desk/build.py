@@ -13,6 +13,7 @@ def page():
         for name in (
             "discovery",
             "changes",
+            "lead",
             "risk",
             "holdings",
             "watch-research",
@@ -34,6 +35,9 @@ def build(dest):
             "backend/risk.py",
             "backend/changes.py",
             "backend/history.py",
+            "backend/lead.py",
+            "backend/rotation.py",
+            "backend/stock_lead.py",
         ):
             z.write(BASE / path, path)
         z.writestr("frontend/extension.mjs", page())

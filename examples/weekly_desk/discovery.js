@@ -49,6 +49,7 @@ function mountDiscovery(el,ctx,tools) {
     #jumpBoard{font-size:13px}
     .change-grid{max-height:360px;overflow:auto}
     .change-path{width:115px;height:34px;vertical-align:middle;margin-right:8px}
+    .lead-result{display:grid;grid-template-columns:1.3fr 1fr 1fr .8fr;gap:5px;align-items:center;text-align:right;border-bottom:1px solid var(--line);padding:7px 0;font-size:13px;font-variant-numeric:tabular-nums}.lead-result :first-child{text-align:left}@container(max-width:480px){.lead-result{font-size:11px;grid-template-columns:1fr 1.2fr 1.2fr .8fr;gap:2px}}
     #changes{margin-bottom:18px;overflow-wrap:anywhere}
     .change-market{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;border-block:1px solid var(--line);padding:12px 0;margin:12px 0;font-variant-numeric:tabular-nums}
     .change-market b{font-size:21px;display:block}.compact-stats b{font-size:17px}
