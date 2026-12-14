@@ -2,8 +2,8 @@ format: tick-extension-package
 format_version: 1
 id: research.weekly-desk
 display_name: 周线观察台
-description: 周线复盘、行业与个股发现、策略交集和已有持仓风险复核
-version: 2.1.0
+description: 方向变化、原名单跟踪、研究任务导出、策略交集和持仓风险复核
+version: 2.2.0
 extension_api_version: 1
 backend: backend.extension
 frontend: frontend/extension.mjs

@@ -13,6 +13,7 @@ function holdingWeek(q) {
   const risk=below || longBreak || danger
   const known=ten && thirty && typeof q.danger==='boolean'
   const complete=known && prior && q.twice===(below && wasBelow)
+    && (!danger || valid(q.m5) && q.close<q.m5)
     && typeof q.accelerated==='boolean' && typeof q.return_watch==='boolean'
   const tags=[]
   if (below) {
@@ -212,7 +213,7 @@ function mountHoldings(el, ctx, tools) {
         '上周收盘 / 十周线 '+price(q.prev_close)+' / '+price(q.prev_m10)
       ]
       if (q.accelerated) fields.push('近 4 周 '+pct(q.r4)+' · 近 26 周 '+pct(q.r26))
-      if (q.danger) fields.push(positive(q.m5)?'五周线 '+money(q.m5):'周收低于五周线')
+      if (q.danger) fields.push('五周线 '+price(q.m5))
       return '<small>'+fields.join(' · ')+'</small>'
     }
     const list=()=>{

@@ -1,0 +1,123 @@
+"""Validate the public read surface and the optional MCP bridge without a running server.
+
+Run via pytest in the backend environment for Tier A. Run this file as a script
+with the separate mcp-server dependencies to exercise the four MCP tools.
+"""
+
+import asyncio
+import json
+from pathlib import Path
+
+DAILY = "/api/kline/daily"
+OVERVIEW = "/api/overview/market"
+REGIME = "/api/regime/latest"
+EXT_ROWS = "/api/ext-data/{config_id}/rows"
+
+
+def test_weekly_desk_public_contract(monkeypatch, tmp_path):
+    import httpx
+    from fastapi import FastAPI
+
+    from app.bootstrap import routers
+    from app.config import settings
+    from app.services.api_gateway import required_scope
+    from examples.weekly_desk.backend import extension
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    # Mount the real extension alongside the host routes without loading local installs.
+    monkeypatch.setattr(routers, "configure_backend_extensions", lambda app: (None, []))
+    app = FastAPI()
+    routers.register_routers(app)
+    extension.setup(app)
+
+    async def contract():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get("/api/openapi.json?tier=a")
+            response.raise_for_status()
+            return response.json()["paths"]
+
+    public = asyncio.run(contract())
+    for endpoint in ("discover", "changes", "risk"):
+        path = f"/api/extensions/{extension.EXTENSION_ID}/{endpoint}"
+        assert "get" in app.openapi()["paths"][path]
+        assert not required_scope("GET", path)
+        assert path not in public
+
+    reads = {
+        DAILY: ("read:market", {"symbol", "days", "start_date", "end_date"}),
+        OVERVIEW: ("read:market", {"as_of"}),
+        REGIME: ("read:analysis", set()),
+        "/api/regime/history": ("read:analysis", {"start", "end"}),
+        EXT_ROWS: ("read:ext", {"config_id", "date", "filter", "limit"}),
+        "/api/core/v1/financial/history": (
+            "read:market",
+            {"symbol", "table", "disclosed_before"},
+        ),
+        "/api/core/v1/industry/history": ("read:market", {"symbol", "start", "end"}),
+    }
+    for path, (scope, parameters) in reads.items():
+        assert required_scope("GET", path) == scope
+        assert parameters <= {
+            p["name"] for p in public[path]["get"].get("parameters", [])
+        }
+
+
+async def verify_mcp():
+    """Exercise MCP's tool dispatcher, substituting only the outbound HTTP transport."""
+    import os
+    import sys
+    from functools import partial
+    from unittest.mock import patch
+
+    import httpx
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mcp-server/src"))
+    env = {
+        "TSP_BASE": "http://test.invalid",
+        "TSP_TOKEN": "local-fixture",
+        "TSP_SCOPES": "read:market,read:analysis,read:ext",
+    }
+
+    def echo(request):
+        assert request.method == "GET"
+        assert request.headers["Authorization"] == "Bearer local-fixture"
+        return httpx.Response(
+            200, json={"path": request.url.path, "params": dict(request.url.params)}
+        )
+
+    factory = partial(
+        httpx.Client, transport=httpx.MockTransport(echo), trust_env=False
+    )
+    with patch.dict(os.environ, env), patch.object(httpx, "Client", factory):
+        from tsp_mcp_server import server
+
+    tools = {
+        t.name: set(t.input_schema["properties"]) for t in await server.mcp.list_tools()
+    }
+    assert not ({"write_ext_rows", "run_backtest"} & tools.keys())
+    assert not any("weekly" in name for name in tools)
+    calls = {
+        "get_kline": ({"symbol": "603236.SH", "days": 60}, DAILY),
+        "get_market_overview": ({}, OVERVIEW),
+        "get_regime_state": ({}, REGIME),
+        "query_ext_table": (
+            {"table": "demo", "filter": "symbol:603236.SH", "limit": 2},
+            EXT_ROWS.format(config_id="demo"),
+        ),
+    }
+    for name, (args, path) in calls.items():
+        assert tools[name] == args.keys()
+        result = await server.mcp.call_tool(name, args)
+        assert not result.is_error
+        assert json.loads(result.content[0].text) == {
+            "path": path,
+            "params": {k: str(v) for k, v in args.items() if k != "table"},
+        }
+        print(name, "GET", path, "OK")
+    server._client.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(verify_mcp())

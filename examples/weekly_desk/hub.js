@@ -14,9 +14,19 @@ function mountHub(el,ctx){
     inflight.set(key,promise)
     try{return await promise}finally{inflight.delete(key)}
   }
+  const research=createResearch(ctx,getSnapshot)
+  const tools={getSnapshot,demo:ctx.demo,research}
+  function mountWatch(el,ctx,tools){
+    const events=document.createElement('div')
+    const watchlist=document.createElement('div')
+    el.append(events,watchlist)
+    const closeEvents=research.mount(events)
+    const closeWatch=mount(watchlist,ctx,tools)
+    return ()=>{closeEvents();closeWatch?.()}
+  }
   const views=[
     ['discover','行业与标的',mountDiscovery],
-    ['watch','自选复盘',mount],
+    ['watch','自选复盘',mountWatch],
     ['book','持仓复盘',mountHoldings]
   ]
   wrap.innerHTML=`<style>
@@ -47,11 +57,14 @@ function mountHub(el,ctx){
       b.classList.toggle('on',b.dataset.view===id)
       b.setAttribute('aria-pressed',String(b.dataset.view===id))
     }
-    if(mounted.has(id))return
+    if(mounted.has(id)){
+      if(id==='watch')research.refresh()
+      return
+    }
     const view=views.find(v=>v[0]===id)
     const panel=document.createElement('div')
     surface.append(panel)
-    const dispose=view[2](panel,ctx,{getSnapshot,demo:ctx.demo})
+    const dispose=view[2](panel,ctx,tools)
     mounted.set(id,{panel,dispose})
   }
   for(const b of root.querySelectorAll('[data-view]'))b.onclick=()=>open(b.dataset.view)
@@ -59,6 +72,7 @@ function mountHub(el,ctx){
   return ()=>{
     for(const tab of mounted.values())tab.dispose?.()
     mounted.clear()
+    research.dispose()
     box.remove()
   }
 }

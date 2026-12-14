@@ -29,7 +29,7 @@ function industries(snapshot,level,route,allowRepeat=false,minCount=3,minRatio=.
     g.ret=median(g.stocks.map(s=>s.r13))
     g.short=median(g.stocks.map(s=>s.r4))
     const valid=g.stocks.filter(s=>Number.isFinite(s.m10)&&Number.isFinite(s.close))
-    g.above=valid.length?valid.filter(s=>s.close>s.m10).length/valid.length:null
+    g.above=valid.length?valid.filter(s=>s.close>s.m10*(1+1e-12)).length/valid.length:null
     all.push(g)
   }
   return all
@@ -45,6 +45,22 @@ function mountDiscovery(el,ctx,tools) {
     .fields label{font-size:13px}
     .thresholds{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
     .thresholds select{font-size:13px;padding:7px 5px}
+    .wrap{--brand:light-dark(#087565,#4ad2bd)}
+    #jumpBoard{font-size:13px}
+    .change-grid{max-height:360px;overflow:auto}
+    .change-path{width:115px;height:34px;vertical-align:middle;margin-right:8px}
+    #changes{margin-bottom:18px;overflow-wrap:anywhere}
+    .change-market{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;border-block:1px solid var(--line);padding:12px 0;margin:12px 0;font-variant-numeric:tabular-nums}
+    .change-market b{font-size:21px;display:block}.compact-stats b{font-size:17px}
+    .change-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:10px 0}
+    .direction{text-align:left;padding:12px}.direction b{font-size:16px}
+    #eventPanel{margin:10px 0}.change-title{margin:18px 0 6px}
+    .change-stock{display:grid;width:100%;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:7px;text-align:right;align-items:center;padding:6px 10px;font-variant-numeric:tabular-nums;border:none;border-bottom:1px solid var(--line);border-radius:0}
+    .change-stock span:first-child{text-align:left}.change-stock .tag{justify-self:end}
+    .change-rows{max-height:330px;overflow:auto}.change-rows .muted{padding-top:12px}
+    #changes textarea{width:100%;height:150px;font:inherit;color:inherit;background:transparent;margin:10px 0;border:1px solid var(--line)}
+    #enroll:disabled{cursor:default}.change-title .fields{gap:5px}
+    @container(max-width:720px){.change-market{grid-template-columns:1fr 1fr}.change-grid{grid-template-columns:1fr}.direction{padding:7px 11px}.change-market b{font-size:17px}.change-stock{font-size:13px;grid-template-columns:1.55fr 1fr 1fr 1fr;padding:6px 0;gap:3px}.change-stock .wide{display:none}#changes button:not(.direction){font-size:12px;padding:5px}.change-stock .tag{padding:3px}}
     .routes{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
     .routes button{text-align:left;padding:9px 16px;flex:1;min-width:108px}
     .routes b{display:block;font-size:22px;line-height:1.4}
@@ -65,9 +81,11 @@ function mountDiscovery(el,ctx,tools) {
     @container(max-width:570px){.stock{grid-template-columns:1.7fr 1fr 1fr;gap:5px}.stock .option{display:none}.card{padding:10px}.routes button{padding:7px;min-width:38%}.native select{max-width:100%}}
   </style>
   <div class="head"><div><div class="kicker">行业发现　/　全市场</div><h2>哪些行业正在一起转强？</h2></div>
-    <div class="fields">${demo?'<select id="when" aria-label="历史截面">'+ctx.dates.map(d=>'<option>'+esc(d)+'</option>').join('')+'</select>':'<input id="when" type="date" aria-label="回看至" max="'+cutoff()+'" value="'+cutoff()+'">'}<button id="scan">重新扫描</button></div></div>
+    <div class="fields">${demo?'<select id="when" aria-label="历史截面">'+ctx.dates.map(d=>'<option>'+esc(d)+'</option>').join('')+'</select>':'<input id="when" type="date" aria-label="回看至" max="'+cutoff()+'" value="'+cutoff()+'">'}<button id="scan">重新扫描</button><button id="jumpBoard" disabled>全市场榜单 ↓</button></div></div>
   <div id="status" role="status"></div>
   <div id="content" hidden>
+    <section id="changes"></section>
+    <h2 id="fullBoard" tabindex="-1">全市场榜单</h2>
     <div class="routes" id="routes"></div>
     <div id="definition" class="terms"></div>
     <div class="fields">
@@ -88,6 +106,7 @@ function mountDiscovery(el,ctx,tools) {
     <div class="body"><div><div id="counter" class="muted"></div><div id="bands"></div></div><section class="card" id="names"></section></div>
     <details><summary>筛选口径与数据限制</summary><p>各行业以当日股票池内全部成分为分母，集中触发须同时满足所选家数和占比，默认至少 3 只且占比至少 25%。一级到三级为不同分组，未分类不参加集中判断。行业涨幅为有效成分的中位数，十周线上占比仅计有完整均线者。RPS 是全市场 13 周涨幅百分位，数值不代表上涨概率。搜索和策略交集只缩小候选名单，不重算行业比例。各路线可能重叠。日线运行使用宿主保存的参数及返回条数上限。周线信号仅供复盘。</p></details>
   </div>`
+  const changes=demo?null:mountChanges($('changes'),ctx,tools)
   let generation=0,revision=0,snapshot=null,route='trend',chosen='',match=null,plans=[],stockOrder='rps'
   let releaseRisk=null,scanDay
   function passed(s) {return !match||match.has(s.symbol)}
@@ -174,10 +193,12 @@ function mountDiscovery(el,ctx,tools) {
     const token=++generation
     revision++
     snapshot=null
+    changes?.clear()
     plans=[]
     $('strategy').replaceChildren(new Option('不叠加策略',''))
     chosen=''
     $('content').hidden=true
+    $('jumpBoard').disabled=true
     $('scan').disabled=true
     $('status').textContent='正在按交易周核对行业成分与行情…'
     try{
@@ -192,6 +213,8 @@ function mountDiscovery(el,ctx,tools) {
       if([...$('level').options].some(o=>o.value===level))$('level').value=level
       $('status').textContent=data.day+' 收盘　·　'+data.source+'　·　13 周有效 '+data.valid+' / '+data.total+' 只　·　市场 13 周中位涨幅 '+pct(data.median)+(data.lag>=7?'　⚠ 数据滞后，请核对同步状态。':'')+(data.weeks<49?'　历史不足，无法排除重复反转。':'')
       $('content').hidden=false
+      $('jumpBoard').disabled=false
+      changes?.load(requestDay,data.day)
       $('strategy').value=''
       resetMatch()
       $('notice').textContent='正在读取策略库…'
@@ -230,6 +253,7 @@ function mountDiscovery(el,ctx,tools) {
   }
   $('clear').onclick=()=>{$('strategy').value='';resetMatch()}
   $('strategy').onchange=resetMatch
+  $('jumpBoard').onclick=()=>{$('fullBoard').focus();$('fullBoard').scrollIntoView()}
   $('scan').onclick=load
   $('when').onchange=load
   $('routes').onclick=e=>{
@@ -239,5 +263,5 @@ function mountDiscovery(el,ctx,tools) {
   for(const key of ['level','order','repeat','cluster','minimum','percentage'])$(key).onchange=()=>{chosen='';render()}
   $('search').oninput=()=>{chosen='';render()}
   load()
-  return ()=>{generation++;revision++;releaseRisk?.();box.remove()}
+  return ()=>{generation++;revision++;changes?.dispose();releaseRisk?.();box.remove()}
 }

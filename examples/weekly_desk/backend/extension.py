@@ -47,6 +47,24 @@ def setup(registrar):
             headers={"Cache-Control": "no-store"},
         )
 
+    @router.get("/changes")
+    def changes_feed(as_of: date | None = None):
+        from . import changes
+
+        if _context is None:
+            raise HTTPException(503, "观察台尚未启动")
+        try:
+            content = changes.read(Path(_context.data_dir), as_of)
+        except (OSError, ValueError, KeyError, pl.exceptions.PolarsError) as exc:
+            raise HTTPException(
+                422, "本周变化需要完整周线及历史 P0 行业归档，请核对同步情况。"
+            ) from exc
+        return Response(
+            content,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
     @router.get("/risk")
     def review(symbol: str, as_of: date | None = None):
         if _context is None:
@@ -109,6 +127,8 @@ def dated_membership(info, history, day):
     ).select(pl.col("ts_code").alias("symbol"))
     if pool.is_empty():
         raise HTTPException(422, "选定周末缺少 P0 上市及风险警示截面。")
+    if "l3_code" not in history.columns:
+        history = history.with_columns(l3_code=pl.lit(None, dtype=pl.String))
     members = (
         history.filter(
             (pl.col("in_date") <= day)
@@ -117,7 +137,12 @@ def dated_membership(info, history, day):
         .sort(["ts_code", "in_date", "l3_code"])
         .unique("ts_code", keep="last")
         .select(
-            pl.col("ts_code").alias("symbol"), "name", "l1_name", "l2_name", "l3_name"
+            pl.col("ts_code").alias("symbol"),
+            "name",
+            "l1_name",
+            "l2_name",
+            "l3_name",
+            "l3_code",
         )
     )
     return pool.join(members, on="symbol", how="left", validate="1:1")
@@ -153,13 +178,32 @@ def membership(paths, day, ths, latest):
     ), "同花顺 · 当前快照，按简称排除 ST"
 
 
-def price_arrays(weeks, pool):
+def price_arrays(weeks, pool, *, include_amount=False):
     # Use the actual last session of holiday-shortened weeks. Do not forward-fill.
     ends = [w[-1][0] for w in weeks]
     paths = [p for w in weeks for _, p in w]
+    fields = ["close", "high", "volume", "raw_close"]
+    scan = pl.scan_parquet(paths)
+    totals = []
+    if include_amount:
+        # Older partitions can lack turnover. A partial sum is not a weekly total.
+        schema = scan.collect_schema()
+        schema.setdefault("amount", pl.Float64)
+        scan = pl.scan_parquet(paths, schema=schema, missing_columns="insert")
+        fields.append("amount")
+        amount = pl.col("amount")
+        totals.append(
+            pl.when(amount.is_finite().fill_null(False).all())
+            .then(amount.sum())
+            .alias("amount")
+        )
+    week_index = (
+        pl.DataFrame({"end": ends})
+        .with_row_index("i")
+        .with_columns(week=pl.col("end").dt.truncate("1w"))
+    )
     aggregated = (
-        pl.scan_parquet(paths)
-        .select("date", "symbol", "close", "high", "volume", "raw_close")
+        scan.select("date", "symbol", *fields)
         .filter((pl.col("volume") > 0) & (pl.col("close") > 0))
         .group_by(pl.col("date").dt.truncate("1w").alias("week"), "symbol")
         .agg(
@@ -167,15 +211,19 @@ def price_arrays(weeks, pool):
             pl.col("close", "raw_close").sort_by("date").last(),
             pl.col("high").max(),
             pl.col("volume").mean(),
+            *totals,
         )
         .collect()
-        .join(pl.DataFrame({"date": ends}).with_row_index("i"), on="date")
+        .join(week_index, on="week")
         .join(pool.select("symbol").with_row_index("j"), on="symbol")
     )
     i, j = aggregated["i"].to_numpy(), aggregated["j"].to_numpy()
-    for col in ("close", "high", "volume", "raw_close"):
+    on_end = (aggregated["date"] == aggregated["end"]).to_numpy()
+    for col in fields:
         x = np.full((len(weeks), pool.height), np.nan)
-        x[i, j] = aggregated[col].to_numpy()
+        # A suspension on the last session does not erase turnover earlier that week.
+        values = aggregated[col].to_numpy()
+        x[i, j] = values if col == "amount" else np.where(on_end, values, np.nan)
         yield x
 
 
@@ -250,6 +298,7 @@ def indicators(close, high, volume, raw):
         vol=vol,
         m10=m10[-1],
         m5=close[-5:].mean(axis=0),
+        m24=rolling(close, 24)[-1],
         m30=m30[-1],
         reclaim=reclaim,
         trend=trend,
@@ -258,7 +307,7 @@ def indicators(close, high, volume, raw):
     )
 
 
-def assemble(pool, arrays, source, day):
+def rows_frame(pool, arrays):
     with np.errstate(divide="ignore", invalid="ignore"):
         values = indicators(*arrays)
     for value in values.values():
@@ -267,9 +316,14 @@ def assemble(pool, arrays, source, day):
     rows = pool.with_columns(
         **{k: pl.Series(v, nan_to_null=True) for k, v in values.items()}
     ).sort("symbol")
-    valid = rows.filter(pl.col("r13").is_not_null())
-    if valid.height < 2:
+    if rows.height - rows["r13"].null_count() < 2:
         raise HTTPException(422, "全市场可用报价不足，请先同步行情。")
+    return rows
+
+
+def assemble(pool, arrays, source, day):
+    rows = rows_frame(pool, arrays)
+    valid = rows.filter(pl.col("r13").is_not_null())
     return dict(
         day=day.isoformat(),
         source=source,
@@ -333,7 +387,8 @@ def check_dates(data, paths, weeks, cut, *, daily=False):
                 raise ValueError("invalid feature key")
             parts.append(paths[0].parent / (digest + ".parquet"))
     expected = set(
-        pl.scan_parquet(parts)
+        # Other P0 fields (e.g. suspension flags) may differ by archive month.
+        pl.scan_parquet(parts, schema={"trade_date": pl.String}, extra_columns="ignore")
         .filter(pl.col("trade_date").is_between(pl.lit(first), pl.lit(limit)))
         .select("trade_date")
         .unique()

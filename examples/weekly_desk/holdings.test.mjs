@@ -14,7 +14,7 @@ const code = sources.join('\n') + [
 const { holdingWeek, mountHoldings } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
 
 const quote = {
-  symbol:'A',name:'甲',l1_name:'行业',raw_close:10,close:8,m10:9,m30:8.5,
+  symbol:'A',name:'甲',l1_name:'行业',raw_close:10,close:8,m5:9.2,m10:9,m30:8.5,
   prev_close:10,prev_m10:11,twice:true,danger:true,accelerated:false,return_watch:false
 }
 const labels = q => holdingWeek(q).tags.map(([, label]) => label)
@@ -38,6 +38,14 @@ test('missing history and averages do not create false signals or hide observed 
   assert.deepEqual(labels({...quote,m10:null,danger:false}), ['跌破三十周线','周线依据不全'])
   assert.deepEqual(labels({...quote,close:null}), ['周线缺失'])
   assert.equal(holdingWeek().known, false)
+})
+
+test('an acceleration warning remains visible if the five-week evidence is missing', () => {
+  assert.equal(holdingWeek(quote).complete,true)
+  const incomplete=holdingWeek({...quote,m5:null})
+  assert.equal(incomplete.risk,true)
+  assert.equal(incomplete.complete,false)
+  assert.equal(holdingWeek({...quote,m5:8}).complete,false)
 })
 
 // Only the controls touched by the view. No DOM package or real account.

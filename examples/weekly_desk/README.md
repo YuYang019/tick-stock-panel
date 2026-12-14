@@ -11,17 +11,33 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.1.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.2.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
 
+## 2.2 的同一份公开证据
+
+基线为 `ab5be1df`。通过已有 Page Pack v1 和 Extension API v1 接入，无宿主补丁。用 `ctx.api.extensionRequest` 请求 `GET /api/extensions/research.weekly-desk/changes?as_of=YYYY-MM-DD`。响应给出实际末日、规则确认时间下限（并非历史采集时间）、规则版本、复权口径、内容摘要及事件。日期省略时读最新完整周。接口未列入外部 Tier A。对外分享按[金融 Agent 复核指南](../../docs/research/weekly-agent.md)导出。
+
+- `backend/history.py` 使用宿主已加工行情和 P0 清单，最多读取 66 周，49 周指标预热，另需四周集中对照。历史不足 53 周、交易日对不上或缺 P0 时拒绝产生新事件，保留独立的发现页。行情字段增加周成交额及可选停牌标志。无停牌列时返回空值，不凭少一根 K 线断言停牌。
+- `backend/changes.py` 只处理公开市场数据。按规则、日期、行业代码和路线构造稳定事件 ID。由本次响应中的市场指标与事件计算 SHA-256，计算时不含 revision 和 archived 两个字段。实际数据有修订时保留旧文件。四份响应缓存与原发现页共用，含 P0 清单、日线和指数分区的大小及时间戳，不改宿主策略缓存。文件写入失败保留页面结果并提示。回退 2.1 后旧版忽略这些文件。
+- 在行情与 P0 同步后，打开页面即可生成最新记录。无人打开页面时也可用以下命令，省略日期即按最新完整周运行。为避免定时补算无意共用个人数据，命令只读取市场数据。指定日期可重复传入。整周休市或滞后一周会提示人工核对。存档在 `data/research/weekly-desk/<交易日>/<摘要>.json`，只含该周及此前证据。存储介质故障后可从原始归档重算，若要留住修订前版本需单独备份该目录。
+- `changes.js` 在原发现页上方提供周度跟踪。 `watch-research.js` 只负责当前页面实例内的研究状态和手动导入导出，宿主登录态不提供用户隔离的扩展持久存储。研究清单与任务使用不同的文件契约。停用或刷新前先导出个人清单。
+
+```bash
+"$PY" -m examples.weekly_desk.archive data --as-of 2025-06-27 --as-of 2025-07-04
+"$PY" -m pytest -q examples/weekly_desk scripts/test_weekly_discovery_replay.py
+```
+
+[基线对照与逐周验证](../../docs/research/weekly-discovery-replay.md)使用当周股票池重算，未来标签仅用于离线验收。扩展可独立停用，在已安装扩展选择回退后重启。2.2 的本地存档无需迁移。
+
 ## 同步上游时检查什么
 
 | 接入点 | 本目录责任 | 升级检查 |
 | --- | --- | --- |
-| `extension.yaml`、`build.py` | Extension API v1 和 Page Pack v1。组合四个 JS 文件，唯一主路由为 `/weekly-desk` | 在临时数据目录安装、重启，确认配套页可用且没有同 ID 扩展。先核对兼容范围，再提升包版本 |
+| `extension.yaml`、`build.py` | Extension API v1 和 Page Pack v1。组合页面模块，唯一主路由为 `/weekly-desk` | 在临时数据目录安装、重启，确认配套页可用且没有同 ID 扩展。先核对兼容范围，再提升包版本 |
 | `backend/extension.py` | 通过 `ExtensionContext.data_dir` 只读日线分区、P0 对象和最新同花顺快照。扫描按列裁剪、按交易周聚合 | 先查分区路径和列名。日线需要 date、symbol、close、high、volume、raw_close，停牌末日不填价。P0 依赖 features、index_member_all 的两个分区。行情来源变动仅改读取函数 |
 | `hub.js`、`discovery.js` | 用 `extensionRequest` 获取周线，用 `screenerStrategies` 与 `screenerRunPreset` 运行同日股票日线策略 | 核对返回日期、行结构、用户参数和候选数量上限。引擎报错或日期不一致时取消交集，保留原候选。点击「按同日运行」可能更新宿主已有同日选股缓存 |
 | `weekly_desk.js` | `watchlistList`、`watchlistGroups`、分批日线、个股详情 `stock-preview.side-panels` 与 `openStockPreview` | 核对批量上限、日期窗口和插槽属性。只在批量接口不存在时退回单票读取。单票副面板单独按日期范围读取 |
@@ -32,6 +48,6 @@ node --test examples/weekly_desk/*.test.mjs
 
 2.1 增加[退出复核与重新入场观察](../../docs/research/weekly-risk.md)。风险函数位于 `backend/risk.py`，与独立账户回放共享。按需读取 `GET /api/extensions/research.weekly-desk/risk?symbol=001309.SZ`，可附加公开截面日期 `as_of`。接口最多取 156 个完整周和本周已收盘日，在每个加速日预计算后续路径至本次截面，供浏览器选择观察起点。该历史路径只用于展示，禁止将从未来收盘得到的日期或峰值写回加速周用于信号。触发日期和均线分别使用当时可见数据。批次日、成本、数量及模拟账户信息不传入该接口。持仓及行业视图共用 `risk.js`，一次只展开一只。
 
-缓存只保存市场截面。浏览器合并同一日期的进行中请求，后端按数据目录、确认周、P0 清单和行情文件版本合并并发计算，进程内最多保留四份序列化结果。文件大小或修改时间、清单变化会使旧键失效。计算期间源数据变化时拒绝发布该次结果。没有持久化副本、迁移脚本、增量调度或额外 OSS 上传。行情同步和恢复沿用宿主流程，恢复后重新扫描。保持 P0 按摘要寻址的对象不可变，更换版本时原子切换清单。
+缓存只保存市场截面。浏览器合并同一日期的进行中请求，后端按数据目录、确认周、P0 清单和行情文件版本合并并发计算，进程内最多保留四份序列化结果。文件大小或修改时间、清单变化会使旧键失效。计算期间源数据变化时拒绝发布该次结果。2.2 仅新增公开证据本地存档，不另行创建调度或上传 OSS。行情同步和恢复沿用宿主流程，恢复后重新扫描。保持 P0 按摘要寻址的对象不可变，更换版本时原子切换清单。
 
 发布前在宽屏和窄屏检查行业过滤、日期切换、策略失败、空持仓、数据不完整以及退出页面后清理。离线演示不能覆盖真实部署的登录状态、可选模块启停和数据同步进度。

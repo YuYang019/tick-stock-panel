@@ -119,6 +119,8 @@
 
 日 K、分钟 K、实时行情和除权因子可分别选择数据源。扩展表支持定时拉取、历史回补和 API 写入，字段可供信号、因子及回测使用。在「设置 → 导入与备份」安装数据源和页面插件，导入策略、信号、因子与图表指标。扩展页面可以和内置页面一起分组、排序。[数据源配置](./docs/configuration.md) · [扩展与导入](#extensions)
 
+[周线观察台 2.2](./docs/research/weekly-desk.md)是可独立安装的扩展。用周线发现行业与个股，持续复核同一批标的，导出金融 Agent 研究任务，结合自选与持仓检查风险。[构建扩展包](./examples/weekly_desk/README.md) · [历史验证](./docs/research/weekly-discovery-replay.md)
+
 ### 二次开发
 
 用 **Page Pack SDK** 开发自有页面，复用工作台的行情接口和公共个股详情，打包上传后刷新即可使用。源码扩展可注册路由和导航，在个股详情、自选页等已开放的插槽添加组件。后端支持注册独立接口、启动钩子和通知格式化器，也可以编写自定义仓位策略。[页面 SDK](./docs/page-sdk.md) · [二次开发指南](./docs/secondary-development.md)
