@@ -13,7 +13,7 @@ import numpy as np
 import polars as pl
 from fastapi import APIRouter, HTTPException, Response
 
-from . import phase, risk
+from . import market, phase, risk, swing
 
 EXTENSION_ID = "research.weekly-desk"
 EXTENSION_API_VERSION = 1
@@ -46,6 +46,20 @@ def setup(registrar):
             content,
             media_type="application/json",
             headers={"Cache-Control": "no-store"},
+        )
+
+    @router.get("/swing")
+    def weekly_selection(as_of: date | None = None):
+        if _context is None:
+            raise HTTPException(503, "观察台尚未启动")
+        try:
+            result = swing.read(Path(_context.data_dir), as_of)
+        except (OSError, ValueError, KeyError, pl.exceptions.PolarsError) as exc:
+            raise HTTPException(
+                422, "历史精选不可用，请核对历史行情和 P0 归档。"
+            ) from exc
+        return Response(
+            result, media_type="application/json", headers={"Cache-Control": "no-store"}
         )
 
     @router.get("/changes")
@@ -260,12 +274,17 @@ def rolling(a, n):
     return np.lib.stride_tricks.sliding_window_view(a, n, axis=0).mean(axis=-1)
 
 
+def above(value, reference):
+    """A few ULPs of moving-average noise do not constitute a breakout."""
+    return value > reference * (1 + 1e-12)
+
+
 def reclaim_signal(close, volume):
     m24 = rolling(close, 24)
     ratio = volume[-1] / volume[-11:-1].mean(axis=0)
     return (
-        (close[-1] > m24[-1])
-        & (close[-13:-1] < m24[-13:-1]).all(axis=0)
+        above(close[-1], m24[-1])
+        & above(m24[-13:-1], close[-13:-1]).all(axis=0)
         & (ratio >= 1.5)
         & np.isfinite(close[-14])
     )
@@ -287,7 +306,7 @@ def indicators(close, high, volume, raw):
             / (len(ordered) - 1)
         )
     vol = volume[-1] / volume[-11:-1].mean(axis=0)
-    rising = (m10[-1] > m20[-1]) & (m20[-1] > m20[-5])
+    rising = above(m10[-1], m20[-1]) & above(m20[-1], m20[-5])
     reclaim = reclaim_signal(close, volume)
     # The previous 12 weeks all closed below their means. Only week -13
     # can be another crossover inside the 13-week cooldown.
@@ -302,7 +321,7 @@ def indicators(close, high, volume, raw):
     twice = risk.below_twice(close, aligned10)
     setup = risk.return_setup(close, aligned10, risk.aligned_mean(close, 30))
     danger = accel & (c < close[-5:].mean(axis=0))
-    trend = (rps >= 90) & rising & (c > m10[-1]) & (c > high[-5:-1].max(axis=0))
+    trend = (rps >= 90) & rising & above(c, m10[-1]) & above(c, high[-5:-1].max(axis=0))
     pull = (rps >= 95) & rising & (c >= m10[-1]) & (c <= m10[-1] * 1.05)
     retry = (
         (m30[-1] > m30[-5])
@@ -563,6 +582,11 @@ def snapshot(data, as_of=None):
         )
     refs = (paths or [ths]) + [p for w in weeks for _, p in w]
     stamps = _stamp(refs)
+
+    def index_stamp():
+        return _stamp([p for p in market.index_paths(data, weeks) if p.is_file()])
+
+    index = index_stamp()
     enabled = phase_enabled()
 
     def compute():
@@ -575,14 +599,17 @@ def snapshot(data, as_of=None):
             last,
             days=[w[-1][0].isoformat() for w in weeks] if enabled else None,
         )
+        result["swing"] = swing.context(data, cut, weeks, paths, result)
         result["weeks"] = len(weeks)
         result["lag"] = (cut - last).days
-        if _stamp(refs) != stamps or manifest_stamp != (
-            _stamp([manifest]) if manifest.exists() else ()
+        if (
+            index != index_stamp()
+            or _stamp(refs) != stamps
+            or manifest_stamp != (_stamp([manifest]) if manifest.exists() else ())
         ):
             raise HTTPException(409, "行情或归档刚完成更新，请重新扫描。")
         return json.dumps(
             result, ensure_ascii=False, allow_nan=False, separators=(",", ":")
         ).encode()
 
-    return _singleflight((data, cut, enabled, manifest_stamp, stamps), compute)
+    return _singleflight((data, cut, enabled, manifest_stamp, stamps, index), compute)

@@ -2,8 +2,8 @@ format: tick-extension-package
 format_version: 1
 id: research.weekly-desk
 display_name: 周线观察台
-description: 周线阶段风险、双压力位验证、原名单对照、研究任务导出、策略交集和持仓风险复核
-version: 2.4.0
+description: 市场环境与每周研究名单、行业与标的发现、人工复核、公开研究导出和持仓风险
+version: 2.5.0
 extension_api_version: 1
 backend: backend.extension
 frontend: frontend/extension.mjs

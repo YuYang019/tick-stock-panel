@@ -11,10 +11,24 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.4.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.5.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
+```
+
+## 2.5 发现、决策与复核
+
+- 继续用原路由 `/weekly-desk`。新增内容均在独立扩展中。公开数据读接口保留原字段，发现页先加载榜单与大盘，再异步载入精选和原有轮动交集。曾经的研究包和演示页缺少新字段时仍能阅读原名单。
+- `GET /api/extensions/research.weekly-desk/discover` 的 `swing` 只提供同周大盘、基础数据状态、收复代码和关联标识。`GET /api/extensions/research.weekly-desk/swing` 提供趋势与收复、两种前三、去重三十只、行业组、提醒历史与排序原因。都可使用 `?as_of=YYYY-MM-DD`，按中国时间最后完成周取数。用 `day` 和 `source_id` 验证两份结果一致。原 `changes` 中的 `lead.stocks.items` 仅在同周加入。保持原扩展访问边界，不增加公开 MCP 工具。
+- `backend/swing.py` 在历史时点的有效成分里计算。每 52 个信号周配 48 周预热，缓存 24 块紧凑记录，输入按分区时间、大小及 P0 内容寻址对象识别。缺少历史市值、周末状态或复权日线时不能用当前股票池代替。进程首次扫描十年历史需要较长时间，原榜单可先操作。
+- `decisions.js` 保存当前页面内存中的人工选择。导出私人决策和交给金融 Agent 的公开研究任务使用独立文件与字段。持仓仅在该标签打开时加载，回撤锁定标志按账户保留至观察台卸载。
+- [完整口径、历史检查与复核说明](../../docs/research/weekly-swing.md)。周末同步日线、指数与 P0 后，可以在原定时归档命令增加 `--swing`。不加该参数仍按旧流程运行。
+
+```bash
+"$PY" -m examples.weekly_desk.archive data --swing --as-of 2025-06-20
+"$PY" scripts/weekly_swing_review.py data /tmp/weekly-review --as-of 2026-12-11
+"$PY" -m pytest -q examples/weekly_desk scripts/test_weekly_swing_review.py
 ```
 
 ## 2.4 阶段证据和原名单复核

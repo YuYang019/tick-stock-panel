@@ -39,7 +39,7 @@ def test_weekly_desk_public_contract(monkeypatch, tmp_path):
             return response.json()["paths"]
 
     public = asyncio.run(contract())
-    for endpoint in ("discover", "changes", "risk"):
+    for endpoint in ("discover", "changes", "risk", "swing"):
         path = f"/api/extensions/{extension.EXTENSION_ID}/{endpoint}"
         assert "get" in app.openapi()["paths"][path]
         assert not required_scope("GET", path)

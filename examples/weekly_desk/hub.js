@@ -28,7 +28,7 @@ function mountHub(el,ctx){
     try{return await promise}finally{inflight.delete(key)}
   }
   const research=createResearch(ctx,getSnapshot)
-  const tools={getSnapshot,demo:ctx.demo,research}
+  const tools={getSnapshot,demo:ctx.demo,research,holdingLocks:new Set(),openHoldings:()=>open('book')}
   function mountWatch(el,ctx,tools){
     const events=document.createElement('div')
     const watchlist=document.createElement('div')

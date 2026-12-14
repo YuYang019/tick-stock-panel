@@ -112,6 +112,7 @@ function mountDiscovery(el,ctx,tools) {
     <div class="fields">${demo?'<select id="when" aria-label="历史截面">'+ctx.dates.map(d=>'<option>'+esc(d)+'</option>').join('')+'</select>':'<input id="when" type="date" aria-label="回看至" max="'+cutoff()+'" value="'+cutoff()+'">'}<button id="scan">重新扫描</button><button id="jumpBoard" disabled>全市场榜单 ↓</button></div></div>
   <div id="status" role="status"></div>
   <div id="content" hidden>
+    <section id="swing"></section>
     <section id="changes"></section>
     <h2 id="fullBoard" tabindex="-1">全市场榜单</h2>
     <div class="routes" id="routes"></div>
@@ -141,9 +142,35 @@ function mountDiscovery(el,ctx,tools) {
     <div class="body"><div><div id="counter" class="muted"></div><div id="bands"></div></div><section class="card" id="names"></section></div>
     <details><summary>筛选口径与数据限制</summary><p>各行业以当日股票池内全部成分为分母，集中触发须同时满足所选家数和占比，默认至少 3 只且占比至少 25%。一级到三级为不同分组，未分类不参加集中判断。行业涨幅为有效成分的中位数，十周线上占比仅计有完整均线者。RPS 是全市场 13 周涨幅百分位，数值不代表上涨概率。搜索和策略交集只缩小候选名单，不重算行业比例。各路线可能重叠。前期涨幅从此前 26 周内最高盘中价之前的最低周收算起。高波动指当周同一信号池中近 13 周周收益标准差分位高于 75%，按前期位置可判者计算，至少 4 只。阶段筛选保留未知项，不改变行业分母和原始名单。日线运行使用宿主保存的参数及返回条数上限。周线信号仅供复盘。</p></details>
   </div>`
+  const pane=mountSwing($('swing'),ctx,tools)
+  let leadItems
   const changes=demo?null:mountChanges($('changes'),ctx,tools,c=>{
     $('cycleReview').innerHTML=cycleReview(c,snapshot?.day)
+  },(day,items)=>{
+    if(snapshot?.day!==day)return
+    leadItems=items
+    pane.lead(day,items)
   })
+  async function loadSwing(data,asOf,token){
+    const base=data.swing
+    if(demo||!base?.ready){
+      pane.load(data)
+      if(demo)pane.lead(data.day,null)
+      return
+    }
+    const market=base.market?.day===data.day?swingStates[base.market.state]:null
+    $('swing').textContent=(market?market.join(' · ')+'。':'')+'正在复核历次入选与本周重点，原榜单可先使用…'
+    try{
+      const result=await ctx.api.extensionRequest('research.weekly-desk',
+        'swing'+(asOf?'?as_of='+encodeURIComponent(asOf):''),{timeoutMs:90000})
+      if(token!==generation)return
+      if(result.day!==data.day||!base.source_id||result.source_id!==base.source_id)throw Error('观察数据已更新，请重新扫描。')
+      pane.load({...data,swing:result})
+      if(leadItems!==undefined)pane.lead(data.day,leadItems)
+    }catch(err){
+      if(token===generation)$('swing').textContent='历史精选暂不可用。'+err.message+' 可继续查看原榜单。'
+    }
+  }
   let generation=0,revision=0,snapshot=null,route='trend',chosen='',match=null,plans=[],stockOrder='rps'
   let releaseRisk=null,scanDay
   function passed(s) {return !match||match.has(s.symbol)}
@@ -245,6 +272,8 @@ function mountDiscovery(el,ctx,tools) {
     const token=++generation
     revision++
     snapshot=null
+    leadItems=undefined
+    pane.clear()
     changes?.clear()
     $('cycleReview').replaceChildren()
     plans=[]
@@ -267,6 +296,7 @@ function mountDiscovery(el,ctx,tools) {
       $('status').textContent=data.day+' 收盘　·　'+data.source+'　·　13 周有效 '+data.valid+' / '+data.total+' 只　·　市场 13 周中位涨幅 '+pct(data.median)+(data.lag>=7?'　⚠ 数据滞后，请核对同步状态。':'')+(data.weeks<49?'　历史不足，无法排除重复反转。':'')
       $('content').hidden=false
       $('jumpBoard').disabled=false
+      loadSwing(data,requestDay,token)
       changes?.load(requestDay,data.day)
       $('strategy').value=''
       resetMatch()
@@ -316,5 +346,5 @@ function mountDiscovery(el,ctx,tools) {
   for(const key of ['level','order','repeat','skipRun','skipVol','cluster','minimum','percentage'])$(key).onchange=()=>{chosen='';render()}
   $('search').oninput=()=>{chosen='';render()}
   load()
-  return ()=>{generation++;revision++;changes?.dispose();releaseRisk?.();box.remove()}
+  return ()=>{generation++;revision++;pane.dispose();changes?.dispose();releaseRisk?.();box.remove()}
 }

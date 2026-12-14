@@ -92,7 +92,7 @@ function showHandoff(slot,task,text,title,file){
   }
   slot.scrollIntoView({block:'nearest'})
 }
-function mountChanges(el,ctx,tools,onCycle) {
+function mountChanges(el,ctx,tools,onCycle,onLead) {
   const find=id=>el.querySelector('#'+id)
   const percent=(x,k=1)=>Number.isFinite(x)?(100*x).toFixed(k)+'%':'—'
   const tag=(s)=>s.outside?'已出池':s.suspended?'停牌':s.missing?'缺数据':s.lost?'已失守':s.above?(s.repaired?'已收回':'线上'):'待确认'
@@ -232,8 +232,10 @@ function mountChanges(el,ctx,tools,onCycle) {
         checkReport(data,day)
         report=data;mode='fresh';expand=false;reset();render()
         onCycle?.(data.cycle_v1?.quarter)
+        const stocks=data.lead?.stocks
+        onLead?.(day,stocks?.day===day&&Array.isArray(stocks.items)?stocks.items.map(({symbol,name},i)=>({symbol,name,rank:i+1})):null)
       }catch(err){
-        if(token===here){report=null;el.textContent='跟踪暂不可用。'+err.message+' 可继续查看下方榜单。'}
+        if(token===here){onLead?.(day,null);report=null;el.textContent='跟踪暂不可用。'+err.message+' 可继续查看下方榜单。'}
       }
     },
     dispose(){stopLead?.();token++;off();report=task=null}

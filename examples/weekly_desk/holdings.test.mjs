@@ -9,15 +9,63 @@ const sources = await Promise.all(['weekly_desk', 'phase', 'holdings'].map(
 const code = sources.join('\n') + [
   '\nclass Option {}',
   'function mountRiskReview(panel,ctx,fields) { return ctx.review(panel,fields) }',
-  'export {holdingWeek,mountHoldings}'
+  'export {holdingWeek,holdingBudget,mountHoldings}'
 ].join('\n')
-const { holdingWeek, mountHoldings } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+const { holdingWeek, holdingBudget, mountHoldings } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
 
 const quote = {
   symbol:'A',name:'甲',l1_name:'行业',raw_close:10,close:8,m5:9.2,m10:9,m30:8.5,
   prev_close:10,prev_m10:11,twice:true,danger:true,accelerated:false,return_watch:false
 }
 const labels = q => holdingWeek(q).tags.map(([, label]) => label)
+const day='2025-06-27'
+const market={day,state:'up',close:105,ma10:102,ma20:100,ma20_prev:98,return4:.03,volume_ratio:1}
+const board={day,ready:true,market}
+const budget=overrides=>holdingBudget({
+  day,swing:board,count:1,cap:2,assets:80000,peak:100000,cash:40000,verified:true,...overrides
+})
+
+test('account limits and drawdown checks have exact boundaries and cannot be cleared by a stronger market',()=>{
+  const base=budget()
+  assert.equal(base.target,16000)
+  assert.equal(base.free,1)
+  assert.ok(base.review && !base.trial)
+  assert.equal(budget({count:2}).review,false)
+  assert.equal(budget({count:2,cap:3}).review,true)
+  assert.equal(budget({count:3,cap:3}).review,false)
+  assert.equal(budget({cap:99}).limit,2)
+  assert.equal(budget({assets:70000.01}).review,true)
+  assert.equal(budget({assets:70000}).review,false)
+  assert.equal(budget({assets:60000.01}).lock,false)
+  assert.equal(budget({assets:60000}).lock,true)
+  assert.equal(budget({locked:true}).review,false)
+  assert.equal(budget({locked:true,peak:null}).lock,true)
+  for (const values of [{peak:null},{peak:70000},{assets:0},{cash:NaN},{cash:15000},{verified:false},{problem:'持仓待核'}]) {
+    assert.equal(budget(values).review,false)
+  }
+})
+
+test('missing or mismatched evidence, dry markets and non-empty transition portfolios cannot qualify',()=>{
+  for (const swing of [null,{market},{...board,ready:false},{...board,day:'2025-06-20'}]) {
+    assert.equal(budget({swing}).review,false)
+  }
+  for (const m of [undefined,null,{...market,day:'2025-06-20'},{...market,ma20_prev:null},{...market,return4:null},
+    ...['dry','side','down','missing','future'].map(state=>({...market,state}))]) {
+    const v=budget({swing:{...board,market:m}})
+    assert.ok(!v.review && !v.trial)
+  }
+  const swing={...board,market:{...market,state:'transition'},reversal:['000811.SZ']}
+  const empty=budget({swing,count:0})
+  assert.ok(empty.trial && !empty.review)
+  assert.equal(budget({swing,count:1}).trial,false)
+  assert.equal(budget({swing,count:0,locked:true}).trial,false)
+  assert.equal(budget({swing,count:0,verified:false}).trial,false)
+  assert.equal(budget({swing:{...swing,ready:false},count:0}).trial,false)
+  assert.equal(budget({swing:{...swing,day:'2025-06-20'},count:0}).trial,false)
+  for (const reversal of [undefined,[],[''],[null]]) {
+    assert.equal(budget({swing:{...swing,reversal},count:0}).trial,false)
+  }
+})
 
 test('each weekly close is compared with its own average, equality ends a break', () => {
   assert.deepEqual(labels(quote), ['连续两周低于十周线','跌破三十周线','加速后转弱'])
@@ -58,7 +106,7 @@ test('an acceleration warning remains visible if the five-week evidence is missi
 })
 
 // Only the controls touched by the view. No DOM package or real account.
-async function mounted(stock=quote) {
+async function mounted(stock=quote,options={}) {
   const nodes = new Map()
   function querySelector(key) {
     if (!nodes.has(key)) nodes.set(key, {value:'',options:[],add(){},replaceChildren(){}})
@@ -79,9 +127,9 @@ async function mounted(stock=quote) {
   const ctx = {
     api:{
       paperAccounts:async()=>({accounts:[{id:'demo'}]}),
-      paperOverview:async()=>({account_id:'demo',total:20000,cash:15000,
-        holdings:[{symbol:'A',qty:400,market_value:5000,avg_cost:8,buy_date:'2025-01-03'}]}),
-      lotsList:async()=>({lots})
+      paperOverview:options.paperOverview|| (async()=>({account_id:'demo',total:20000,cash:15000,
+        holdings:[{symbol:'A',qty:400,market_value:5000,avg_cost:8,buy_date:'2025-01-03'}]})),
+      lotsList:async()=>({lots:options.lots??lots})
     },
     review(panel,fields) {
       events.push(fields)
@@ -89,12 +137,96 @@ async function mounted(stock=quote) {
     }
   }
   const el = {querySelector,replaceChildren(){}}
-  const getSnapshot = async()=>({day:'2025-06-27',stocks:[stock,{...quote,symbol:'B',name:'乙',close:null}]})
-  const unmount = mountHoldings(el,ctx,{getSnapshot})
+  const getSnapshot = async(...args)=>{
+    assert.deepEqual(args,[])
+    return {day,swing:options.swing,stocks:[stock,{...quote,symbol:'B',name:'乙',close:null}]}
+  }
+  const unmount = mountHoldings(el,ctx,{getSnapshot,holdingLocks:options.locks})
   await new Promise(resolve=>setImmediate(resolve))
   const click = i => node('lines').onclick({target:buttons[i]})
   return {events,node,buttons,click,unmount}
 }
+
+function confirmBudget(node,assets,peak) {
+  if (assets!=null) node('budget-assets').value=String(assets)
+  node('budget-peak').value=String(peak)
+  node('budget-peak').oninput()
+  node('budget-verified').checked=true
+  node('budget-verified').onchange()
+  return node('budget-status').innerHTML
+}
+
+test('budget is separate from open reviews and stress tests; lots of one stock use just one slot',async()=>{
+  const lots=[100,300].map(qty=>({symbol:'A',qty,buy_date:day,cost_price:8}))
+  const {node,click,events,unmount}=await mounted(quote,{lots,swing:board})
+  assert.match(node('budget-status').innerHTML,/暂停新增/)
+  const impact=node('impact').textContent
+  click(0)
+  const html=confirmBudget(node,16000,20000)
+  assert.match(html,/仅复核趋势候选/)
+  assert.match(html,/1 \/ 2 只/)
+  assert.match(html,/3,200.00/)
+  assert.match(html,/甲 25\.0%（\+5\.0 个百分点）/)
+  node('budget-limit').value='3'
+  node('budget-limit').onchange()
+  assert.match(node('budget-status').innerHTML,/空位 2 只/)
+  node('budget-assets').oninput()
+  assert.match(node('budget-status').innerHTML,/暂停新增/)
+  assert.equal(node('impact').textContent,impact)
+  assert.equal(events.length,1)
+  unmount()
+  assert.equal(events[1],'close A')
+})
+
+test('a 40% lock survives editing, refresh, and remount on the same page but cannot cross account boundaries',async()=>{
+  const locks=new Set()
+  const options={locks,lots:[],swing:board,paperOverview:async()=>({
+    initialized:true,account_id:'demo',status:'active',estimating:false,cash:20000,total:20000,holdings:[]
+  })}
+  const {node,unmount}=await mounted(quote,options)
+  assert.match(confirmBudget(node,14000,20000),/达到 30%/)
+  assert.equal(locks.size,0)
+  assert.match(confirmBudget(node,12000,20000),/风险锁定/)
+  assert.match(confirmBudget(node,20000,20000),/风险锁定/)
+  assert.deepEqual([...locks],['lots'])
+  await node('reload').onclick()
+  assert.equal(node('budget-assets').value,'')
+  assert.match(node('budget-status').innerHTML,/风险锁定/)
+  node('book').value='demo'
+  await node('book').onchange()
+  assert.equal(node('budget-peak').value,'')
+  assert.match(confirmBudget(node,null,20000),/仅复核趋势候选/)
+  unmount()
+  const again=await mounted(quote,options)
+  assert.match(again.node('budget-status').innerHTML,/风险锁定/)
+  again.unmount()
+})
+
+test('transition only displays a 10% simulation with a verified empty account and confirmed reversal',async()=>{
+  const swing={...board,market:{...market,state:'transition'},reversal:['000811.SZ']}
+  const {node,unmount}=await mounted(quote,{lots:[],swing})
+  assert.doesNotMatch(node('budget-status').innerHTML,/10%/)
+  assert.match(confirmBudget(node,10000,11000),/仅模拟 1 只，10% 参考金额 1,000.00 元/)
+  unmount()
+  const partial=await mounted(quote,{lots:[{symbol:'A',qty:1,buy_date:'2025-07-01'}],swing})
+  assert.doesNotMatch(confirmBudget(partial.node,10000,11000),/10%/)
+  partial.unmount()
+})
+
+test('paper balances must reconcile to same-week unadjusted prices, with no live or frozen account pass',async()=>{
+  const paper={initialized:true,account_id:'demo',status:'active',estimating:false,total:20000,cash:16000,
+    holdings:[{symbol:'A',qty:400,market_value:4000,avg_cost:8}]}
+  for(const extra of [{},{estimating:true},{status:'frozen'},{cash:16001},
+    {total:21000,holdings:[{symbol:'A',qty:400,market_value:5000,avg_cost:8}]}]){
+    const {node,unmount}=await mounted(quote,{swing:board,paperOverview:async()=>({...paper,...extra})})
+    node('book').value='demo'
+    await node('book').onchange()
+    const html=confirmBudget(node,null,22000)
+    assert.equal(html.includes('仅复核趋势候选'),Object.keys(extra).length===0)
+    assert.match(node('lines').innerHTML,/data-risk-symbol="A"/)
+    unmount()
+  }
+})
 
 test('several risk flags and two lots count once, and opening another review cleans up the first', async () => {
   const {events,node,buttons,click,unmount} = await mounted()
