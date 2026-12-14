@@ -262,6 +262,8 @@ def load_benchmark(data_dir: Path | None = None, symbol: str = BENCHMARK_SYMBOL)
     """指数日K close (kline_index_enriched); 缺失返回 None (excess/rs_line 全 null)。"""
     root = _resolve_dir(data_dir)
     base = root / "kline_index_enriched"
+    # 中证全指在不同日 K 来源中的代码不同。同日优先使用原代码。
+    symbols = (symbol, "000985.CSI") if symbol == "000985.SH" else (symbol,)
     parts = sorted(base.glob("date=*/part.parquet")) if base.exists() else []
     # 签名: 分区数 + 首尾分区 stat (全量 stat 数千分区过慢; 中间分区重写由 generation 链路覆盖)
     signature = (len(parts), _stat_sig(parts[:1] + parts[-1:]), symbol)
@@ -274,14 +276,24 @@ def load_benchmark(data_dir: Path | None = None, symbol: str = BENCHMARK_SYMBOL)
 
             frame = (
                 scan_enriched_parquet(str(base / "**" / "*.parquet"))
-                .filter(pl.col("symbol") == symbol)
-                .select(pl.col("date").cast(pl.Date), pl.col("close").cast(pl.Float64).alias("bench_close"))
+                .filter(pl.col("symbol").is_in(symbols))
+                .select(
+                    pl.col("date").cast(pl.Date),
+                    pl.col("close").cast(pl.Float64).alias("bench_close"),
+                    (pl.col("symbol") == symbol).alias("_preferred"),
+                )
                 .collect()
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("RPS: 基准 %s 读取失败: %s", symbol, exc)
             return None
-        frame = frame.filter(pl.col("bench_close") > 0).unique(subset=["date"], keep="last").sort("date")
+        frame = (
+            frame.filter(pl.col("bench_close").is_finite() & (pl.col("bench_close") > 0))
+            .sort("_preferred", maintain_order=True)
+            .unique(subset=["date"], keep="last")
+            .drop("_preferred")
+            .sort("date")
+        )
         return frame if not frame.is_empty() else None
 
     return _cached(f"benchmark:{symbol}", root, signature, _load)

@@ -360,3 +360,16 @@ def test_rps_20_delta_5_registered_with_warmup():
     spec = get_factor("rps_20_delta_5")
     assert spec is not None and spec.group == "相对强度" and spec.warmup_bars == 26
     assert "rps_20_delta_5" in rs.CROSS_SECTION_FACTOR_IDS
+
+
+def test_benchmark_vendor_alias_with_primary_precedence(tmp_path):
+    base = tmp_path / "kline_index_enriched" / "date=2025-01-01"
+    base.mkdir(parents=True)
+    pl.DataFrame({
+        "symbol": ["000985.CSI", "000985.CSI", "000985.SH", "000985.SZ"],
+        "date": [DAY0, DAY0 + timedelta(days=1), DAY0 + timedelta(days=1), DAY0 + timedelta(days=2)],
+        "close": [100.0, 101.0, 102.0, 103.0],
+    }).write_parquet(base / "part.parquet")
+    assert rs.load_benchmark(tmp_path).rows() == [(DAY0, 100.0), (DAY0 + timedelta(days=1), 102.0)]
+    assert rs.load_benchmark(tmp_path, "000985.CSI")["bench_close"].to_list() == [100.0, 101.0]
+    assert rs.load_benchmark(tmp_path, "000300.SH") is None
