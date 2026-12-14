@@ -8,6 +8,7 @@ function holdingWeek(q) {
   const prior=valid(q?.prev_close) && valid(q.prev_m10)
   const below=ten && q.close<q.m10
   const wasBelow=prior && q.prev_close<q.prev_m10
+  const confirmed=below && wasBelow && q.twice===true
   const longBreak=thirty && q.close<q.m30
   const danger=current && q.danger===true
   const risk=below || longBreak || danger
@@ -17,7 +18,6 @@ function holdingWeek(q) {
     && typeof q.accelerated==='boolean' && typeof q.return_watch==='boolean'
   const tags=[]
   if (below) {
-    const confirmed=wasBelow && q.twice===true
     const first=prior && !wasBelow && q.twice===false
     tags.push(['risk',confirmed?'连续两周低于十周线':first?'首次跌破十周线':'低于十周线'])
   }
@@ -29,7 +29,7 @@ function holdingWeek(q) {
   if (current && q.return_watch===true) tags.push(['soft','破位后收复 · 观察'])
   else if (current && q.retry===true) tags.push(['soft','收复四周收盘高点'])
   if (!tags.length) tags.push(['soft','十周线和三十周线之上或持平'])
-  return {risk, known, complete, tags}
+  return {risk, confirmed, known, complete, tags}
 }
 
 // Account-level review only. Market data never supplies a personal high-water
@@ -78,48 +78,110 @@ function mountHoldings(el, ctx, tools) {
   const locks=tools.holdingLocks || new Set()
   el.innerHTML = `
     <style>
-      .wd-book {container-type:inline-size; font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
-      .wd-book a {color:var(--brand); text-underline-offset:3px}
-      .wd-book .card {margin:12px 0}
-      .wd-book .metrics {margin:10px 0}
-      .wd-book .metrics div {min-width:0}
-      .wd-book .metrics b {display:block}
-      .wd-book .metrics small {font-size:12px}
-      .wd-book .wd-budget input[type=text] {max-width:100%; width:145px}
-      .wd-book .wd-budget label {font-size:13px; overflow-wrap:anywhere}
-      .wd-book .wd-budget .bar {margin:8px 0}
-      .wd-book .wd-budget [data-budget-status] {margin-top:10px}
-      .wd-line {display:grid; grid-template-columns:1.4fr 1fr 1fr auto; gap:8px 16px; align-items:center;
-        text-align:right; padding:13px 0; border-top:1px solid var(--line)}
-      .wd-line [data-holding] {padding:0; border:none; text-align:left; justify-self:start}
-      .wd-line [data-holding]:disabled {cursor:default; opacity:1}
-      .wd-line [data-risk-symbol] {justify-self:end; font-size:13px; color:var(--brand)}
-      .wd-line [data-risk-symbol]::after {content:' ＋'}
-      .wd-line [aria-expanded=true]::after {content:' −'}
-      .wd-line .wd-checks {grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; text-align:left}
-      .wd-line > div {min-width:0}
-      .wd-strip {height:6px; background:var(--line); border-radius:5px; margin:6px 0 0; overflow:hidden}
-      .wd-scenarios{display:grid;gap:6px;margin:10px 0}
-      .wd-scenarios>div{display:grid;grid-template-columns:50px 1fr minmax(118px,auto);align-items:center;gap:10px;font-size:13px;text-align:right;color:var(--muted)}
-      .wd-scenarios>div.on{color:var(--caution);font-weight:600}
-      .wd-scenarios .wd-strip{margin:0}.wd-scenarios .on i{background:var(--caution)}
-      .wd-strip i {display:block; height:100%; background:var(--brand)}
-      .wd-book .row {border:none; padding:4px 0}
-      .wd-book .wd-sector {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 24px}
-      @container(max-width:680px){
-        .wd-line {grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px}
-        .wd-line > :nth-child(odd) {text-align:left}
-        .wd-book .wd-sector {grid-template-columns:1fr}
+      .wd-book {
+        --line:var(--bd,light-dark(#dce3ea,#2b313c));--wash:var(--bg,light-dark(white,#15191f));
+        --subtle:var(--lift,light-dark(#f1f5f8,#1c222c));--muted:var(--dim,light-dark(#516171,#a0adbe));
+        --brand:var(--teal,light-dark(#087065,#58ded1));--caution:var(--amber,light-dark(#895106,#f3bf70));
+        --warm:light-dark(#fff5df,#30271f);
+        container-type:inline-size;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.6
+      }
+      .wd-book small {font-size:12px;color:var(--muted);display:block}
+      .wd-book h3 {font-size:16px;margin:0}
+      .wd-book a,.wd-book [data-inspect] {color:var(--brand);font-size:13px;text-decoration:none}
+      .wd-book a:hover {text-decoration:underline}
+      .wd-book :where(input:not([type=checkbox]),button,select) {
+        background:var(--wash);border:1px solid var(--line);border-radius:7px;padding:6px 10px;
+        font-size:13px;min-height:34px;min-width:0;max-width:100%;color:inherit
+      }
+      .wd-book [data-inspect],.wd-book [data-holding] {
+        background:transparent;margin:0;padding:0;border:0;min-height:unset;text-align:start;white-space:normal
+      }
+      .wd-book [data-holding] {font-size:17px;font-weight:600}
+      .wd-book [data-holding]:disabled {cursor:default;opacity:1}
+      .wd-book [data-inspect],.wd-book button:enabled:hover,.wd-book summary:hover {color:var(--brand)}
+      .wd-book [data-risk-symbol]::after {content:' ＋'}
+      .wd-book [data-risk-symbol][aria-expanded=true]::after {content:' −'}
+      .wd-book .wb-flex,.wd-book .wb-head,.wd-book .head {
+        display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px
+      }
+      .wd-book .wb-head,.wd-book .head {justify-content:space-between}
+      .wd-book .wb-head,.wd-book .wb-group {margin:14px 0 10px}
+      .wd-book .wb-panel>.wb-head:first-child {margin-top:0}
+      .wd-book .head {position:static;background:transparent;border-bottom:0;margin-bottom:10px}
+      .wd-book .wb-panel,.wd-book .card {
+        background:var(--wash);border:1px solid var(--line);border-radius:12px;padding:16px 19px;
+        text-align:left;white-space:normal;cursor:auto;min-width:0
+      }
+      .wd-book details.wb-panel+.wb-panel {margin-top:12px}
+      .wd-book .metrics,.wd-book .wb-pairs {
+        display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;
+        margin:12px 0;padding:0;border:0
+      }
+      .wd-book .metrics > div+div {border-left:1px solid var(--line);padding-left:14px}
+      .wd-book .metrics b {font-size:20px;display:block}
+      .wd-book .wb-pairs {grid-template-columns:repeat(2,minmax(0,1fr));column-gap:22px}
+      .wd-book .wb-pairs > div {display:flex;justify-content:space-between;gap:6px;align-items:center;font-size:13px}
+      .wd-book .wb-pairs b {font-weight:500}
+      .wd-book .wd-budget input[type=text] {width:130px}
+      .wd-book .wd-budget label {font-size:13px}
+      .wd-book [data-budget-verified] {accent-color:var(--brand);vertical-align:middle}
+      .wd-book .wb-hint {border-radius:8px;padding:10px 13px;background:var(--subtle);font-size:13px}
+      .wd-book .wb-alert {background:var(--warm);color:var(--caution)}
+      .wd-book .wb-gauge {height:7px;margin:13px 0 32px;background:var(--line);position:relative;border-radius:4px}
+      .wd-book .wb-gauge i {height:100%;display:block;background:var(--brand);border-radius:4px}
+      .wd-book .wb-gauge i::after {
+        content:"";display:block;float:right;width:12px;height:12px;border-radius:50%;
+        background:var(--brand);border:2px solid var(--wash);transform:translate(50%,-2px);box-sizing:border-box
+      }
+      .wd-book .wb-gauge span {position:absolute;top:-4px;height:15px;border-left:2px solid var(--caution)}
+      .wd-book .wb-gauge small {position:absolute;top:14px;white-space:nowrap;transform:translateX(-50%)}
+      .wd-book .wb-key {font-size:13px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 8px}
+      .wd-book .wb-key b {color:var(--caution)}
+      .wd-book summary {cursor:pointer;line-height:1.8;font-size:13px}
+      .wd-book details[open] > summary {margin-bottom:8px}
+      .wd-book details summary::marker {color:var(--brand)}
+      .wd-book .wb-line {border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+      .wd-book [data-lines],.wd-book .wd-sector,.wd-book .wb-totals {
+        display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start
+      }
+      .wd-book .wb-totals {align-items:center;gap:12px 26px;margin-bottom:8px}
+      .wd-book .wb-holding:has([data-risk-symbol][aria-expanded=true]) {grid-column:1/-1}
+      .wd-book .wb-quote {font-size:22px;line-height:1.3}
+      .wd-book .wb-gain {color:var(--red,light-dark(#bd3038,#ff767c))}
+      .wd-book .wb-loss {color:var(--green,light-dark(#007352,#48cd9e))}
+      .wd-book .sw-spark {width:110px;height:46px;color:var(--brand)}
+      .wd-book .plot.mini {width:min(180px,54%);height:56px;margin:0}
+      .wd-book .tag {display:inline-block;border-radius:5px;padding:3px 7px;font-size:12px;background:var(--subtle)}
+      .wd-book .tag.risk,.wd-book .tag.hot {color:var(--caution);background:var(--warm)}
+      .wd-book .tag.up {color:var(--brand)}
+      .wd-book .wd-strip {height:6px;background:var(--line);border-radius:5px;margin:6px 0 0;overflow:hidden}
+      .wd-book .wd-scenarios {display:grid;gap:6px;margin:10px 0}
+      .wd-book .wd-scenarios>div {display:grid;grid-template-columns:50px 1fr minmax(118px,auto);align-items:center;gap:10px;font-size:13px;text-align:right;color:var(--muted)}
+      .wd-book .wd-scenarios>div.on {color:var(--caution);font-weight:600}
+      .wd-book .wd-scenarios .wd-strip {margin:0}
+      .wd-book .wd-scenarios .on i {background:var(--caution)}
+      .wd-book .wd-strip i {display:block;height:100%;background:var(--brand)}
+      @container(max-width:800px){
+        .wd-book [data-lines],.wd-book .wd-sector,.wd-book .wb-totals {grid-template-columns:1fr}
         .wd-book .metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+        .wd-book .metrics > div:nth-child(odd) {border:0;padding-left:0}
         .wd-book .metrics b {font-size:16px}
+      }
+      @container(max-width:480px){
+        .wd-book .wb-panel,.wd-book .card {padding:12px}
+        .wd-book .wb-pairs {column-gap:12px}
+        .wd-book .wb-pairs > div {flex-wrap:wrap;gap:2px}
+        .wd-book .wb-gauge small {font-size:11px}
+        .wd-book .wb-gauge span:first-of-type small {transform:translateX(-85%)}
+        .wd-book .wb-gauge span:last-of-type small {transform:translateX(-40%)}
       }
     </style>
     <section class="wd-book">
-      <div class="head">
-        <div class="bar"><label>来源 <select data-book><option value="">持仓提醒 · 登记批次</option></select></label>
+      <div class="wb-head">
+        <div class="wb-flex"><label>来源 <select data-book><option value="">持仓提醒 · 登记批次</option></select></label>
           <button data-reload>刷新</button>${demo ? '<span class="tag hot">虚构持仓示例</span>' : '<a href="/lots">持仓提醒 ↗</a><a href="/paper">模拟盘 ↗</a>'}
         </div>
-        <small>只读复盘 · 不会下单</small>
+        <small>账户只读 · 不会下单</small>
       </div>
       <small role="status" data-status></small>
       <div data-budget></div>
@@ -136,6 +198,8 @@ function mountHoldings(el, ctx, tools) {
   const sum = rows => rows.reduce((v,r)=>v+r.value, 0)
   const metric = (label, value, note) => `<div><small>${label}</small><b>${value}</b><small>${note}</small></div>`
   const preview = ctx.ui?.openStockPreview
+  let currentAssets=NaN, showWeights=()=>{}
+  let releaseCharts
   let generation = 0, disposed = false, shock = 10, active = null
 
   function closeReview() {
@@ -176,18 +240,23 @@ function mountHoldings(el, ctx, tools) {
     const problem=!paperMatch?'模拟盘状态、现金或同周收盘估值未核实':
       incomplete||rows.some(r=>!r.complete || !positive(r.value))?'持仓日期、价格或周线依据不全':''
     const entry='type="text" inputmode="decimal" autocomplete="off" placeholder="待核对"'
-    budget.innerHTML=`<section class="card wd-budget">
-      <div class="head"><h3>新增仓位复核 · ${day}</h3>
-        <label>持仓上限 <select data-budget-limit><option value="2">2 只</option><option value="3">3 只对照</option></select></label>
+    budget.innerHTML=`<section class="wd-budget">
+      <div class="wb-panel">
+        <div class="wb-head"><div class="wb-flex"><h3>账户概况</h3><small>周线截至 ${day}</small></div>
+          <label>持仓上限 <select data-budget-limit><option value="2">2 只</option><option value="3">3 只</option></select></label>
+        </div>
+        <div class="wb-flex">
+          ${paper?'':'<label>含现金总资产 / 元 <input data-budget-assets '+entry+'></label>'}
+          <label>历史净值高点 / 元 <input data-budget-peak ${entry}></label>
+          <label><input type="checkbox" data-budget-verified autocomplete="off"> 已核对全部持仓与同口径净值，已调整出入金</label>
+        </div>
+        <div data-budget-status role="status"></div>
+        <details>
+          <summary>仓位与净值口径</summary>
+          <small>回撤 30% 暂停新增，40% 锁定本账户至离开观察台。该提示无法保证实际亏损上限。切换来源或刷新后需重新核对，输入仅留在本页。</small>
+          <small>20% 是总资产中的单股参考目标，实际仓位可随价格漂移。个股还需核对涨幅、可用现金和近 20 日均成交额的 1% 上限。仅复盘，不自动调仓。</small>
+        </details>
       </div>
-      <div class="bar">
-        <label>含现金总资产 / 元 ${paper?'<b>'+amount(payload.total)+'</b>':'<input data-budget-assets '+entry+'>'}</label>
-        <label>历史净值高点 / 元 <input data-budget-peak ${entry}></label>
-      </div>
-      <label><input type="checkbox" data-budget-verified autocomplete="off"> 已核对本账户截至该周的全部持仓、总资产和历史最高总资产，已调整出入金影响。</label>
-      <div data-budget-status role="status"></div>
-      <small>回撤 30% 暂停新增，40% 锁定本账户至离开观察台。切换来源或刷新后需重填，输入仅留在本页。</small>
-      <small>20% 是单股参考目标，实际仓位可随价格漂移。个股还需核对涨幅、可用现金和近 20 日均成交额的 1% 上限。仅复盘，不自动调仓。</small>
     </section>`
     const limit=$('[data-budget-limit]'),peak=$('[data-budget-peak]'),verified=$('[data-budget-verified]')
     const nav=paper?null:$('[data-budget-assets]')
@@ -212,20 +281,39 @@ function mountHoldings(el, ctx, tools) {
         b.review?'账户与大盘条件已核对，仍需单独检查个股。':b.reasons.join(' · ')
       // Do not round a value just below a threshold onto that threshold.
       const loss=Number.isFinite(b.drawdown)?(Math.floor(b.drawdown*1e4+1e-8)/100).toFixed(2)+'%':'—'
-      const drift=positive(assets) && paperMatch && !incomplete && cash>=0 ? rows.map(r=>{
+      const usable=positive(assets) && paperMatch && !incomplete && cash>=0
+      currentAssets=usable?assets:NaN
+      showWeights()
+      const drift=usable?rows.map(r=>{
         const w=r.value/assets,delta=Math.round((w-.2)*1000)/10
         return '<span>'+esc(r.name)+' '+share(w)+'（'+(delta>0?'+':'')+delta.toFixed(1)+' 个百分点）</span>'
       }).join(''):''
+      const warning=b.reasons.length>0
+      const width=Number.isFinite(b.drawdown)?Math.min(100,b.drawdown*200):0
       $('[data-budget-status]').innerHTML=`
-        <div class="bar"><span class="tag ${b.lock||b.drawdown>=.3-1e-12?'risk':'soft'}">${title}</span>
-          <b>中证全指 · ${b.marketLabel}</b><span>${detail}</span></div>
-        <div class="metrics">
-          ${metric('持仓 / 上限',rows.length+' / '+b.limit+' 只',incomplete?'空位待核':'空位 '+b.free+' 只')}
-          ${metric('距净值高点回撤',loss,'按含现金总资产')}
-          ${metric('常规单股目标 / 元',amount(b.target),'总资产的 20%')}
-          ${metric('现金 / 元',amount(cash),paper?'模拟盘余额':'总资产减持仓市值')}
+        <div class="wb-group wb-hint ${warning?'wb-alert':''}">
+          <b>${title}　·　中证全指${b.marketLabel}</b>　${detail}
         </div>
-        ${drift?'<small>占总资产比重 · 括号内为相对 20% 的漂移</small><div class="bar">'+drift+'</div>':''}`
+        <div class="metrics">
+          ${metric('含现金总资产 / 元',positive(assets)?amount(assets):'—',paper?'模拟盘估值':'手动核对')}
+          ${metric('现金 / 元',amount(cash),paper?'模拟盘余额':'总资产减持仓市值')}
+          ${metric('持仓占比',usable?share(invested/assets):'—','占含现金总资产')}
+          ${metric('持仓 / 上限',rows.length+' / '+b.limit+' 只',incomplete?'空位待核':'空位 '+b.free+' 只')}
+        </div>
+        <div class="wb-totals">
+          <div>
+            <div class="wb-key">距净值高点回撤　<b>${loss}</b><small>净值高点 ${amount(read(peak))} 元</small></div>
+            <div class="wb-gauge" aria-hidden="true">
+              ${Number.isFinite(b.drawdown)?'<i style="width:'+width+'%"></i>':''}
+              <span style="left:60%"><small>30% 暂停新增</small></span>
+              <span style="left:80%"><small>40% 锁定</small></span>
+            </div>
+          </div>
+          <div class="wb-hint">
+            常规单股参考目标　<b>${amount(b.target)} 元</b>（总资产的 20%）
+            ${drift?'<details><summary>各股占比与目标偏差</summary><div class="wb-flex">'+drift+'</div></details>':''}
+          </div>
+        </div>`
     }
     const edited=()=>{verified.checked=false;update()}
     if (nav) nav.oninput=edited
@@ -269,7 +357,8 @@ function mountHoldings(el, ctx, tools) {
       r.sector=q?.l1_name
       Object.assign(r,holdingWeek(q))
     }
-    rows.sort((a,b)=>Number(b.risk)-Number(a.risk) || (b.value||0)-(a.value||0))
+    rows.sort((a,b)=>Number(b.confirmed)-Number(a.confirmed)
+      || Number(b.risk)-Number(a.risk) || (b.value||0)-(a.value||0))
     const priced=rows.filter(r=>positive(r.value))
     const weak=priced.filter(r=>r.risk)
     const sectors=new Map()
@@ -287,45 +376,52 @@ function mountHoldings(el, ctx, tools) {
     if (partial.length) warnings.push(`${share(weight(sum(partial)))} 周线依据不全，仅统计已确认的转弱条件`)
     showBudget(snapshot,payload,paper,rows,!!(later||undated||empty||priced.length!==rows.length))
     if (!rows.length) {
-      review.innerHTML=`<div class="card">${paper?'该账户暂无持仓。':'暂无有效批次。可在持仓提醒中登记股票、数量和成本。'}<small>${warnings.join(' · ')}</small></div>`
+      review.innerHTML=`<div class="wb-panel wb-group">${paper?'该账户暂无持仓。':'暂无有效批次。可在持仓提醒中登记股票、数量和成本。'}<small>${warnings.join(' · ')}</small></div>`
       return
     }
     const basis=paper?'账户总资产':'已定价持仓'
     const note=paper ? `当前模拟盘${payload.estimating?'盘中估值':'估值'}，权重包含现金。行情缺失时宿主可能按成本计价。仅技术状态采用周线日期。`
-                     : '按登记股数和当周未复权收盘价估算，不含现金。请在持仓提醒中核对卖出、分红和送转后的数量与成本。'
+                     : '持仓市值按登记股数和当周未复权收盘价估算。请在持仓提醒中核对卖出、分红和送转后的数量与成本。'
     const weakValue=sum(weak)
     const weakLabel=weak.length||priced.some(r=>r.known)?share(weight(weakValue)):'—'
     const max=priced.reduce((v,r)=>Math.max(v,r.value),0)
     review.innerHTML=`
-      <div class="card">
-        <h3>${snapshot.day ? '周线截至 '+esc(snapshot.day)+' · '+esc(snapshot.source) : '周线暂不可用，仅显示模拟盘估值'}</h3>
+      ${warnings.length?'<p class="wb-group wb-alert wb-hint">'+warnings.join(' · ')+'</p>':''}
+      <div class="wb-head"><h3>持仓逐只复核</h3>
+        <div class="wb-flex"><small>转弱优先 · ${rows.filter(r=>r.risk).length} 只需要复核</small>
+          <select data-scope aria-label="持仓范围"><option value="all">全部持仓</option>
+            <option value="risk">仅看转弱</option><option value="unknown">数据不完整</option>
+          </select>
+        </div>
+      </div>
+      <div data-lines></div>
+      <small class="wb-group">${note}</small>
+      <details class="wb-panel" data-stress>
+        <summary>行业集中与压力测试　·　已识别转弱权重 ${weakLabel}（占${basis}）</summary>
+        <small>${snapshot.day ? '周线截至 '+esc(snapshot.day)+' · '+esc(snapshot.source) : '周线暂不可用，仅显示模拟盘估值'}</small>
         <div class="metrics">
           ${metric(basis+' / 元',amount(paper||priced.length?total:NaN),paper?'现金 '+amount(payload.cash):'已定价 '+priced.length+' / '+rows.length+' 只')}
           ${metric('最大单股权重',share(weight(max)),esc(priced.find(r=>r.value===max)?.name || '—'))}
           ${metric('最大行业权重',share(weight(groups[0]?.[1])),esc(groups[0]?.[0] || '—'))}
           ${metric('已识别转弱权重',weakLabel,weak.length+' 只可估值')}
         </div>
-        <small>${note}</small>
-        ${warnings.length?'<p class="note">'+warnings.join(' · ')+'</p>':''}
         ${groups.length ? `<div class="wd-sector">${groups.slice(0,4).map(([name,v])=>`
-          <div><div class="row"><span>${esc(name)}</span><b>${share(weight(v))}</b></div>
+          <div><div class="wb-key"><span>${esc(name)}</span><b>${share(weight(v))}</b></div>
           <div class="wd-strip"><i style="width:${positive(total)?Math.min(weight(v)*100,100):0}%"></i></div></div>`).join('')}</div>` : ''}
-        <div class="bar note"><label>若转弱持仓同时再跌 <select data-shock aria-label="转弱持仓跌幅">
+        <div class="wb-flex wb-group"><label>若转弱持仓同时再跌 <select data-shock aria-label="转弱持仓跌幅">
           ${[5,10,20].map(x=>`<option value="${x}" ${x===shock?'selected':''}>${x}%</option>`).join('')}
         </select></label><b data-impact></b></div>
         ${weakValue>0?`<div class="wd-scenarios" aria-label="转弱持仓压力测试 · 估计减少金额">${[5,10,20].map(n=>`<div data-scenario="${n}"><span>跌 ${n}%</span>
           <div class="wd-strip"><i style="width:${n*5}%"></i></div><span>−${amount(weakValue*n/100)} 元</span></div>`).join('')}</div>`:''}
         <small>转弱指周收低于十周线或三十周线，或近四周加速后周收低于五周线。每只只计一次，其他资产价格不变。情景估算不代表预测。</small>
-      </div>
-      <div class="card">
-        <div class="head"><h3>持仓逐只核对 · 转弱优先</h3><select data-scope aria-label="持仓范围">
-          <option value="all">全部持仓</option><option value="risk">仅看转弱</option><option value="unknown">数据不完整</option>
-        </select></div>
-        <div data-lines></div>
+      </details>
+      <details class="wb-panel">
+        <summary>持仓复核口径</summary>
+        <small>距十周线按前复权周收相对十周线的偏离计算。持仓成本和浮动使用登记成本或模拟盘估值。</small>
         <small>到线幅度从本周复权收盘价算至当周均线。趋势看十周线，周期反转另看二十四周线。首次跌破相对上周判断，连续两周按各周十周线确认。</small>
         <small>“破位后收复 · 观察”指此前 13 周有连续破位，现收于十周线和上行的三十周线上，周收高于前四周收盘高点。公开形态不取消持仓风险记录。</small>
         <small>浮盈按估值与持有成本计算，批次成本按股数加权。退出复核按需读取行情，不计入上方压力测试。</small>
-      </div>`
+      </details>`
     const impact=()=>{
       for(const bar of review.querySelectorAll('[data-scenario]'))bar.classList.toggle('on',Number(bar.dataset.scenario)===shock)
       const loss=weakValue*shock/100
@@ -350,28 +446,88 @@ function mountHoldings(el, ctx, tools) {
       return '<small>'+fields.join(' · ')+'</small>'+(phase?phaseSummary(phase):'')
     }
     const list=()=>{
+      releaseCharts?.()
+      releaseCharts=undefined
       closeReview()
       const scope=$('[data-scope]').value
       const selected=rows.filter(r=>scope==='all'||(scope==='risk'?r.risk:!r.complete||!positive(r.value)||!r.sector))
       const navList=selected.map(({symbol,name})=>({symbol,name}))
-      $('[data-lines]').innerHTML=selected.map((r,i)=>`
-        <div class="wd-line">
-          <button data-holding="${esc(r.symbol)}" data-i="${i}" ${preview?'':'disabled'}>
-            <b>${esc(r.name)} ${preview?'↗':''}</b>
-            <small>${esc(r.symbol)} · ${esc(r.sector||'行业未知')}</small>
-          </button>
-          <div><b>${share(weight(r.value))}</b><small>市值 ${amount(r.value)} 元</small></div>
-          <div>浮盈 ${pct(r.value/r.cost-1)}<small>${r.count>1?r.count+' 批 · ':''}均价 ${money(r.cost/r.qty)}</small></div>
-          <button data-risk-symbol="${esc(r.symbol)}" data-i="${i}" aria-expanded="false"
-            aria-controls="wd-review-${i}" aria-label="${esc(r.name)} 退出复核">退出复核</button>
-          <div class="wd-checks">
-            ${r.tags.map(([tone,label])=>`<span class="tag ${tone}">${label}</span>`).join('')}
-            ${levels(r)}
+      const plots=[]
+      function miniChart({symbol,quote,name}){
+        if(!positive(quote?.close))return ''
+        if(tools.attachCharts && swingCode(symbol)){
+          // Share only the public symbol with the desk's lazy weekly chart reader.
+          plots.push({symbol})
+          return `<div class="plot mini" data-mode="mini" data-plot="${esc(symbol)}"
+            role="group" aria-label="${esc(name)} 周 K"></div>`
+        }
+        const track=tools.tracks?.get(symbol)
+        return track?.path?.at(-1)?.day===snapshot.day && typeof swingSpark==='function'
+          ? swingSpark(track) : ''
+      }
+      const cards=selected.map((r,i)=>{
+        const q=r.quote
+        const change=r.value/r.cost-1
+        const gap=positive(q?.close)&&positive(q.m10)?q.close/q.m10-1:NaN
+        const tags=r.tags.map(([tone,label])=>`<span class="tag ${tone}">${label}</span>`).join('')
+        const next=!positive(q?.close)?'缺少同周收盘，请核对行情后复查。':
+          r.confirmed?'连续两周收在十周线下，优先核对退出条件，观察反弹能否收复十周线。':
+          gap<0?'已跌破十周线。核对下一个完整周收盘，区分持续失守和收回。':
+          q.danger===true?'加速后回落，复核五周线和峰值回撤，跟踪下一周的收盘位置。':
+          r.risk?'长周期转弱，核对周收能否重回三十周线。':
+          !r.complete?'周线依据不足，请补齐数据再作判断。':
+          '下周复核十周线，周期反转同时检查二十四周线。'
+        return `<article class="wb-panel wb-holding">
+          <div class="wb-head">
+            <div class="wb-flex">
+              <button data-holding="${esc(r.symbol)}" data-i="${i}" ${preview?'':'disabled'}>
+                ${esc(r.name)}${preview?' ↗':''}
+              </button>
+              <small>${esc(r.symbol)} · ${esc(r.sector||'行业未知')}</small>
+              ${tags}
+            </div>
+            ${q && tools.inspect?`<button data-inspect data-i="${i}">查看周线 ›</button>`:''}
           </div>
-        </div><div id="wd-review-${i}" hidden></div>`).join('')||'<p>没有符合条件的持仓。</p>'
+          <div class="wb-head">
+            <div><small>前复权周收</small><b class="wb-quote">${money(q?.close)}</b>
+              <small>持仓浮动　<b class="${change>0?'wb-gain':change<0?'wb-loss':''}">${pct(change)}</b></small>
+            </div>
+            ${miniChart(r)}
+          </div>
+          <div class="wb-pairs">
+            <div><small>持仓成本</small><b>${money(r.cost/r.qty)}</b></div>
+            <div><small>十周线</small><b>${money(q?.m10)}</b></div>
+            <div><small>占总资产</small><b data-position-weight data-i="${i}">—</b></div>
+            <div><small>距十周线</small><b>${pct(gap)}</b></div>
+          </div>
+          <div class="wb-hint">${next}</div>
+          <div class="wb-head">
+            <small>${r.count>1?r.count+' 批 · ':''}${r.qty} 股　市值 ${amount(r.value)} 元</small>
+            <div class="wb-flex">
+              ${q && tools.decide?`<button data-decide data-i="${i}">记录判断</button>`:''}
+              <button data-risk-symbol="${esc(r.symbol)}" data-i="${i}" aria-expanded="false"
+                aria-controls="wd-review-${i}" aria-label="${esc(r.name)} 退出复核">退出复核</button>
+            </div>
+          </div>
+          ${q?`<details class="wb-line"><summary>均线与阶段证据</summary>${levels(r)}</details>`:''}
+          <div id="wd-review-${i}" hidden></div>
+        </article>`
+      })
+      $('[data-lines]').innerHTML=cards.join('')||'<p>没有符合条件的持仓。</p>'
+      if(plots.length)releaseCharts=tools.attachCharts($('[data-lines]'),plots)
+      showWeights=()=>{
+        for(const label of review.querySelectorAll('[data-position-weight]')){
+          label.textContent=share(selected[Number(label.dataset.i)].value/currentAssets)
+        }
+      }
+      showWeights()
       $('[data-lines]').onclick=e=>{
         const button=e.target.closest('[data-risk-symbol]')
         if (button) return toggleReview(button,selected[Number(button.dataset.i)],snapshot.day)
+        const inspect=e.target.closest('[data-inspect]')
+        if (inspect) return tools.inspect(selected[Number(inspect.dataset.i)].symbol)
+        const decide=e.target.closest('[data-decide]')
+        if (decide) return tools.decide(selected[Number(decide.dataset.i)].symbol)
         const target=e.target.closest('[data-holding]')
         if (target && preview) ctx.ui.openStockPreview({...navList[Number(target.dataset.i)],navList})
       }
@@ -380,13 +536,20 @@ function mountHoldings(el, ctx, tools) {
     list()
   }
 
+  function clearAccount() {
+    currentAssets=NaN
+    showWeights=()=>{}
+    releaseCharts?.()
+    releaseCharts=undefined
+    closeReview()
+    budget.replaceChildren()
+    review.replaceChildren()
+  }
   async function load() {
     const id=book.value
     const ticket=++generation
     status.textContent='正在读取持仓与周线…'
-    closeReview()
-    budget.replaceChildren()
-    review.replaceChildren()
+    clearAccount()
     try {
       const weekly=Promise.resolve().then(()=>tools.getSnapshot()).catch(()=>null)
       const [snapshot,payload]=await Promise.all([weekly,id ? ctx.api.paperOverview(id) : ctx.api.lotsList()])
@@ -404,8 +567,7 @@ function mountHoldings(el, ctx, tools) {
       status.textContent=''
     } catch {
       if (disposed || ticket!==generation) return
-      budget.replaceChildren()
-      review.replaceChildren()
+      clearAccount()
       status.textContent='无法读取所选持仓或周线，请核对账户权限、行情和行业归档，或切换来源。'
     }
   }
@@ -413,16 +575,15 @@ function mountHoldings(el, ctx, tools) {
     const id=book.value
     const ticket=++generation
     book.disabled=true
-    closeReview()
-    budget.replaceChildren()
-    review.replaceChildren()
+    clearAccount()
     status.textContent='读取账户列表…'
     let accounts
     try {accounts=(await ctx.api.paperAccounts()).accounts} catch {accounts=null}
     if (disposed || ticket!==generation) return
     book.disabled=false
     book.options.length=1
-    for (const a of accounts||[]) book.add(new Option('模拟盘 · '+(a.name||a.id),a.id))
+    const AccountOption=book.ownerDocument?.defaultView?.Option ?? Option
+    for (const a of accounts||[]) book.add(new AccountOption('模拟盘 · '+(a.name||a.id),a.id))
     book.value=id
     if (id && book.value!==id) {
       review.replaceChildren()
@@ -436,5 +597,5 @@ function mountHoldings(el, ctx, tools) {
   $('[data-reload]').onclick=refresh
   book.onchange=load
   refresh()
-  return ()=>{disposed=true; generation++;closeReview();el.replaceChildren()}
+  return ()=>{disposed=true; generation++;clearAccount();el.replaceChildren()}
 }

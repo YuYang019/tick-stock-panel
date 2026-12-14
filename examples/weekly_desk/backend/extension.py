@@ -8,10 +8,11 @@ from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
+from typing import Annotated, Literal
 
 import numpy as np
 import polars as pl
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from . import market, phase, risk, swing
 
@@ -76,6 +77,50 @@ def setup(registrar):
             ) from exc
         return Response(
             content,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @router.get("/review")
+    def weekly_review(
+        as_of: date | None = None,
+        bucket: Literal["picks", "focus", "trend", "reversal", "lead"] = "picks",
+        origin: Literal["rebuild", "archive"] = "rebuild",
+        outcome: Literal[
+            "all", "mature", "before", "risk", "neither", "pending"
+        ] = "all",
+        q: Annotated[str, Query(max_length=64)] = "",
+        page: Annotated[int, Query(ge=1, le=1000000)] = 1,
+        size: Annotated[int, Query(ge=1, le=100)] = 10,
+    ):
+        from . import review as history_review
+
+        if _context is None:
+            raise HTTPException(503, "观察台尚未启动")
+        try:
+            result = history_review.read(
+                Path(_context.data_dir),
+                as_of,
+                bucket=bucket,
+                origin=origin,
+                outcome=outcome,
+                q=q,
+                page=page,
+                size=size,
+            )
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            pl.exceptions.PolarsError,
+        ) as exc:
+            raise HTTPException(
+                422, "无法复核原名单，请核对周线归档、P0 和复权行情。"
+            ) from exc
+        return Response(
+            json.dumps(result, ensure_ascii=False, allow_nan=False),
             media_type="application/json",
             headers={"Cache-Control": "no-store"},
         )
@@ -218,7 +263,9 @@ def _extreme(field):
     )
 
 
-def price_arrays(weeks, pool, *, include_amount=False, include_low=False, barrier=False):
+def price_arrays(
+    weeks, pool, *, include_amount=False, include_low=False, barrier=False
+):
     # Use the actual last session of holiday-shortened weeks. Do not forward-fill.
     ends = [w[-1][0] for w in weeks]
     paths = [p for w in weeks for _, p in w]

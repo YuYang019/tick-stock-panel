@@ -2,8 +2,8 @@ format: tick-extension-package
 format_version: 1
 id: research.weekly-desk
 display_name: 周线观察台
-description: 行业机会、同行比较、精选八股、宿主 K 线与往期验证。保留旧版研究和复盘工具。
-version: 4.1.1
+description: 三路周线发现、行业比较、个人决策与持仓复核，按原名单追踪结果。
+version: 5.0.0
 extension_api_version: 1
 backend: backend.extension
 frontend: frontend/extension.mjs

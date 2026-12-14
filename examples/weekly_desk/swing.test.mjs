@@ -3,8 +3,8 @@ import {readFile} from 'node:fs/promises'
 import test from 'node:test'
 
 const source=(await Promise.all(['weekly_desk','phase','swing'].map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
-const {swingModel,swingList,swingMarket,swingView,swingDetail,swingTask,swingJournal,swingBreadth,swingReview}=
-  await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {swingModel,swingList,swingMarket,swingView,swingDetail,swingTask,swingJournal,swingBreadth,swingReview}').toString('base64'))
+const {swingModel,swingList,swingMarket,swingDetail,swingTask,swingJournal,swingBreadth,swingReview}=
+  await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {swingModel,swingList,swingMarket,swingDetail,swingTask,swingJournal,swingBreadth,swingReview}').toString('base64'))
 const day='2026-12-11'
 const a='300760.SZ',b='688617.SH',c='603939.SH',d='605499.SH',e='000811.SZ'
 const names=['迈瑞医疗','惠泰医疗','益丰药房','东鹏饮料','冰轮环境']
@@ -70,86 +70,9 @@ test('legacy, incomplete and mismatched snapshots cannot present a current machi
   assert.equal(swingModel({...report,swing:{...swing,market:{...market,day:'2026-12-18'}}}).market.state,'missing')
 })
 test('render market and concentration, retain both original barriers and escape display values',()=>{
-  const s=swingView(model,'picks')
-  for(const x of ['迈瑞医疗','医药生物','缩量下跌','持续强度','市值对照','本周研究'])assert.ok(s.includes(x),x)
-  assert.ok(s.indexOf('迈瑞医疗')<s.indexOf('惠泰医疗'))
   const detail=swingDetail(model,{...model.rows.find(r=>r.symbol===a),reason:'<img src=x>',name:'<b>甲</b>'})
   for(const x of ['2026-06-12','65.00','95.00','98.00','&lt;img'])assert.ok(detail.includes(x),x)
   assert.doesNotMatch(detail,/<img|<b>甲|undefined|NaN/)
-})
-
-test('mounted panel merges only its own week, leaves the journal on original picks and disposes cleanly',async t=>{
-  // The standalone public bundle has no dependencies. Exercise DOM events when the host frontend is installed.
-  const {createRequire}=await import('node:module')
-  const fromFrontend=createRequire(new URL('../../frontend/package.json',import.meta.url))
-  try{fromFrontend.resolve('jsdom')}catch{return t.skip('DOM test needs the frontend dev dependencies')}
-  const {JSDOM}=fromFrontend('jsdom')
-  const extras=(await Promise.all(['changes','decisions'].map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
-  const {mountSwing}=await import('data:text/javascript;base64,'+Buffer.from(source+'\n'+extras+'\nexport {mountSwing}').toString('base64'))
-  const dom=new JSDOM('<section></section>')
-  dom.window.HTMLElement.prototype.scrollIntoView=()=>{}
-  const host=dom.window.document.querySelector('section')
-  const get=key=>host.querySelector('[data-sw-'+key+']')
-  const slot=()=>host.querySelector('[data-wdj-slot]')
-  let details,opened=0
-  const pane=mountSwing(host,{ui:{openStockPreview:x=>{details=x.symbol}}},{openHoldings:()=>opened++})
-  pane.load(report)
-  assert.equal(get('export').disabled,true)
-  const pick=i=>get('cards').querySelectorAll('button')[i]
-  pick(1).click()
-  assert.equal(get('decide').disabled,true)
-  pane.lead('2026-12-04',lead)
-  assert.equal(slot(),null)
-  await Promise.resolve()
-  pane.lead(day,lead)
-  assert.equal(slot().options.length,3)
-  get('decide').click()
-  assert.equal(slot().value,b)
-  assert.equal(host.querySelector('[data-wdj-panel]').open,true)
-  assert.equal(host.querySelector('[data-wdj-export]').disabled,true)
-  const reason=host.querySelector('[data-wdj-why]')
-  reason.value='手动选择的理由'
-  reason.dispatchEvent(new dom.window.Event('input'))
-  pick(0).click()
-  get('decide').click()
-  assert.equal(slot().value,a)
-  assert.equal(reason.value,'')
-  pick(1).click()
-  get('decide').click()
-  assert.equal(reason.value,'手动选择的理由')
-  get('close').dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
-  assert.equal(get('evidence').hidden,true)
-  assert.equal(pick(1).getAttribute('aria-expanded'),'false')
-  pick(2).click()
-  get('order="cap_picks"').click()
-  assert.equal(get('evidence').hidden,true)
-  assert.equal(get('cards').querySelector('button').dataset.swStock,c)
-  assert.match(slot().options[0].textContent,/迈瑞医疗/)
-  get('route="lead"').click()
-  assert.equal(get('results').querySelectorAll('button').length,2)
-  get('query').value='东鹏'
-  get('query').dispatchEvent(new dom.window.Event('input'))
-  assert.equal(get('results').querySelectorAll('button').length,1)
-  get('results').querySelector('button').click()
-  assert.equal(get('decide'),null)
-  get('chart').click()
-  assert.equal(details,d)
-  get('book').click()
-  assert.equal(opened,1)
-  get('export').click()
-  const markdown=get('handoff').querySelector('textarea').value
-  assert.match(markdown,/迈瑞医疗/)
-  assert.doesNotMatch(markdown,/private|future13/)
-  pane.clear()
-  pane.lead(day,lead)
-  assert.equal(host.childElementCount,0)
-  pane.load(report)
-  pane.lead(day,null)
-  assert.match(get('counts').textContent,/缺数/)
-  pane.dispose()
-  pane.load(report)
-  assert.equal(host.childElementCount,0)
-  dom.window.close()
 })
 
 test('entry check leaves the research list intact and applies the gain cap only to strong-market entries',()=>{
@@ -174,18 +97,7 @@ test('index chart only plots complete, ordered public weeks matching the current
   assert.doesNotMatch(JSON.stringify(swingTask({...model,market:{...market,weekly}})),/weekly":/)
 })
 
-test('eight independent slots, switching by keyboard, prior follow-ups and private decisions',async t=>{
-  const {createRequire}=await import('node:module')
-  const fromHost=createRequire(new URL('../../frontend/package.json',import.meta.url))
-  try{fromHost.resolve('jsdom')}catch{return t.skip('DOM test needs the frontend dev dependencies')}
-  const {JSDOM}=fromHost('jsdom')
-  const extras=await readFile(new URL('decisions.js',import.meta.url),'utf8')
-  const {mountSwing}=await import('data:text/javascript;base64,'+Buffer.from(source+'\n'+extras+'\nexport {mountSwing}').toString('base64'))
-  const dom=new JSDOM('<main></main>')
-  t.after(()=>dom.window.close())
-  dom.window.HTMLElement.prototype.scrollIntoView=()=>{}
-  const host=dom.window.document.querySelector('main')
-  const query=s=>host.querySelector(s)
+test('independent display budgets preserve their historical memberships',()=>{
   const focus=Array.from({length:8},(_,i)=>'60000'+i+'.SH')
   const prior='300787.SZ'
   const syms=[...focus,prior]
@@ -204,27 +116,5 @@ test('eight independent slots, switching by keyboard, prior follow-ups and priva
   assert.deepEqual(swingTask(m).picks,focus.slice(0,3))
   assert.equal(swingJournal(m).picks.length,8)
   assert.equal(swingModel({...extended,swing:{...extended.swing,focus_picks:syms}}),null)
-  const pane=mountSwing(host,{},{})
-  pane.load(extended)
-  pane.lead(day,null)
-  const picks=host.querySelectorAll('.sw-pick')
-  assert.equal(picks.length,8)
-  assert.equal(picks[0].getAttribute('aria-expanded'),'true')
-  picks[0].dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}))
-  assert.equal(picks[7].getAttribute('aria-expanded'),'true')
-  query('[data-sw-decide]').click()
-  assert.equal(query('[data-wdj-slot]').value,focus[7])
-  query('.sw-highlights button').click()
-  assert.match(query('[data-sw-evidence]').textContent,/海能实业/)
-  assert.match(query('.sw-reading').textContent,/持续走强.*14.4%/)
-  assert.equal(query('[data-sw-decide]'),null)
-  assert.doesNotMatch(query('.sw-visual').innerHTML,/NaN|Infinity/)
-  query('[data-sw-track-state]').value='weak'
-  query('[data-sw-track-state]').dispatchEvent(new dom.window.Event('change'))
-  assert.equal(query('[data-sw-no-track]').hidden,false)
-  query('[data-sw-return]').click()
-  assert.equal(query('.sw-pick').getAttribute('aria-expanded'),'true')
-  pane.dispose()
-  extended.swing.tracking[0].path.at(-1).day='2026-12-18'
-  assert.equal(swingModel(extended).tracks.has(focus[0]),false)
+  assert.ok(m.tracks.has(prior))
 })

@@ -37,7 +37,14 @@ function deskSeries(api){
       running++
       const {track,day}=job
       const start=new Date(Date.parse(day)-840*DAY).toISOString().slice(0,10)
-      Promise.resolve().then(()=>api.klinePeriod(track.symbol,'1w',{start,end:day}))
+      const fetchBars=()=>api.klinePeriod(track.symbol,'1w',{start,end:day})
+      // Cold host caches can exceed the SDK timeout. Retry only live reads,
+      // inside the same concurrency slot and before validating price data.
+      Promise.resolve().then(fetchBars)
+        .catch(err=>{
+          if(err?.status!==0||!job.listeners.size||job.epoch!==epoch)throw err
+          return fetchBars()
+        })
         .then(result=>{
           if(result.symbol&&result.symbol!==track.symbol)throw Error('行情代码不符')
           const bars=deskBars(result.rows,track,day)

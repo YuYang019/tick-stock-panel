@@ -5,15 +5,21 @@ import csv
 import hashlib
 import json
 import math
+import sys
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
-import numpy as np
 import polars as pl
 from fastapi import HTTPException
 
-HORIZON = 26
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from examples.weekly_desk.backend import extension, review
+
+HORIZON = review.HORIZON
+read_board = review.read_board
 METHODS = ("picks", "cap_picks", "trend", "random3")
 FIELDS = (
     "day",
@@ -28,50 +34,6 @@ FIELDS = (
     "missing",
     "week_hit",
 )
-
-
-def read_board(path):
-    stamp = path.parent.name
-    obj = json.loads(path.read_bytes())
-    digest = obj.pop("revision", None)
-    actual = hashlib.sha256(
-        json.dumps(obj, sort_keys=True, allow_nan=False).encode()
-    ).hexdigest()
-    if digest != actual or digest != path.stem:
-        raise ValueError(f"{stamp} 归档 SHA-256 或文件名不匹配")
-    if (
-        obj["version"] != "swing-v1"
-        or obj.get("ready", True) is not True
-        or obj["day"] != stamp
-        or obj["market"]["day"] != stamp
-    ):
-        raise ValueError(f"{stamp} 版本、就绪状态或市场日期不匹配")
-    ranks = {r["symbol"]: r["trend_rank"] for r in obj["candidates"]}
-    if len(ranks) != len(obj["candidates"]) or any(
-        not isinstance(s, str)
-        or not s
-        or (rank is not None and (type(rank) is not int or rank < 1))
-        for s, rank in ranks.items()
-    ):
-        raise ValueError(f"{stamp} 候选代码或趋势名次异常")
-    trend = [s for s, rank in ranks.items() if rank is not None]
-    for method in ("picks", "cap_picks"):
-        names = obj[method]
-        if (
-            not isinstance(names, list)
-            or len(names) > 3
-            or len(names) != len(set(names))
-            or not set(names).issubset(trend)
-        ):
-            raise ValueError(f"{stamp} {method} 必须是趋势池内最多三只不同股票")
-    return dict(
-        day=stamp,
-        state=obj["market"]["state"],
-        revision=digest,
-        trend=trend,
-        picks=obj["picks"],
-        cap_picks=obj["cap_picks"],
-    )
 
 
 def boards(archive, cut, revisions):
@@ -102,8 +64,6 @@ def boards(archive, cut, revisions):
 
 
 def prices(data, records, cut):
-    from examples.weekly_desk.backend import extension
-
     groups = defaultdict(list)
     first = date.fromisoformat(records[0]["day"])
     for path in sorted((data / "kline_daily_enriched").glob("date=*/part.parquet")):
@@ -124,31 +84,7 @@ def prices(data, records, cut):
     if missing := {r["day"] for r in records}.difference(ends):
         raise ValueError(f"归档日期不是有效交易周末 {sorted(missing)}")
 
-    # Re-read BOTH the signal close and future closes from these adjusted files.
-    # Archive initial_close can refer to another date and adjustment vintage.
-    index = {
-        s: j for j, s in enumerate(sorted({s for r in records for s in r["trend"]}))
-    }
-    close = np.full((len(ends), len(index)), np.nan)
-    for i, w in enumerate(weeks):
-        stamp, path = w[-1]
-        bars = pl.read_parquet(path, columns=["date", "symbol", "volume", "close"])
-        if (
-            not len(bars)
-            or bars["date"].null_count()
-            or not (bars["date"].cast(pl.Date) == stamp).all()
-            or bars["symbol"].n_unique() != len(bars)
-        ):
-            raise ValueError(f"{stamp} 周末分区缺失、日期不符或代码重复")
-        valid = bars.filter(
-            pl.col("volume").is_finite(),
-            pl.col("volume") > 0,
-            pl.col("close").is_finite(),
-            pl.col("close") > 0,
-        )
-        for s, price in valid.select("symbol", "close").iter_rows():
-            if s in index:
-                close[i, index[s]] = price
+    index, close = review.close_panel(weeks, {s for r in records for s in r["trend"]})
     if extension._stamp(refs) != stamp_before:
         raise ValueError("复核期间行情或 P0 版本已改变，请重试")
     fingerprint = hashlib.sha256(json.dumps([ends, list(index)]).encode())
@@ -157,31 +93,11 @@ def prices(data, records, cut):
 
 
 def events(record, i, ends, index, close):
-    """Only called once all 26 future market weeks have elapsed."""
-    start = close[i, [index[s] for s in record["trend"]]]
-    if not np.isfinite(start).all():
-        raise ValueError(f"{record['day']} 缺少信号周收，不能核对原名单")
-    future = close[i + 1 : i + 1 + HORIZON, [index[s] for s in record["trend"]]]
-    if future.shape[0] != HORIZON:
-        raise ValueError("未到期")
-    ratio = future / start
-    up, down = ratio >= 1.5 - 1e-10, ratio <= 0.8 + 1e-10
-    missing = np.isnan(ratio).sum(axis=0)
-    for j, s in enumerate(record["trend"]):
-        u = ends[i + 1 + up[:, j].argmax()] if up[:, j].any() else ""
-        d = ends[i + 1 + down[:, j].argmax()] if down[:, j].any() else ""
-        outcome = "before" if u and (not d or u < d) else "risk" if d else "neither"
+    for row in review.events(record["trend"], i, ends, index, close):
         yield dict(
-            day=record["day"],
-            symbol=s,
-            base=start[j],
-            picks=int(s in record["picks"]),
-            cap_picks=int(s in record["cap_picks"]),
-            up_day=u,
-            down_day=d,
-            outcome=outcome,
-            end=int(up[-1, j]),
-            missing=int(missing[j]),
+            **row,
+            picks=int(row["symbol"] in record["picks"]),
+            cap_picks=int(row["symbol"] in record["cap_picks"]),
         )
 
 
@@ -234,8 +150,6 @@ def summarize(rows):
 
 
 def run(data, out, as_of=None, archive=None, revisions=()):
-    from examples.weekly_desk.backend import extension
-
     archive = archive or data / "research/weekly-swing"
     if out.resolve().is_relative_to(archive.resolve()):
         raise ValueError("输出目录不能写入归档")

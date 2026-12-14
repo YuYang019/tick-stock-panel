@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-const sources = await Promise.all(['weekly_desk', 'phase', 'holdings'].map(
+const sources = await Promise.all(['weekly_desk', 'phase', 'swing', 'holdings'].map(
   name => readFile(new URL('./' + name + '.js', import.meta.url), 'utf8')
 ))
 const code = sources.join('\n') + [
@@ -283,4 +283,86 @@ test('filter, refresh, switch and unmount release the active review, paper never
   assert.deepEqual(events.at(-1), {symbol:'A',name:'甲',buyDate:'',weekDay:'2025-06-27'})
   unmount()
   assert.deepEqual(events.filter(e=>typeof e==='string'), ['close A','close B','close A','close A'])
+})
+
+test('position cards use raw ledger values, rebase weights without reloading and send only codes to the shell', async t => {
+  const { createRequire } = await import('node:module')
+  const host=createRequire(new URL('../../frontend/package.json',import.meta.url))
+  try {host.resolve('jsdom')} catch {t.skip('DOM test needs the frontend dev dependencies');return}
+  const {JSDOM}=host('jsdom')
+  const {window}=new JSDOM('<main></main>')
+  t.after(()=>window.close())
+  const el=window.document.querySelector('main')
+  const symbol='600001.SH'
+  const calls=[]
+  const charts=[]
+  const ctx={
+    api:{
+      lotsList:async()=>({lots:[{symbol,qty:100,cost_price:8,buy_date:day}]}),
+      paperAccounts:async()=>({accounts:[{id:'demo',name:'纸面账户'}]})
+    }
+  }
+  const unmount=mountHoldings(el,ctx,{
+    inspect:(...args)=>calls.push(['chart',...args]),
+    decide:(...args)=>calls.push(['decision',...args]),
+    attachCharts:(node,rows)=>{
+      charts.push({rows,code:node.querySelector('[data-plot]').dataset.plot})
+      return ()=>charts.push('unmount')
+    },
+    getSnapshot:async()=>({day,swing:board,stocks:[{...quote,symbol,name:'甲<em>股'}]})
+  })
+  await new Promise(resolve=>setImmediate(resolve))
+  const q=name=>el.querySelector('[data-'+name+']')
+  assert.equal(q('book').options[1].value,'demo')
+  assert.match(q('book').options[1].textContent,/纸面账户/)
+  assert.equal(el.querySelector('em'),null)
+  assert.match(q('lines').textContent,/甲<em>股/)
+  assert.match(q('lines').textContent,/\+25\.0%/)
+  assert.match(q('lines').textContent,/100 股/)
+  assert.equal(q('position-weight').textContent,'—')
+  assert.match(q('lines').textContent,/-11\.1%/)
+  const status=confirmBudget(q,5000,6250)
+  assert.match(status,/回撤/)
+  assert.match(status,/20\.00%/)
+  assert.equal(q('position-weight').textContent,'20.0%')
+  assert.match(q('budget-status').textContent,/4,000\.00/)
+  q('budget-assets').value='10000'
+  q('budget-assets').oninput()
+  assert.equal(q('budget-verified').checked,false)
+  assert.equal(q('position-weight').textContent,'10.0%')
+  q('budget-assets').value='999'
+  q('budget-assets').oninput()
+  assert.equal(q('position-weight').textContent,'—')
+  q('inspect').click()
+  q('decide').click()
+  assert.deepEqual(calls,[['chart',symbol],['decision',symbol]])
+  const expected={rows:[{symbol}],code:symbol}
+  assert.deepEqual(charts,[expected])
+  q('scope').value='unknown'
+  q('scope').onchange()
+  assert.deepEqual(charts,[expected,'unmount'])
+  q('scope').value='all'
+  q('scope').onchange()
+  unmount()
+  assert.deepEqual(charts,[expected,'unmount',expected,'unmount'])
+  assert.equal(el.textContent,'')
+})
+
+test('an earlier account request cannot repaint a switched or disposed view',async()=>{
+  let complete
+  const {node,unmount}=await mounted(quote,{lots:[],paperOverview:()=>new Promise(resolve=>{complete=resolve})})
+  node('book').value='demo'
+  const slow=node('book').onchange()
+  node('book').value=''
+  await node('book').onchange()
+  const previous=node('review').innerHTML
+  complete({account_id:'demo',holdings:[]})
+  await slow
+  assert.equal(node('review').innerHTML,previous)
+  node('book').value='demo'
+  const pending=node('book').onchange()
+  unmount()
+  complete({account_id:'demo',holdings:[]})
+  await pending
+  assert.equal(node('review').innerHTML,previous)
 })

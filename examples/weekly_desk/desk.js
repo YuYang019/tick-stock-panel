@@ -1,375 +1,455 @@
-// The chart-first page shares the selection model with the classic workspace.
-// Only the latter mounts the research, decision journal and portfolio tools.
-const deskIcons={
-  back:'M19 12H5m6-6-6 6 6 6',prev:'m15 6-6 6 6 6',next:'m9 6 6 6-6 6',
-  refresh:'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
-  expand:'M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4',
-  shrink:'M4 8h4V4m12 4h-4V4M8 20v-4H4m12 4v-4h4',
-}
-function deskIcon(key){
-  return `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${deskIcons[key]}"/></svg>`
-}
-function deskButton(key,name){
-  return `<button type="button" data-go="${key}" title="${name}" aria-label="${name}">${deskIcon(key)}</button>`
-}
-function deskChange(t,weekly=false){
-  const value=weekly?swingGap(t.last.close,t.path.length?t.path.at(-2)?.close:t.stock?.prev_close):swingGap(t.last.close,t.entry?.close)
-  const str=weekly&&Number.isFinite(value)?(value>0?'+':'')+(100*value).toFixed(2)+'%':pct(value)
-  return `<strong class="rate ${changeTone(value)}">${str}</strong>`
-}
-function deskGroup(t){
-  const state=swStatus(t)
-  if(['weak','confirmed','lost'].includes(state))return 'weak'
-  if(['strong','breakout'].includes(state))return 'strong'
-  return state
-}
-function deskMatches(prior,filter,search){
-  const term=search.trim().toLowerCase()
-  return prior.filter(t=>(!filter||deskGroup(t)===filter||filter==='held'&&t.last.events.includes('held'))&&
-    (!term||(t.name+' '+t.symbol).toLowerCase().includes(term)))
-}
-function deskGraph(t,mode){
-  return `<div class="plot ${mode}" data-plot="${t.symbol}" data-mode="${mode}" role="group" aria-label="${esc(t.name)} 周 K"></div>`
-}
-function deskName(t){
-  return `<button class="stock-name">${esc(t.name)}</button>`
-}
-function deskGrid(rows,model,report){
-  return `<section><div class="section-title"><h2>本周精选${deskHelp('focus','本周精选',
-    '看哪些股票持续领跑，最多选 8 只。',
-    '先找趋势突破且站上三十周线的股票。过去 13 周，每周按当时的 13 周涨幅排名，进入市场前 20% 的次数越多越靠前。同分先看总市值，再按代码排。',
-    '同一三级行业最多 1 只，跳过前 4 周已入选的股票。点图看依据，去「往期追踪」找老名单。')} <span>${rows.length} 只</span></h2>
-    <span>近 26 周 · 本周涨幅</span></div>
-    ${rows.length?`<div class="stock-grid">${rows.map(t=>{
-      const [tone,evidence]=deskEvidence(t,model,report)
-      return `<article class="tile" data-source="focus" data-stock="${t.symbol}">
-        ${deskName(t)}${deskChange(t,true)}${deskGraph(t,'card')}<small class="${tone}">${esc(evidence)}</small>
-      </article>`
-    }).join('')}</div>`:'<p class="empty">本周没有新入选的股票</p>'}</section>`
-}
-function deskChanges(home,history){
-  const rows=home?history.highlights.filter(t=>!['missing','watch'].includes(swStatus(t))):
-    ['strong','weak'].map(state=>history.prior.find(t=>deskGroup(t)===state)).filter(Boolean)
-  return `<section><div class="section-title"><h2>本周有变化${deskHelp('changes','本周有变化',
-    '看看以前入选的股票，哪些还在走强，哪些已经回落。',
-    home?'优先展示近期入选、状态有变化的代表，最多 3 只，不占本周精选名额。点「查看全部」找回其他股票。':
-      '走强和走弱各取一只代表，有信号才展示。蓝线看十周趋势，虚线看当初突破的前高。',
-    '涨跌幅从最近一次入选的周收盘算到所选周。点股票查看变化。')} <span>入选以来</span></h2>
-    ${home?'<button class="link" data-go="prior">查看全部 →</button>':'<div class="legend"><span>十周线</span><span class="level">原突破位</span></div>'}</div>
-    ${rows.length?`<div class="${home?'highlights':'pairs'}">${rows.map(t=>`
-      <article class="${home?'highlight':'comparison'}" data-source="prior" data-stock="${t.symbol}">
-        ${deskName(t)}<span>${swLabel(t)}</span>${deskChange(t)}
-        ${home?'':`<div class="start">${t.entry.day} 入选　${money(t.entry.close)} → ${money(t.last.close)}</div>
-          ${deskGraph(t,'pair')}<b class="verdict">${esc(deskVerdict(t))}</b>`}
-      </article>`).join('')}</div>`:'<p class="empty">本周暂无代表性变化</p>'}</section>`
-}
-function deskTable(rows){
-  return `<div class="history-row headings"><span>股票</span><span>近 26 周</span><span>入选日期</span><span>入选以来</span><span>当前状态</span></div>`+
-    (rows.map(t=>`<article class="history-row" data-source="table" data-stock="${t.symbol}">
-      <div>${deskName(t)}<small>${t.symbol}</small></div>${deskGraph(t,'mini')}
-      <span class="date">${t.entry.day}</span>${deskChange(t)}<span>${swLabel(t)}</span></article>`).join('')||
-      '<p class="empty">没有符合条件的股票</p>')
-}
-function deskFilters(filter,search){
-  return `<div class="filters"><h2>全部追踪${deskHelp('tracking','全部追踪',
-    '搜名称或代码，找回曾经入选的股票。',
-    '保留近 13 周的往期精选。更早的股票若再次突破或持续走强，站上十周线、高于入选价并守住原突破位，也会出现。',
-    '走强看连续上涨或突破，企稳看回踩后收回，走弱看跌破十周线或未守住原突破位。',
-    '点股票后，可在筛选结果中连续切换。')} <span id="total"></span></h2>
-    <div>${[['','全部'],['strong','走强'],['held','企稳'],['weak','走弱']].map(([key,text])=>
-      `<button data-filter="${key}" aria-pressed="${filter===key}">${text}</button>`).join('')}</div>
-    <input type="search" aria-label="查找往期股票" placeholder="搜索名称或代码" value="${esc(search)}"></div><div id="table"></div>`
-}
-
+// One workspace per host mount. Public data and private records have separate
+// lifetimes. The only account reads live inside the active holdings panel.
 function mountDesk(el,ctx){
+  const {ic,btn,link,tag,kv,nav,idIcons,tabs,marketNames}=weeklyUI
   const doc=el.ownerDocument,box=doc.createElement('div')
   el.append(box)
   const root=box.attachShadow({mode:'open'})
-  const get=id=>root.getElementById(id)
-  root.innerHTML=`<style>${deskStyle}</style><div class="page">
-    <header><h1>周线观察台</h1>
-      <nav aria-label="周线观察台"><button data-go="home">本周发现</button><button data-go="prior">往期追踪</button></nav>
-      <div class="dates">${deskButton('prev','上一周')}<input type="date" aria-label="回看日期">${deskButton('next','下一周')}
-        <button id="latest" data-go="latest">最新</button>${deskButton('refresh','刷新')}</div></header>
-    <main tabindex="-1"></main></div>`
-  const help=bindDeskHelp(root,box)
-  const main=root.querySelector('main'),date=root.querySelector('input')
-  const series=deskSeries(ctx.api),mountChart=ctx.ui?.mountStockChart
-  let model,history,focus,shown,selection,report,industry,peers,all=false,reportError=false
-  let page=0,screen='home',filter='',search='',asOf=reviewFriday(cutoff()),generation=0
-  let releasePlots,releasePeers,releaseTable,chartHandle,origin
-  // Project host controls into the shadow layout without hiding the host CSS.
+  const $=selector=>root.querySelector(selector)
+  const latest=()=>reviewFriday(cutoff())
+  const series=deskSeries(ctx.api)
+  const journal=createWeeklyJournal()
+  const research=createResearch(ctx,getSnapshot)
+  const holdingLocks=new Set()
+  const ui={view:0,sub:0,mode:0,sec:0,source:[],stock:'',more:false,period:52,
+    keyword:'',filter:'all',ord:'rank',page:0,watches:new Set(),dynamic:false,
+    plans:[],planNote:'',preset:'',allow:null,canPreview:!!ctx.ui?.openStockPreview}
+  let asOf=latest(),snapshot,board,report,data,weekError,disposed=false
+  let generation=0,reportToken=0,planToken=0,returnY=0,timer
+  let releasePage,releaseCharts,releaseSheet,restoreFocus,restoreScroll
   const target=doc.createElement('div')
   target.slot='native-chart'
+  target.style.height='640px'
   box.append(target)
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}</style><div class="wd5">
+    <header class="head"><div class="inside">
+     <h1 class="brand">周线观察台</h1>
+     <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
+     <div class="tools">
+      ${btn('prev','','prev','btn square prev','上一周')}
+      <label class="wk btn"><input id="week" type="date" aria-label="回看至"></label>
+      ${btn('next','','next','btn square next','下一周')}
+      ${btn('latest','最新','','link latest')}
+      ${btn('refresh','','history','btn square refresh','重新扫描')}
+      ${btn('guide','','help','btn square guide','使用说明')}
+     </div>
+    </div></header>
+    <main tabindex="-1"><div id="message"></div><div id="body"></div><footer class="row foot"></footer></main>
+    <div id="drawer"></div><div id="toast" role="status"></div>
+  </div>`
+  const body=$('#body'),main=$('main'),input=$('#week')
   function controls(){
-    const latest=reviewFriday(cutoff())
-    date.max=latest
-    date.value=model?.day||asOf
-    root.querySelector('[data-go="next"]').disabled=asOf>=latest
-    get('latest').hidden=asOf>=latest
-    for(const b of root.querySelectorAll('nav button'))b.setAttribute('aria-pressed',String(b.dataset.go===screen))
+    input.max=latest()
+    input.value=snapshot?.day||asOf
+    $('[data-a="latest"]').hidden=asOf>=input.max
+    $('[data-a="next"]').disabled=asOf>=input.max
+    root.querySelectorAll('nav button').forEach((n,i)=>{
+      n.classList.toggle('on',ui.view===i)
+      n.setAttribute('aria-pressed',String(ui.view===i))
+    })
+    $('.wd5>main>.foot').innerHTML=`<span>${esc(snapshot?.day||asOf)} · 完成周 · 前复权 · 仅供研究</span>${btn('guide','使用说明','help','link')}`
   }
-  function stop(){
-    help.close()
-    releasePlots?.()
-    releasePeers?.()
-    releaseTable?.()
-    chartHandle?.unmount()
-    releasePlots=releasePeers=releaseTable=chartHandle=null
+  function toast(message){
+    clearTimeout(timer)
+    $('#toast').innerHTML='<div class="snack">'+esc(message)+'</div>'
+    timer=setTimeout(()=>$('#toast').replaceChildren(),2500)
   }
-  function showTable(){
-    releaseTable?.()
-    shown=deskMatches(history.prior,filter,search)
-    for(const b of root.querySelectorAll('[data-filter]'))b.setAttribute('aria-pressed',String(b.dataset.filter===filter))
-    get('total').textContent=shown.length+' 只'
-    get('table').innerHTML=deskTable(shown)
-    releaseTable=deskCharts(get('table'),model,series,mountChart,shown)
+  function close(){
+    releaseSheet?.()
+    releaseSheet=null
+    $('#drawer').replaceChildren()
+    main.inert=false
+    $('header').inert=false
+    restoreFocus?.focus({preventScroll:true})
+    restoreFocus=null
   }
-  function showIndustries(){
-    help.close()
-    releasePeers?.()
-    const section=get('sectors')
-    get('market').innerHTML=deskMarket(model,report)
-    if(!report){
-      section.innerHTML=reportError?'<p class="empty">行业数据暂不可用　<button class="link" data-go="retry-industry">重试</button></p>':
-        '<p role="status" class="empty">正在核对行业变化…</p>'
-      return
+  function drawer(title,content){
+    close()
+    restoreFocus=root.activeElement
+    main.inert=true
+    $('header').inert=true
+    $('#drawer').innerHTML=`<div class="overlay"><section class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="row cut mb" style="padding-bottom:16px"><h2>${esc(title)}</h2>${btn('close','','close','btn square','关闭')}</div>
+      <div id="sheet-content">${content}</div></section></div>`
+    $('[data-a="close"]').focus()
+    return $('#sheet-content')
+  }
+  function edit(symbol){
+    const dest=drawer('记录我的判断','')
+    releaseSheet=journal.edit(dest,{symbol,model:data.model,stock:data.stocks[symbol],close,saved(){
+      close();toast('已保存至判断记录，离开前请导出私人文件')
+      updateCounts()
+    }})
+  }
+  function guide(){
+    drawer('周线观察台',`<div class="hint">先核对市场，再看研究重点。所有提示只供复核，不会自动下单。</div>
+     <h3 class="gap">研究重点与扩展</h3>
+     <p class="mt">过去 13 周里，滚动 13 周涨幅排在市场前 20% 的周数越多越靠前。同分按总市值、代码排序。同一三级行业取一只，前四周已提醒者跳过。</p>
+     <p class="mt">先固定原三只。再从独立八只中排除重复股票和相同三级行业，补充至多五只。完整候选保留原始名次。行业共振不限制个股入选。</p>
+     <h3 class="gap">个股与日期</h3>
+     <p class="mt">周五北京时间 16 点后确认本周。短周标注最后交易日。点个股查看当时证据，方向键切换，Esc 返回。完整行情会打开最新行情。星标仅在本页保留。</p>
+     <h3 class="gap">数据与个人记录</h3>
+     <p class="mt">历史重建可能受行情修订影响。原始归档保留多版本，缺失不补。个人判断与行业清单可单独导入、导出。刷新或离开前请保存。金融 Agent 仅接收你手动导出的公开证据。</p>
+     <div class="morelinks gap">${btn('refresh','重新扫描','history')}${btn('latest','返回最新周','date')}</div>`)
+  }
+  function exportPublic(){
+    const e=!ui.stock&&ui.mode===4?data.sec[ui.sec]?.event:null
+    const keys=ui.stock?[ui.stock]:e?data.sec[ui.sec].stocks:weeklyScreens(ui,data).listed()
+    if(!keys.length)return toast('当前没有可导出的候选')
+    const task=deskPublicTask(data,keys,e)
+    const title=ui.stock?data.stocks[ui.stock]?.name:e?.industry||weeklyUI.routes[ui.mode]
+    const dest=drawer('交给金融 Agent',`<div class="hint teal">只下载公开研究证据，不自动发送。</div>
+      <section class="gap">${kv('研究范围',esc(title))}${kv('截止日期',data.day)}${kv('标的数量',keys.length+' 只')}
+      ${kv('市场环境',marketNames[data.market.state][0])}</section>
+      <h3 class="gap">文件内容</h3>
+      <p class="mt">日期与行情版本、信号来源、名次、量价证据、风险与反证问题。</p>
+      <div class="hint gap">不含账户、持仓、成本、私人判断与凭据。</div>
+      <h3 class="gap">研究问题</h3>${task.questions.map(q=>'<p class="mt">'+esc(q)+'</p>').join('')}
+      <footer>${btn('close','取消')}<button class="btn primary" id="download">${ic('download')}下载研究文件</button></footer>`)
+    dest.querySelector('#download').onclick=()=>{
+      const url=URL.createObjectURL(new Blob([JSON.stringify(task,null,2)],{type:'application/json'}))
+      const a=doc.createElement('a')
+      a.href=url;a.download='weekly-research-'+data.day+'.json';a.click()
+      setTimeout(()=>URL.revokeObjectURL(url),1000)
+      close()
     }
-    const scroll=section.querySelector('.industries')?.scrollTop||0
-    section.innerHTML=deskIndustries(report,industry,all)
-    if(!industry)return
-    section.querySelector('.industries').scrollTop=scroll
-    peers=deskIndustryRows(model,industry)
-    const pane=section.querySelector('.peers')
-    pane.innerHTML=deskPeers(industry,peers,model,page)
-    releasePeers=deskCharts(pane,model,series,mountChart,peers)
   }
-  function render(){
+  function updateCounts(){
+    const count=$('[data-a="booktab:2"] .num')
+    if(count)count.textContent=journal.size()
+  }
+  function portfolio(){
+    const latestWeek=!(snapshot.lag>=7)&&asOf===latest()&&friday(snapshot.day)===asOf
+    body.innerHTML=`<div class="row intro wrap"><div class="flex"><h2 class="pageTitle">持仓与决策</h2>
+      ${tag(latestWeek?'账户只读':'历史回看','blue')}</div></div>
+      ${tabs(['持仓复核','研究清单','判断记录'],ui.sub,'booktab',[null,ui.watches.size,journal.size()])}
+      <div class="gap" id="personal"></div>`
+    const dest=$('#personal')
+    if(ui.sub===2)return journal.mount(dest,updateCounts)
+    if(ui.sub===0){
+      if(!latestWeek){
+        dest.innerHTML=`<div class="hint">历史周不引用当前账户。${btn('latest','切换至最新周','','link')}</div>`
+        return
+      }
+      return mountHoldings(dest,ctx,{getSnapshot,holdingLocks,tracks:data?.model.tracks,attachCharts:(el,rows)=>deskCharts(el,data.model,series,ctx.ui?.mountStockChart,rows),inspect:openStock,decide:edit})
+    }
+    const list=[...ui.watches].filter(k=>data.stocks[k])
+    dest.innerHTML=`<section class="panel">${weeklyUI.block('本页星标',link('rt:0','添加研究标的'))}
+      <div class="notes">星标不改变系统自选。切换日期时只展示当周有资料的股票，刷新前请将长期判断导出。</div>
+      ${list.map(k=>`<div class="row pad cut wrap">${btn('stk:'+k,esc(data.stocks[k].name)+'　'+k,'','link')}
+        <div class="flex">${btn('edit:'+k,'记录判断','edit')}${btn('watch:'+k,'移除')}</div></div>`).join('')}
+    </section><div id="events"></div>
+    ${latestWeek?'<details id="mywatch" class="panel notes gap"><summary>复核系统自选股</summary><div></div></details>':''}`
+    const {box:nested,wrap}=container($('#events'))
+    const stop=research.mount(wrap)
+    let stopWatch
+    if(latestWeek)$('#mywatch').ontoggle=()=>{
+      if($('#mywatch')?.open&&!stopWatch)stopWatch=mount($('#mywatch div'),ctx,{getSnapshot})
+    }
+    return ()=>{stop();stopWatch?.();nested.remove()}
+  }
+  function clearPage(){
+    releaseCharts?.()
+    releasePage?.()
+    releaseCharts=releasePage=null
+    target.replaceChildren()
+  }
+  function miniCharts(){
+    releaseCharts?.()
+    const rows=Array.from(body.querySelectorAll('[data-plot]'),el=>{
+      const symbol=el.dataset.plot
+      const t=data.model.tracks.get(symbol)
+      if(t)return t
+      return {symbol,path:[],entry:{h4:data.stocks[symbol]?.phase_v1?.h4}}
+    })
+    releaseCharts=deskCharts(body,data.model,series,ctx.ui?.mountStockChart,rows)
+  }
+  function bigChart(){
+    const k=ui.stock,r=data.stocks[k]
+    const original=data.model.tracks.get(k)?.entry
+    const entry=r.trend_rank||r.reversal_rank?{day:data.day,h4:r.trend_rank?r.phase_v1?.h4:null,label:'触发'}:r.lead?null:original
+    return mountWeeklyChart(target,ctx,{symbol:k,stock:r,day:data.day,market:data.market,
+      revision:data.model.revision,series,entry,period:ui.period,lead:r.lead})
+  }
+  function controlsForWeek(){
     controls()
-    if(!model)return
-    stop()
-    box.scrollTop=0
-    if(screen==='home'){
-      main.innerHTML='<div class="market" id="market"></div><section id="sectors"></section><div id="focus"></div>'+deskChanges(true,history)
-      showIndustries()
-      get('focus').innerHTML=deskGrid(focus,model,report)
-      releasePlots=deskCharts(get('focus'),model,series,mountChart,focus)
+    const warnings=[]
+    if(snapshot?.lag>=7)warnings.push('行情滞后，暂不使用当前账户。')
+    if(ui.reportError)warnings.push('行业或背离数据不可用。')
+    $('#message').innerHTML=warnings.length?`<div class="hint amber mb">${warnings.join(' ')}${btn('retry','重新加载','','link')}</div>`:''
+  }
+  function render(y=0){
+    clearPage()
+    controlsForWeek()
+    const screens=data&&weeklyScreens(ui,data)
+    if(ui.stock&&data){
+      body.innerHTML=screens.detail()
+      releasePage=bigChart()
+    }else if(ui.view===3&&snapshot&&(data||weekError)){
+      releasePage=mountWeeklyReview(body,ctx,{day:snapshot.day,model:data?.model,dynamic:ui.dynamic,
+        onDay:(d,k)=>{reset(1);load(friday(d),k)}})
+    }else if(!data){
+      const market=snapshot?.swing?.market
+      const hint=weekError?esc(weekError)+' '+btn('refresh','重试','','link'):'正在核对'+(snapshot?'全部候选与历史名次':'本周行情')+'…'
+      body.innerHTML=(market?swingMarket(market):'')+`<div class="hint gap" role="status">${hint}</div>`
+      if(snapshot&&ui.view<2)basicList()
+    }else if(ui.view===2){
+      releasePage=portfolio()
     }else{
-      main.innerHTML=deskChanges(false,history)+deskFilters(filter,search)
-      releasePlots=deskCharts(main,model,series,mountChart,history.prior)
-      showTable()
-      main.querySelector('input').oninput=e=>{search=e.target.value;showTable()}
-    }
-  }
-  function back(){
-    if(!selection)return
-    selection=null
-    render()
-    const scroll=root.querySelector('.industries')
-    if(scroll)scroll.scrollTop=origin.industryScroll
-    const pane=root.querySelector('.peer-grid')
-    if(pane)pane.scrollTop=origin.peerScroll
-    box.scrollTop=origin.top
-    const b=main.querySelector(`[data-source="${origin.source}"][data-stock="${origin.symbol}"] .stock-name`)
-    const target=b||main
-    target.focus({preventScroll:true})
-  }
-  function select(symbol){
-    const t=selection.rows.find(row=>row.symbol===symbol)
-    if(!t)return
-    help.close()
-    selection.current=t
-    for(const btn of get('stocks').querySelectorAll('button')){
-      const active=btn.dataset.switch===symbol
-      btn.setAttribute('aria-pressed',String(active))
-      if(active){
-        const area=btn.parentElement
-        if(btn.offsetTop<area.scrollTop)area.scrollTop=btn.offsetTop
-        else if(btn.offsetTop+btn.offsetHeight>area.scrollTop+area.clientHeight)
-          area.scrollTop=btn.offsetTop+btn.offsetHeight-area.clientHeight
+      ui.savedEvent=!!data.sec[ui.sec]&&research.has(data.sec[ui.sec].event.id)
+      body.innerHTML=ui.view===0?screens.home():screens.find()
+      miniCharts()
+      if(ui.view===1&&ui.mode===3&&data.leadReady){
+        body.insertAdjacentHTML('beforeend','<details id="validation" class="panel pad gap"><summary>核对行业轮动与背离 · 历史名单和突破结果</summary><div id="leadBoard"></div></details>')
+        const panel=$('#validation')
+        panel.ontoggle=()=>{
+          if(panel.isConnected&&panel.open&&!releasePage)releasePage=mountLead($('#leadBoard'),ctx,report)
+        }
       }
     }
-    get('quote').innerHTML=`<h2>${esc(t.name)}${deskHelp('chart','个股图表',
-      '默认看最近 52 周，日期截止到当前选中的交易周。',
-      '悬停查看某根 K 线，双指缩放，拖动回看。点「主图」调整均线，点「指标设置」选择指标。',
-      '图上标记触发或入选的时间。「完整行情」和「当前行情」会打开最新行情。')}</h2><span>${esc(symbol)} · ${esc(t.event?.industry||t.stock?.l3_name||'')}</span>
-      <b>${money(t.last.close)}</b>${deskChange(t,true)}
-      <div class="actions">${t.entry?`<span>${t.event?'触发':'入选'} ${esc(t.entry.day)} · ${money(t.entry.close)}</span>`:''}${ctx.ui?.openStockPreview?`<button class="host" data-go="host">${asOf<reviewFriday(cutoff())?'当前':'完整'}行情 ↗</button>`:''}${deskButton('expand','全屏')}</div>`
-    get('research').innerHTML=deskResearch(t,model,report)
-    get('picker').value=symbol
-    syncExpand()
-    if(!mountChart){get('message').textContent='请更新主程序以启用嵌入图表';return}
-    const entry=t.entry
-    const options={mode:'detail',symbol,asOf:model.day,period:'weekly',visibleBars:52,level:entry?.h4,
-      expectedClose:t.last.close,marker:entry?{date:entry.day,label:t.event?'触发':'入选'}:undefined}
-    if(chartHandle)chartHandle.update(options)
-    else chartHandle=mountChart(target,options)
+    box.scrollTop=y
   }
-  function detail(row){
-    const {stock:symbol,source}=row.dataset
-    const rows={focus,peers,table:shown,prior:history.prior}[source]
-    const weekly=source==='focus'||source==='peers'&&!industry.age
-    const title=source==='focus'?'本周精选':source==='peers'?industry.industry:'往期追踪'
-    origin={top:box.scrollTop,symbol,source,industryScroll:root.querySelector('.industries')?.scrollTop||0,
-      peerScroll:root.querySelector('.peer-grid')?.scrollTop||0}
-    stop()
-    selection={rows}
-    box.scrollTop=0
-    main.innerHTML=`<div class="back-row"><button data-go="back">${deskIcon('back')}返回${screen==='home'?'本周发现':'往期追踪'}</button>
-      <select id="picker" aria-label="切换股票">${rows.map(r=>`<option value="${r.symbol}">${esc(r.name)}</option>`).join('')}</select></div>
-      <div class="workspace"><aside><div class="column-head"><b>${esc(title)}${deskHelp('list','切换股票',
-          '这里沿用进入详情时的名单。点击名称或按 ↑ ↓ 切股，按 Esc 返回原位置。',
-          weekly?'涨跌幅对比上一周收盘价。':'涨跌幅从入选或触发当周的收盘价算起。')}</b><span>${weekly?'周涨幅':'入选以来'}</span></div>
-        <div id="stocks">${rows.map(r=>`<button data-switch="${r.symbol}"><span>${esc(r.name)}</span>${deskChange(r,weekly)}</button>`).join('')}</div>
-        <div class="keys">↑　↓　切换股票　　 Esc 返回</div></aside>
-        <div id="chart" tabindex="-1"><div id="quote" class="price"></div><div id="message"></div>
-        <slot name="native-chart"></slot><div id="research"></div></div></div>`
-    get('picker').onchange=e=>select(e.target.value)
-    select(symbol)
+  function basicList(){
+    const rows=snapshot.stocks.filter(r=>r.trend||r.reclaim&&!r.repeated)
+    body.insertAdjacentHTML('beforeend',`<div class="panel gap pad"><h2>基础形态 · ${rows.length} 只</h2>
+      <p class="sm mt">${weekError?"":"先展示前 12 只。"}未叠加三十周线与历史筛选，最终候选以复核后的名单为准。</p>
+      <div class="morelinks gap">${rows.filter(r=>swingCode(r.symbol)).slice(0,weekError?rows.length:12).map(r=>btn('preview:'+r.symbol,esc(r.name)+' · '+(r.trend?'突破':'收复'))).join('')}</div></div>`)
+  }
+  function reset(view,mode=0,sub=0){
+    close()
+    ++planToken
+    Object.assign(ui,{view,mode,sub,stock:'',sec:0,page:0,more:false,dynamic:false,
+      filter:'all',keyword:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
+  }
+  function openStock(k){
+    if(!data?.stocks[k])return toast('当周没有该股票的可用资料')
+    returnY=box.scrollTop
+    restoreScroll=body.querySelector('.sectorBox>section')?.scrollTop||0
+    const keys=ui.view===1?(ui.mode===4?data.sec[ui.sec]?.stocks:weeklyScreens(ui,data).listed()):
+      Array.from(body.querySelectorAll('[data-a^="stk:"]'),e=>e.dataset.a.slice(4))
+    ui.source=keys?.includes(k)?keys.filter(x=>data.stocks[x]):[k]
+    ui.stock=k
+    ui.period=data.stocks[k].lead?26:52
+    render()
     main.focus({preventScroll:true})
   }
-  function expanded(){
-    return !!root.fullscreenElement||get('chart')?.classList.contains('fullscreen')
+  function preview(k){
+    const list=ui.stock?ui.source:[k]
+    const names=new Map(snapshot.stocks.map(r=>[r.symbol,r.name]))
+    if(!ctx.ui?.openStockPreview?.({symbol:k,name:names.get(k),navList:list.map(symbol=>({symbol,name:names.get(symbol)}))}))
+      toast('当前主程序不支持打开最新行情')
   }
-  function syncExpand(){
-    const b=root.querySelector('[data-go="expand"]')
-    if(!b)return
-    b.innerHTML=deskIcon(expanded()?'shrink':'expand')
-    b.title=expanded()?'退出全屏':'全屏'
-    b.setAttribute('aria-label',b.title)
-  }
-  async function expand(){
-    const chart=get('chart')
-    if(root.fullscreenElement)await doc.exitFullscreen()
-    else if(chart.classList.contains('fullscreen'))chart.classList.remove('fullscreen')
-    else{
-      try{await chart.requestFullscreen()}
-      catch{chart.classList.add('fullscreen')}
-    }
-    syncExpand()
-    chart.focus({preventScroll:true})
-  }
-  function navigate(id){
-    selection=null
-    screen=id
+  async function apply(){
+    const id=ui.preset
+    if(!id)return go('clear')
+    const token=++planToken,day=data.day
+    ui.planNote='正在复核 '+day
     render()
-  }
-  const request=(key,day,timeoutMs=60000)=>ctx.api.extensionRequest('research.weekly-desk',key+'?as_of='+day,{timeoutMs})
-  async function loadIndustries(token,day){
-    reportError=false
     try{
-      const next=await request('changes',day)
-      if(token!==generation)return
-      checkReport(next,model.day)
-      if(next.previous_market?.day>=model.day||next.events.some(e=>!e.then?.n||e.stocks.length>e.then.n))throw Error('行业数据不一致')
-      report=next
-      industry=report.events[0]
+      const result=await ctx.api.screenerRunPreset(id,undefined,day,undefined,'stock','1d',true)
+      if(token!==planToken)return
+      if(result.as_of!==day||result.strategy&&result.strategy!==id||!Array.isArray(result.rows)||
+         result.rows.some(r=>!swingCode(r.symbol)||r.date&&r.date!==day))throw Error('策略结果的日期或代码不一致')
+      ui.allow=new Set(result.rows.map(r=>r.symbol))
+      ui.planNote='已叠加 '+day+' 的日线筛选。'+(result.total>result.rows.length?'宿主只返回部分结果。':'')+(result.warnings||[]).join(' ')
+    }catch(e){
+      if(token!==planToken)return
+      ui.allow=null
+      ui.planNote='未叠加策略。'+e.message
+    }
+    ui.page=0
+    if(!ui.stock)render()
+  }
+  function go(action){
+    const [a,v]=action.split(':')
+    let y=0
+    if(a==='v')reset(+v)
+    else if(a==='prev'||a==='next')return load(reviewFriday(asOf,a==='prev'?-1:1))
+    else if(a==='latest')return load(latest())
+    else if(a==='retry'&&data)return fetchReport(generation)
+    else if(a==='retry'||a==='refresh')return load(asOf)
+    else if(a==='close')return close()
+    else if(a==='guide')return guide()
+    else if(a==='preview')return preview(v)
+    else if(!data)return
+    else if(a==='rt')reset(1,+v)
+    else if(a==='ind'){reset(1,4);ui.sec=+v}
+    else if(a==='booktab')reset(2,0,+v)
+    else if(a==='mov'){reset(3);ui.dynamic=true}
+    else if(a==='more'){ui.more=!ui.more;y=box.scrollTop}
+    else if(a==='market')return drawer('市场判断依据',swingMarket(data.market)+
+      '<p class="hint gap">'+esc(data.market.reason||'指数资料不足，暂停新增。')+'</p>'+
+      '<p class="gap">强市复核趋势，过渡期仅在空仓时复核一只放量收复，模拟参考仓位 10%。下跌、震荡或资料不足时暂停新增。账户限制不会过滤研究池。</p>')
+    else if(a==='stk')return openStock(v)
+    else if(a==='quote')return preview(ui.stock)
+    else if(a==='export'){
+      if(!ui.stock&&ui.mode===4&&!data.sec[ui.sec])return toast('当前没有可导出的行业')
+      return exportPublic()
+    }
+    else if(a==='edit')return edit(v)
+    else if(a==='watch'){
+      if(ui.watches.has(v))ui.watches.delete(v)
+      else ui.watches.add(v)
+      y=box.scrollTop
+      toast(ui.watches.has(v)?'已加入本页研究清单':'已移出研究清单')
+    }
+    else if(a==='event'){
+      if(research.add(data.sec[ui.sec].event))toast('已保存到持仓与决策 → 研究清单')
+      else toast('该事件已在研究清单中')
+    }
+    else if(a==='apply')return apply()
+    else if(a==='clear'||a==='reset'){
+      ++planToken
+      Object.assign(ui,{allow:null,preset:'',planNote:'',page:0})
+      if(a==='reset'){ui.keyword='';ui.filter='all'}
+    }
+    else if(a==='filter'){ui.filter=v;ui.page=0}
+    else if(a==='pg'){ui.page=+v;y=box.scrollTop}
+    else if(a==='period'){ui.period=+v;y=box.scrollTop}
+    else if(a==='switch'){
+      const {source,stock}=ui
+      ui.stock=source[(source.indexOf(stock)+source.length+Number(v))%source.length]
+      y=box.scrollTop
+    }
+    else if(a==='back'){ui.stock='';y=returnY}
+    else return
+    render(y)
+    if(a==='back'&&$('.sectorBox>section'))$('.sectorBox>section').scrollTop=restoreScroll
+  }
+  const request=(key,date)=>ctx.api.extensionRequest('research.weekly-desk',key+'?as_of='+date,{timeoutMs:120000})
+  async function getSnapshot(date){
+    const d=reviewFriday(date||cutoff())
+    if(snapshot&&asOf===d)return snapshot
+    const value=decodeSnapshot(await request('discover',d),d)
+    if(!swingValidDay(value.day))throw Error('缺少行情日期')
+    return value
+  }
+  async function fetchReport(week){
+    const token=++reportToken
+    const current=()=>week===generation&&token===reportToken
+    try{
+      const candidate=await request('changes',asOf)
+      if(!current())return
+      checkReport(candidate,snapshot.day)
+      const prices=new Map(snapshot.stocks.map(r=>[r.symbol,r.close]))
+      if(candidate.previous_market?.day>=snapshot.day||candidate.events.some(e=>!e.then?.n||e.stocks.length>e.then.n||
+        (!e.age&&e.stocks.some(r=>!prices.has(r.symbol)||Math.abs(prices.get(r.symbol)-r.close)>.005))))
+        throw Error('行业统计不一致')
+      report=candidate
+      ui.reportError=false
     }catch{
-      if(token!==generation)return
-      reportError=true
+      if(!current())return
+      report=null
+      ui.reportError=true
     }
-    if(selection)get('research').innerHTML=deskResearch(selection.current,model,report)
-    else if(screen==='home'){
-      showIndustries()
-      for(const [i,el] of root.querySelectorAll('.tile small').entries()){
-        const [tone,evidence]=deskEvidence(focus[i],model,report)
-        el.className=tone
-        el.textContent=evidence
-      }
+    if(!data)return
+    data=deskSnapshot(snapshot,board,report,ui.reportError)
+    ui.reportError=!data.leadReady
+    // Do not tear down a chart, an open form or a read-only account on late arrival.
+    if(ui.view>=2||ui.stock||$('#drawer').firstChild)return controlsForWeek()
+    const field=root.activeElement
+    const typing=field?.id==='query'
+    const cursor=typing?field.selectionStart:0
+    render(box.scrollTop)
+    if(typing&&$('#query')){
+      $('#query').focus({preventScroll:true})
+      $('#query').setSelectionRange(cursor,cursor)
     }
   }
-  async function load(day){
+  async function load(date,symbol){
     const token=++generation
-    const latest=reviewFriday(cutoff())
-    asOf=day&&day<=latest?reviewFriday(day):latest
-    selection=model=report=industry=null
-    page=0
-    all=reportError=false
-    stop()
-    controls()
-    box.scrollTop=0
-    main.innerHTML='<p role="status" class="empty">正在核对本周名单…</p>'
-    const requestDay=asOf
+    reset(ui.view,ui.mode,ui.sub)
+    asOf=date&&date<=latest()?reviewFriday(date):latest()
+    snapshot=board=report=data=weekError=null
+    ui.reportError=false
+    series.clear()
+    render()
     try{
-      const data=decodeSnapshot(await request('discover',requestDay),requestDay)
+      const snap=await getSnapshot(asOf)
       if(token!==generation)return
-      if(!data.swing?.ready)throw Error('本周行情或历史资料不足')
-      const board=await request('swing',requestDay,90000)
-      if(token!==generation)return
-      if(board.day!==data.day||!data.swing.source_id||board.source_id!==data.swing.source_id)
-        throw Error('行情已更新，请刷新')
-      const next=swingModel({...data,swing:board})
-      if(!next||!Array.isArray(board.focus_picks))throw Error('本周名单暂不可用')
-      next.stocks=new Map(data.stocks.map(s=>[s.symbol,s]))
-      history=swHistory(next)
-      focus=next.focus.map(symbol=>next.tracks.get(symbol)||{
-        symbol,name:next.index.get(symbol).name,stock:next.stocks.get(symbol),path:[],last:{close:null,events:['missing']}
-      })
-      model=next
+      snapshot=snap
+      if(!snap.swing?.ready)throw Error(snap.swing?.reason||'历史成分、市值或行情不足')
       render()
-      loadIndustries(token,requestDay)
-    }catch(error){
+      fetchReport(token)
+      const ranked=await request('swing',asOf)
       if(token!==generation)return
-      main.innerHTML=`<p role="alert" class="empty">${esc(error.message||'加载失败')} <button class="link" data-go="refresh">重试</button></p>`
+      board=ranked
+      if(!board.ready)throw Error(board.reason||'历史名次不可用')
+      if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
+        throw Error('行情已更新，请重新扫描')
+      data=deskSnapshot(snap,board,report,ui.reportError)
+      if(report&&!data.leadReady)ui.reportError=true
+      render()
+      if(symbol){
+        if(data.stocks[symbol])openStock(symbol)
+        else toast('该股不在当周可用成分中')
+      }
+    }catch(e){
+      if(token!==generation)return
+      weekError=e?.message||'加载失败，请核对行情'
+      render()
     }
   }
-  date.onchange=()=>load(date.value)
   root.addEventListener('click',e=>{
-    const button=e.target.closest('button')
-    const go=button?.dataset.go
-    if(go==='prev'||go==='next')load(reviewFriday(asOf,go==='prev'?-1:1))
-    else if(go==='latest')load()
-    else if(go==='refresh'){series.clear();load(asOf)}
-    else if(['home','prior'].includes(go))navigate(go)
-    else if(go==='retry-industry'){loadIndustries(generation,asOf);showIndustries()}
-    else if(go==='industries'){all=!all;showIndustries()}
-    else if(button?.dataset.page){page+=Number(button.dataset.page);showIndustries()}
-    else if(button?.hasAttribute('data-industry')){
-      page=0
-      industry=report.events[Number(button.dataset.industry)]
-      showIndustries()
-    }
-    else if(go==='back')back()
-    else if(go==='expand')expand()
-    else if(go==='host'){
-      const {name,symbol}=selection.current
-      if(!ctx.ui.openStockPreview({name,symbol,navList:selection.rows.map(({name,symbol})=>({name,symbol}))}))
-        get('message').textContent='当前版本不支持打开完整行情'
-    }else if(button?.hasAttribute('data-filter')){
-      filter=button.dataset.filter
-      showTable()
-    }else if(button?.dataset.switch)select(button.dataset.switch)
-    else{
-      const row=e.target.closest('[data-stock]')
-      if(row)detail(row)
-    }
+    if(e.target.classList.contains('overlay'))return close()
+    const el=e.target.closest('[data-a]')
+    if(el)go(el.dataset.a)
   })
   root.addEventListener('keydown',e=>{
-    if(!selection||e.defaultPrevented||e.target.closest('input,select,textarea,[contenteditable=true],[role=menu],[role=dialog]')||e.altKey||e.metaKey||e.ctrlKey)return
-    if(e.key==='Escape'){
-      if(expanded())expand()
-      else back()
-    }else if(['ArrowDown','ArrowUp'].includes(e.key)){
-      const {rows,current}=selection
-      const i=rows.indexOf(current)
-      const next=rows[(i+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length]
-      select(next.symbol)
-      if(!expanded())main.focus({preventScroll:true})
-    }else return
+    if(e.key==='Escape'&&$('.sheet')){close();return}
+    if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey||e.target.closest('input,select,textarea,.sheet,[contenteditable],slot'))return
+    if(e.key==='Enter'&&e.target.matches('article[data-a],tr[data-a]'))go(e.target.dataset.a)
+    else if(!ui.stock)return
+    else if(e.key==='Escape')go('back')
+    else if(e.key==='ArrowDown'||e.key==='ArrowUp')go('switch:'+(e.key==='ArrowDown'?1:-1))
+    else return
     e.preventDefault()
     e.stopPropagation()
   })
-  root.addEventListener('fullscreenchange',syncExpand)
+  root.addEventListener('change',e=>{
+    if(e.target===input){
+      if(input.value&&input.value!==asOf)return load(input.value)
+      return controls()
+    }
+    if(e.target.id==='sort'){ui.ord=e.target.value;ui.page=0;render()}
+    if(e.target.id==='preset'){
+      ++planToken
+      ui.advanced=true;ui.preset=e.target.value;ui.allow=null;ui.page=0;ui.planNote=''
+      render()
+    }
+  })
+  root.addEventListener('input',e=>{
+    if(e.target.id!=='query')return
+    ui.keyword=e.target.value.trim()
+    ui.page=0
+    $('#results').innerHTML=weeklyScreens(ui,data).results()
+    miniCharts()
+  })
+  if(ctx.api.screenerStrategies)ctx.api.screenerStrategies('stock','1d').then(r=>{
+    if(disposed)return
+    ui.plans=r.presets.filter(p=>!p.research_only&&!p.library?.archived&&p.asset_types?.includes('stock')&&p.timeframes?.includes('1d'))
+    if($('#preset'))for(const p of ui.plans){
+      const option=doc.createElement('option');option.value=p.id;option.textContent=p.name;$('#preset').append(option)
+    }
+  }).catch(()=>{ui.planNote='策略库不可用，仍可查看周线原名单。'})
   load(asOf)
   return ()=>{
-    generation++
-    stop()
-    help.dispose()
+    disposed=true
+    ++generation
+    ++planToken
+    clearTimeout(timer)
+    clearPage()
+    close()
+    research.dispose()
+    journal.dispose()
     series.clear()
     box.remove()
   }
 }
+weeklyDeskPack.routes[0].mount=mountDesk
 
-weeklyDeskPack.routes[0].mount=(el,ctx)=>ctx.demo?mountHub(el,ctx):mountDesk(el,ctx)
-weeklyDeskPack.routes.push({id:'weekly-desk-classic',path:'/weekly-desk-classic',mount:mountHub})
+// Old bookmarks have no page or navigation entry of their own.
+weeklyDeskPack.routes.push({
+  id:'weekly-desk-classic',path:'/weekly-desk-classic',
+  mount(el){el.ownerDocument.defaultView.location.replace('/weekly-desk')}
+})

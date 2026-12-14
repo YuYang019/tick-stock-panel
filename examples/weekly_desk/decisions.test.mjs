@@ -3,10 +3,13 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {resolveObjectURL} from 'node:buffer'
 
-const source=await readFile(new URL('decisions.js',import.meta.url),'utf8')
-const helpers='export {wdDecisionBoard,wdDecisionWeek,wdDecisionAppend,wdDecisionExport,wdDecisionMerge}'
-const {createDecisionJournal,wdDecisionBoard:board,wdDecisionWeek:week,wdDecisionAppend:append,
-  wdDecisionExport:dump,wdDecisionMerge:merge}=await import('data:text/javascript;base64,'+
+import {createRequire} from 'node:module'
+
+const source=(await Promise.all(['weekly_desk','swing','decisions'].map(key=>
+  readFile(new URL(key+'.js',import.meta.url),'utf8')))).join('\n')
+const helpers='export {wdDecisionBoard,wdDecisionWeek,wdDecisionAppend,wdDecisionExport,wdDecisionMerge,wdDecisionTiming}'
+const {createWeeklyJournal,wdDecisionBoard:board,wdDecisionWeek:week,wdDecisionAppend:append,
+  wdDecisionExport:dump,wdDecisionMerge:merge,wdDecisionTiming:timing}=await import('data:text/javascript;base64,'+
   Buffer.from(source+'\n'+helpers).toString('base64'))
 
 const current='2025-06-27',older='2025-06-20'
@@ -27,6 +30,13 @@ function journal(...days){
     return [day,w]
   }))
 }
+
+test('retrospective label follows next Friday at 16:00 in Shanghai, even after a short trading week',()=>{
+  for(const day of [current,'2025-06-25']){
+    assert.equal(timing(day,'2025-07-04T07:59:59.999Z'),'当周记录')
+    assert.equal(timing(day,'2025-07-04T08:00:00.000Z'),'历史回看')
+  }
+})
 
 test('original order and duplicate route ranks survive, host private fields never enter files',()=>{
   const s=snapshot(),w=week(board(s))
@@ -87,134 +97,174 @@ test('manual import is atomic, accepts a compatible longer history and rejects c
   assert.equal(copy.size,2)
 })
 
-// The native widget depends on ownerDocument only. Stub the specific elements it owns.
-function surface(){
-  const nodes=new Map(),downloads=[]
-  const doc={createElement:tag=>({
-    tag,children:[],value:'',hidden:false,
-    replaceChildren(...items){this.children=items},
-    append(...items){this.children.push(...items)},
-    setAttribute(k,v){this[k]=v},
-    focus(){this.focused=true},
-    click(){if(tag==='a')downloads.push(resolveObjectURL(this.href));else this.onclick?.()}
-  })}
-  const el={
-    ownerDocument:doc,
-    set innerHTML(html){
-      this.markup=html
-      nodes.clear()
-      for(const [,key] of html.matchAll(/data-wdj-([a-z]+)(?=[ >])/g))nodes.set(key,doc.createElement(key))
-    },
-    querySelector(selector){return nodes.get(selector.slice(10,-1))},
-    replaceChildren(){nodes.clear()}
-  }
-  function read(key){return nodes.get(key)}
-  function input(key,value){
-    const node=read(key)
-    node.value=value
-    node.oninput?.()
-    node.onchange?.()
-  }
-  function save(reason='基本面未变'){
-    input('why',reason)
-    input('until','周收跌回原线')
-    read('save').click()
-  }
-  async function load(text){
-    const field=read('file')
-    field.files=[{size:100,text:async()=>text}]
-    await field.onchange()
-  }
-  return {el,read,input,save,load,downloads}
+function report(day=current){
+  const rows=snapshot().candidates.map((r,i)=>({...r,trend_rank:i<2?r.rank:null,
+    reversal_rank:i===2?1:null,routes:i===2?['reversal']:['trend']}))
+  return {day,market:{state:'dry'},revision:'immutable-revision',version:'swing-v1',
+    picks:[a,b],focus:[b,c],rows,expanded:true}
 }
 
-test('date switching preserves drafts and decisions per page and a revised list never rewrites a choice',async()=>{
-  const mount=createDecisionJournal(),other=createDecisionJournal()
-  const {el,read,input,save,downloads}=surface()
-  const release=mount(el,snapshot())
-  input('why','原始判断')
-  mount(el,snapshot(older))
-  release()
-  assert.equal(read('why').value,'')
-  mount(el,snapshot())
-  assert.equal(read('why').value,'原始判断')
-  read('save').click()
-  assert.match(read('notice').textContent,/请填写/)
-  read('replace').click()
-  input('target',c)
+function setup(t){
+  const require=createRequire(new URL('../../frontend/package.json',import.meta.url))
+  try{require.resolve('jsdom')}catch{return t.skip('DOM test needs the frontend dev dependencies')}
+  const dom=new (require('jsdom').JSDOM)('<main></main><aside></aside>')
+  const doc=dom.window.document,el=doc.querySelector('main'),drawer=doc.querySelector('aside')
+  const page=createWeeklyJournal(),downloads=[]
+  dom.window.HTMLAnchorElement.prototype.click=function(){downloads.push(resolveObjectURL(this.href))}
+  let release,detach=page.mount(el)
+  const get=key=>drawer.querySelector('[data-wdj-'+key+']')||doc.querySelector('[data-wdj-'+key+']')
+  function edit(symbol=c,model=report()){
+    release?.()
+    release=page.edit(drawer,{symbol,model,stock:{symbol,name:'非重点',qty:77,balance:3,secret:'sensitive'},
+      close:()=>release(),saved:()=>{release();detach();detach=page.mount(el)}})
+  }
+  function save(text='私人判断'){
+    get('why').value=text
+    get('until').value='周收失守'
+    get('save').click()
+  }
+  async function load(text){
+    const file=get('file')
+    Object.defineProperty(file,'files',{value:[{text:async()=>text}],configurable:true})
+    await file.onchange()
+  }
+  async function exported(){
+    get('export').click()
+    return await downloads.at(-1).text()
+  }
+  function unmount(){release?.();detach();page.dispose()}
+  t.after(()=>{unmount();dom.window.close()})
+  return {el,drawer,get,edit,load,save,exported,page,unmount}
+}
+
+test('independent decisions preserve the original three, omit account data and round trip in v2',async t=>{
+  const ui=setup(t)
+  if(!ui)return
+  const {edit,drawer,get,save,page,exported,load}=ui
+  edit()
+  assert.match(get('picks').textContent,/甲.*乙/)
+  get('save').click()
+  assert.match(get('notice').textContent,/请填写/)
+  assert.equal(page.size(),0)
   save()
-  input('slot',b)
-  read('replace').click()
-  assert.ok(!read('target').children.some(x=>x.value===c))
-  read('skip').click()
-  save('风险过高')
-  mount(el,{...snapshot(),version:'swing-v2'})
-  assert.match(read('context').textContent,/swing-v1/)
-  assert.match(read('warning').textContent,/沿用/)
-  assert.match(read('count').textContent,/2 \/ 2/)
-  read('export').click()
-  const file=JSON.parse(await downloads.at(-1).text())
-  assert.deepEqual(file.weeks[0].entries.map(x=>x.symbol),[c,null])
-  assert.equal(file.weeks[0].board.version,'swing-v1')
-  mount.dispose()
-  assert.equal(read('slot'),undefined)
-  mount(el,snapshot())
-  assert.equal(read('slot'),undefined)
-  other(el,snapshot())
-  assert.equal(read('export').disabled,true)
-  other.dispose()
+  edit('600000.SH')
+  assert.equal(get('replace').disabled,true)
+  get('priority').click()
+  save()
+  edit(b)
+  get('pass').click()
+  save()
+  assert.equal(page.size(),3)
+  assert.equal(drawer.childElementCount,0)
+  const text=await exported()
+  assert.doesNotMatch(text,/qty|balance|secret|sensitive/)
+  const file=JSON.parse(text)
+  assert.equal(file.version,2)
+  const {board:frozen,entries}=file.weeks[0]
+  assert.deepEqual(frozen.picks.map(x=>x.symbol),[a,b])
+  assert.deepEqual(entries.map(x=>x.action),['watch','priority','pass'])
+  assert.equal(entries[1].symbol,'600000.SH')
+  assert.equal(entries[1].revision,'immutable-revision')
+  assert.match(ui.el.textContent,/回看/)
+  const target=new Map()
+  assert.equal(merge(target,text),3)
+  assert.equal(dump(target),text)
+  const renamed=JSON.parse(text)
+  renamed.weeks[0].entries[0].name='改写原候选名称'
+  assert.throws(()=>merge(new Map(),JSON.stringify(renamed)))
+  await load(text)
+  assert.equal(page.size(),3)
+  for(const change of [
+    e=>{e.qty=1},e=>{e.action='replace';e.original=a},e=>{e.symbol='n/a'},
+    e=>{e.revision=''},e=>{e.name=''},e=>{e.action='constructor'}
+  ]){
+    const invalid=JSON.parse(text)
+    change(invalid.weeks[0].entries[1])
+    assert.throws(()=>merge(new Map(),JSON.stringify(invalid)))
+  }
 })
 
-test('unavailable and empty boards allow manual history inspection, text does not become markup',async()=>{
-  const mount=createDecisionJournal()
-  const {el,read,load}=surface()
-  mount(el,null)
-  assert.ok(read('editor').hidden)
-  const file=JSON.parse(dump(journal(current)))
+test('replace targets only original slots, and observation and revised data never rewrite frozen picks',async t=>{
+  const ui=setup(t)
+  if(!ui)return
+  const {edit,get,save,page,exported}=ui
+  const data=report()
+  edit(c,data)
+  get('replace').click()
+  assert.deepEqual([...get('slot').options].map(x=>x.value),[a,b])
+  get('slot').value=b
+  save()
+  edit(c,{...data,revision:'updated'})
+  assert.match(ui.drawer.textContent,/沿用/)
+  data.picks=[b]
+  data.rows.pop()
+  edit(c,data)
+  assert.match(ui.drawer.textContent,/沿用/)
+  assert.match(get('picks').textContent,/甲.*乙/)
+  get('replace').click()
+  get('slot').value=a
+  save()
+  assert.match(get('notice').textContent,/其他名额/)
+  get('watch').click()
+  save()
+  assert.equal(page.size(),2)
+  const file=JSON.parse(await exported())
+  assert.deepEqual(file.weeks[0].entries.map(x=>[x.original,x.action,x.symbol]),[[b,'replace',c],[null,'watch',c]])
+  edit(a,report(older))
+  assert.equal(get('why').value,'')
+  get('why').value='未保存'
+  get('cancel').click()
+  edit(c)
+  assert.equal(get('why').value,'')
+  assert.equal(get('replace').getAttribute('aria-pressed'),'false')
+})
+
+test('legacy 2.5 and 4.1.1 decisions import safely with no current board and no HTML interpretation',async t=>{
+  const ui=setup(t)
+  if(!ui)return
+  const {el,drawer,edit,get,save,page,exported,load}=ui
+  edit(a,null)
+  assert.equal(get('save'),null)
+  assert.match(drawer.textContent,/原名单/)
+  const file=JSON.parse(dump(journal(current,older)))
+  const old=file.weeks[1].board
+  old.version='swing-v1-focus8'
+  for(let i=4;i<=8;i++)old.candidates.push({symbol:'60000'+i+'.SH',name:'旧版'+i,rank:i,routes:['趋势突破']})
+  old.picks=[...old.candidates]
   const untrusted='<img src=x onerror=alert(1)>'
   file.weeks[0].entries[0].reason=untrusted
   await load(JSON.stringify(file))
-  assert.match(read('notice').textContent,/新增 1 条/)
-  assert.equal(read('historyday').value,current)
-  assert.ok(read('log').children.at(-1).children[2].textContent.includes(untrusted))
-  assert.ok(!el.markup.includes(untrusted))
-  mount(el,{...snapshot(older),picks:[],candidates:[]})
-  assert.equal(read('editor').hidden,true)
-  assert.equal(read('export').disabled,false)
-  mount.dispose()
+  assert.equal(page.size(),2)
+  assert.equal(el.querySelector('img'),null)
+  assert.ok(el.textContent.includes(untrusted))
+  assert.deepEqual(JSON.parse(await exported()),file)
+  edit(c,report(older))
+  assert.match(get('picks').textContent,/甲.*乙.*丙/)
+  assert.equal(get('replace').disabled,true)
+  save()
+  const upgraded=await exported()
+  assert.equal(merge(new Map(),upgraded),3)
+  assert.deepEqual(JSON.parse(upgraded).weeks[1].board,old)
+  file.weeks[0].entries[0].reason='分叉记录'
+  await load(JSON.stringify(file))
+  assert.match(el.textContent,/冲突/)
+  assert.equal(await exported(),upgraded)
 })
 
-test('replacement search uses the archived candidate list and cannot save a filtered-out symbol',()=>{
-  const mount=createDecisionJournal(),{el,read,input,save}=surface()
-  const s=snapshot()
-  mount(el,s)
-  s.candidates.pop()
-  read('replace').click()
-  const options=()=>read('target').children.map(x=>x.value)
-  input('search','169.bj')
-  assert.deepEqual(options(),['',c])
-  input('target',c)
-  input('search','乙')
-  assert.deepEqual(options(),['',b])
+test('empty picks allow notes but not replacement, and late reads cannot mutate disposed pages',async t=>{
+  const ui=setup(t)
+  if(!ui)return
+  const {page,get,load,unmount,el,drawer,edit,save}=ui
+  edit(c,{...report(),picks:[]})
+  assert.equal(get('replace').disabled,true)
   save()
-  assert.match(read('notice').textContent,/核对原始名额/)
-  assert.equal(read('export').disabled,true)
-  input('search','丙')
-  input('target',c)
-  save()
-  assert.match(read('notice').textContent,/已记录 改选 丙/)
-  mount.dispose()
-})
-
-test('a late file read cannot mutate another observation or a disposed page',async()=>{
-  const mount=createDecisionJournal(),{el,load,read}=surface()
-  mount(el,snapshot())
+  assert.equal(page.size(),1)
   let finish
   const pending=load(new Promise(resolve=>{finish=resolve}))
-  mount(el,snapshot(older))
-  finish(dump(journal(current)))
+  unmount()
+  finish(dump(journal(older)))
   await pending
-  mount(el,snapshot())
-  assert.equal(read('export').disabled,true)
-  mount.dispose()
+  assert.equal(page.size(),0)
+  assert.equal(el.childElementCount,0)
+  assert.equal(drawer.childElementCount,0)
 })

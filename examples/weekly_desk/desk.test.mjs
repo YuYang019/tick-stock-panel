@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 
-const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','help','research','desk-style','desk'].map(
+const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','holdings','relative','review','layout','research','desk-style','desk'].map(
   k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const harness=source+`
 let document
@@ -11,8 +11,8 @@ export function boot(doc,api,ui){
   document=doc
   return weeklyDeskPack.routes[0].mount(doc.querySelector('main'),{api,ui})
 }
-export {deskBars,deskMatches,deskSeries,deskChange,reviewFriday,cutoff,deskVerdict,deskResearch}`
-const {default:pack,boot,deskBars,deskMatches,deskSeries,deskChange,reviewFriday,cutoff,deskVerdict,deskResearch}=
+export {deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask}`
+const {default:pack,boot,deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask}=
   await import('data:text/javascript;base64,'+Buffer.from(harness).toString('base64'))
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 const end=reviewFriday(cutoff())
@@ -38,7 +38,7 @@ function apiFixture(){
       if(key==='discover')return {day,swing:base,columns:['symbol','name','close'],rows:codes.map((s,i)=>[s,names[i],35])}
       if(key==='changes')return {day,events:[],market:{day},previous_market:{day:dateAt(-1,day)}}
       assert.equal(key,'swing')
-      return {...base,picks:[],focus_picks:codes.slice(0,2),candidates:codes.slice(0,2).map(symbol=>({symbol})),
+      return {...base,picks:codes.slice(0,1),focus_picks:codes.slice(0,2),candidates:codes.slice(0,2).map((symbol,j)=>({symbol,trend_rank:j+1})),
         tracking:codes.map((_,i)=>track(i,day)),revision:day}
     },
     async klinePeriod(symbol,period,{end:day}){
@@ -71,10 +71,13 @@ function fixture(t){
   return {window,api,mount}
 }
 
-test('one navigation entry, distinct new and classic routes and no changes to side panel',()=>{
+test('one navigation entry, one workspace and no changes to side panel',()=>{
   assert.deepEqual(pack.routes.map(r=>r.path),['/weekly-desk','/weekly-desk-classic'])
+  const redirects=[]
+  pack.routes[1].mount({ownerDocument:{defaultView:{location:{replace:path=>redirects.push(path)}}}})
+  assert.deepEqual(redirects,['/weekly-desk'])
   assert.deepEqual(pack.navigation.map(n=>n.routeId),['weekly-desk'])
-  assert.equal(pack.routes[1].mount.name,'mountHub')
+  assert.equal(pack.routes[0].mount.name,'mountDesk')
   assert.equal(pack.slots[0].name,'stock-preview.side-panels')
 })
 
@@ -93,19 +96,6 @@ test('historical weekly bars exclude the future, wrong symbols and incomplete pr
   for(const gap of bars.slice(-5,-1))assert.deepEqual(Object.keys(gap),['date'])
   assert.throws(()=>deskBars([],t,end),/暂无周 K/)
   assert.throws(()=>deskBars([bar(end,37)],t,end),/版本不一致/)
-})
-
-test('weekly and entry returns have distinct bases, unavailable weeks never become zero',()=>{
-  const t=track(2)
-  const item={...t,entry:t.entries[0],last:t.path.at(-1),name:names[2]}
-  assert.match(deskChange(item,true),/\+2.94%/)
-  assert.match(deskChange(item),/\+6.1%/)
-  item.path.at(-2).close=null
-  assert.match(deskChange(item,true),/—/)
-  assert.equal(deskMatches([item],'strong','海能').length,1)
-  assert.equal(deskMatches([item],'weak','300787').length,0)
-  item.last.events=['lost','breakout']
-  assert.equal(deskMatches([item],'weak','300787.sz').length,1)
 })
 
 test('no more than four reads, coalesced by symbol, cutoff and version. Dropped subscribers never repaint',async()=>{
@@ -143,264 +133,162 @@ test('no more than four reads, coalesced by symbol, cutoff and version. Dropped 
   assert.equal(results.length,7)
 })
 
-test('home to detail and back, keyboard switching, host navigation, filtered history and scroll restoration',async t=>{
-  const f=fixture(t)
-  if(!f)return
-  let preview
-  const {find,root,box,click,press,detail,mounted}=f.mount({openStockPreview:p=>(preview=p,true)})
+test('focus is always the original three even when the independent eight omit one',()=>{
+ const names=['甲','乙','丙','丁','戊']
+ const stocks=codes.map((symbol,i)=>({symbol,name:names[i],l3_name:i===3?'甲':names[i]}))
+ const swing={day:end,ready:true,picks:codes.slice(0,3),focus_picks:codes.slice(1),candidates:codes.map((symbol,j)=>({symbol,trend_rank:j+1}))}
+ const board=deskSnapshot({day:end,stocks},swing,null)
+ assert.deepEqual(board.top,codes.slice(0,3))
+ assert.deepEqual(board.extra,[codes[4]])
+ assert.equal(board.pool.length,5)
+ assert.equal(board.model.leadStatus,'pending')
+})
+test('focus, search, nested charts and tab navigation stay in one mount',async t=>{
+ const f=fixture(t);if(!f)return
+ const {root,mounted,find,click,press}=f.mount()
+ await tick()
+ assert.equal(root.querySelectorAll('article[data-a]').length,1)
+ click('[data-a="more"]')
+ assert.equal(root.querySelectorAll('article[data-a]').length,2)
+ click('[data-a="rt:1"]')
+ const q=find('#query');q.value='惠泰';q.dispatchEvent(new f.window.Event('input',{bubbles:true}))
+ assert.equal(root.querySelectorAll('tbody tr').length,1)
+ click('tbody tr')
+ assert.match(find('main').textContent,/惠泰医疗/)
+ press('Escape')
+ assert.equal(find('#query').value,'惠泰')
+ assert.equal(f.api.calls.filter(k=>k.startsWith('discover')).length,1)
+})
+test('late results do not replace a newer week or re-open private views',async t=>{
+ const f=fixture(t);if(!f)return
+ const orig=f.api.extensionRequest
+ let resume
+ f.api.extensionRequest=async(id,path)=>{
+   if(path==='swing?as_of='+end)await new Promise(r=>resume=r)
+   return orig(id,path)
+ }
+ const {find,click}=f.mount()
+ await tick()
+ assert.match(find('main').textContent,/核对|加载/)
+ click('[data-a="prev"]')
+ await tick()
+ resume()
+ await tick()
+ assert.equal(find('#week').value,dateAt(-1))
+ assert.equal(f.api.calls.some(c=>c.includes('holding')),false)
+})
+
+test('holds, quote and risk controls in shell',async t=>{
+  const f=fixture(t);if(!f)return
+  let n=0
+  f.api.paperAccounts=async()=>({accounts:[{id:'test'}]})
+  f.api.lotsList=async()=>{++n;return {lots:[{symbol:codes[0],buy_date:end,qty:300,cost_price:22}]}}
+  f.api.paperOverview=async id=>({account_id:id,initialized:true,total:15000,holdings:[{symbol:codes[0],qty:300,avg_cost:22,market_value:10600}]})
+  const {root,mounted,click,find}=f.mount()
   await tick()
-  assert.equal(root.querySelectorAll('.tile [data-chart=mini]').length,2)
-  assert.equal(f.api.calls.length,5)
-  assert.doesNotMatch(find('main').textContent,/更多工具|我的决策|记录判断/)
-  assert.equal(find('details'),null)
-  click('.tile .plot')
+  assert.equal(n,0)
+  click('[data-a="v:2"]')
   await tick()
-  assert.equal(find('.price h2').textContent,names[0])
-  assert.equal(detail().visibleBars,52)
-  assert.equal(detail().period,'weekly')
-  assert.equal(detail().asOf,end)
-  assert.equal(detail().marker.date,end)
+  assert.equal(n,1)
+  assert.equal(find('[data-book]').options.length,2)
   assert.equal(mounted.size,1)
-  press('ArrowDown')
-  assert.equal(find('.price h2').textContent,names[1])
-  assert.equal(detail().symbol,codes[1])
+  assert.equal(find('[data-plot]').dataset.plot,codes[0])
+  click('[data-decide]')
+  assert.ok(find('[role="dialog"]'))
+  click('[data-a="close"]')
+  const book=find('[data-book]')
+  book.value='test'
+  await book.onchange()
+  assert.equal(find('[data-budget-assets]'),null)
+  assert.match(root.querySelector('main').textContent,/10,600/)
+  click('[data-inspect]')
+  await tick()
+  assert.equal(find('[data-book]'),null)
   assert.equal(mounted.size,1)
-  click('[data-go=host]')
-  assert.deepEqual(preview.navList.map(r=>r.symbol),codes.slice(0,2))
-  press('Escape')
-  assert.ok(find('.stock-grid'))
-  assert.equal(f.api.calls.length,5)
-  click('[data-go=prior]')
+  click('[data-a="back"]')
   await tick()
-  assert.equal(root.querySelectorAll('.comparison').length,2)
-  click('[data-filter=strong]')
-  const input=find('.filters input')
-  input.value='海能'
-  input.dispatchEvent(new f.window.Event('input'))
-  assert.equal(root.querySelectorAll('#table [data-stock]').length,1)
-  box.scrollTop=90
-  click('.history-row .stock-name')
-  press('ArrowUp')
-  assert.equal(find('.price h2').textContent,names[2])
-  assert.equal(root.querySelectorAll('#stocks button').length,1)
-  click('[data-go=back]')
-  assert.equal(find('.filters input').value,'海能')
-  assert.equal(find('[data-filter=strong]').getAttribute('aria-pressed'),'true')
-  assert.equal(box.scrollTop,90)
+  assert.ok(find('[data-book]'))
+  click('[data-a="booktab:2"]')
+  assert.equal(mounted.size,0)
+  click('[data-a="prev"]')
+  await tick()
+  click('[data-a="booktab:0"]')
+  await tick()
+  assert.equal(find('[data-book]'),null)
+  assert.equal(n,2)
 })
 
-test('late snapshot, bad version, empty selection and single stock errors remain isolated and retryable',async t=>{
-  const f=fixture(t)
-  if(!f)return
-  const original=f.api.extensionRequest
-  let resume,mode='late'
-  f.api.extensionRequest=async(...args)=>{
-    const r=await original.apply(f.api,args)
-    if(mode==='late'&&args[1].startsWith('swing'))await new Promise(resolve=>{resume=resolve})
-    else if(mode==='mismatch'&&r.revision)r.source_id='other'
-    else if(mode==='empty'&&r.revision){r.focus_picks=[];r.tracking=[]}
-    return r
-  }
-  const period=f.api.klinePeriod
-  f.api.klinePeriod=(...args)=>{
-    if(mode==='fail'&&args[0]===codes[0])throw Error('failed')
-    return period.apply(f.api,args)
+test('a late industry report preserves active search and can be retried independently',async t=>{
+  const f=fixture(t);if(!f)return
+  const orig=f.api.extensionRequest
+  let deliver,attempt=0
+  f.api.extensionRequest=async(id,path)=>{
+    if(!path.startsWith('changes'))return orig(id,path)
+    if(!attempt++)return new Promise(r=>deliver=()=>r({day:dateAt(-1)}))
+    const report=await orig(id,path)
+    report.lead={day:end,stocks:{day:end,items:[]}}
+    return report
   }
   const {find,click}=f.mount()
   await tick()
-  mode='fail'
-  click('[data-go=prev]')
+  click('[data-a="rt:1"]')
+  const q=find('#query')
+  q.focus();q.value='惠泰';q.dispatchEvent(new f.window.Event('input',{bubbles:true}))
+  deliver();await tick()
+  assert.equal(find('#query').value,'惠泰')
+  assert.match(find('#message').textContent,/背离数据不可用/)
+  click('[data-a="retry"]')
   await tick()
-  resume()
-  await tick()
-  assert.equal(find('input[type=date]').value,dateAt(-1))
-  assert.ok(f.api.calls.includes(codes[1]+'/'+dateAt(-1)))
-  assert.ok(find('[data-retry]'))
-  assert.ok(find('.tile [data-chart=mini]'))
-  mode='ok'
-  click('[data-retry]')
-  await tick()
-  assert.equal(find('[data-retry]'),null)
-  assert.ok(find('.stock-grid'))
-  mode='mismatch'
-  click('[data-go=latest]')
-  await tick()
-  assert.match(find('[role=alert]').textContent,/行情已更新/)
-  mode='empty'
-  click('[data-go=refresh]')
-  await tick()
-  assert.match(find('main').textContent,/没有新入选/)
+  assert.equal(find('#message').textContent,'')
+  assert.equal(find('#query').value,'惠泰')
+  assert.equal(f.api.calls.filter(k=>k.startsWith('discover')).length,1)
 })
 
-test('offscreen plots wait for visibility and a disposed observer cannot start a read',async t=>{
-  const f=fixture(t)
-  if(!f)return
-  let visible
-  f.window.IntersectionObserver=class{
-    constructor(callback){visible=el=>callback([{isIntersecting:true,target:el}])}
-    observe(){}
-    disconnect(){}
+test('all routes remain searchable with original ranks and public export ignores private fields',()=>{
+  const stocks=codes.map((symbol,i)=>({symbol,name:names[i],close:35,cost:123,notes:'私人判断'}))
+  const board={ready:true,day:end,picks:[codes[0]],focus_picks:[codes[1]],candidates:[
+    {symbol:codes[0],trend_rank:1},{symbol:codes[1],reversal_rank:29},
+    {symbol:codes[2],trend_rank:56},{symbol:codes[3],reversal_rank:2}
+  ]}
+  const item={symbol:codes[4],low1_day:dateAt(-9),low2_day:dateAt(-2),close:35,rank:5,account:'私人账户'}
+  const snapshot={day:end,stocks}
+  const withLead=items=>deskSnapshot(snapshot,board,{day:end,lead:{stocks:{day:end,items}}})
+  const s=withLead([item])
+  assert.equal(s.leadReady,true)
+  for(const bad of [[item,item],[{...item,close:36}],[{...item,low2_day:end}]]){
+    const safe=withLead(bad)
+    assert.equal(safe.leadReady,false)
+    assert.equal(safe.pool.length,4)
   }
-  const {find,click}=f.mount()
-  await tick()
-  assert.equal(f.api.calls.length,3)
-  const first=find('.tile .plot'),notify=visible
-  visible(first)
-  await tick()
-  assert.equal(f.api.calls.length,4)
-  click('[data-go=prior]')
-  notify(first)
-  await tick()
-  assert.equal(f.api.calls.length,4)
-  visible(find('.history-row .plot'))
-  await tick()
-  assert.equal(f.api.calls.length,5)
-  assert.ok(find('.history-row [data-chart=mini]'))
-})
-
-function industryData(day){
-  const event=(age,route,code)=>({age,day:dateAt(-age,day),industry:code,code,route,then:{n:8},above:3,lost:0,
-    stocks:[0,1,2].map(i=>({name:names[i],symbol:codes[i],close:35,latest:{close:35},rps:95-i,
-      phase_v1:{day:dateAt(-age,day),h4:32}}))})
-  return {day,market:{day,above:.258},previous_market:{day:dateAt(-1,day),above:.166},
-    events:[event(0,'trend','设备'),event(0,'reclaim','医药'),event(2,'trend','零售')]}
-}
-test('industry source is independent of the eight, selected event persists, late reports cannot repaint',async t=>{
-  const f=fixture(t)
-  if(!f)return
-  const original=f.api.extensionRequest
-  let resume
-  f.api.extensionRequest=async(...args)=>{
-    const data=await original(...args)
-    if(args[1].startsWith('changes')){
-      if(data.day===end)await new Promise(resolve=>{resume=resolve})
-      return industryData(data.day)
-    }
-    return data
+  for(const [i,k] of codes.entries()){
+    const ui={view:1,mode:0,keyword:k,filter:'all',ord:'rank',page:0,watches:new Set()}
+    const screen=weeklyScreens(ui,s)
+    assert.deepEqual(screen.listed(),[k])
+    assert.ok(screen.results().includes('stk:'+k))
+    const mode=[1,2,1,2,3][i]
+    const rank=[1,29,56,2,5][i]
+    assert.ok(weeklyScreens({...ui,mode},s).results().includes('# '+rank+'<'))
+    const task=deskPublicTask(s,[k])
+    assert.deepEqual(task.candidates.map(r=>r.symbol),[k])
+    assert.doesNotMatch(JSON.stringify(task),/私人|account|cost|notes/)
+    assert.equal(codes.some(code=>code!==k&&JSON.stringify(task).includes(code)),false)
   }
-  const {find,root,click,detail,press}=f.mount()
-  await tick()
-  assert.equal(root.querySelectorAll('.tile').length,2)
-  click('[data-go=prev]')
-  await tick()
-  assert.match(find('.market').textContent,/16.6% → 25.8%/)
-  assert.equal(root.querySelectorAll('.peer').length,3)
-  assert.equal(root.querySelectorAll('.tile').length,2)
-  click('[data-industry="1"]')
-  click('.peer .stock-name')
-  assert.equal(detail().level,null)
-  assert.equal(detail().asOf,dateAt(-1))
-  assert.match(find('#research').textContent,/二十四周线/)
-  assert.equal(root.querySelectorAll('#stocks button').length,3)
-  press('ArrowUp')
-  assert.equal(detail().symbol,codes[2])
-  press('Escape')
-  assert.equal(find('[data-industry="1"]').getAttribute('aria-pressed'),'true')
-  click('[data-go=industries]')
-  click('[data-industry="2"]')
-  resume()
-  await tick()
-  assert.match(find('.peer-head').textContent,/零售/)
-  click('.peer')
-  assert.equal(detail().marker.date,dateAt(-3))
-  assert.equal(detail().level,32)
-})
-test('industry unavailable or wrong week leaves picks usable and retries locally',async t=>{
-  const f=fixture(t)
-  if(!f)return
-  const original=f.api.extensionRequest
-  let fail=true
-  f.api.extensionRequest=async(...args)=>args[1].startsWith('changes')?industryData(fail?dateAt(1):end):original(...args)
-  const {find,click}=f.mount()
-  await tick()
-  assert.ok(find('.tile'))
-  assert.ok(find('[data-go=retry-industry]'))
-  fail=false
-  click('[data-go=retry-industry]')
-  await tick()
-  assert.ok(find('.peer'))
-  assert.equal(f.api.calls.filter(path=>path.startsWith('discover')).length,1)
-})
-test('research distinguishes a rebound below the locked level, and never backfills prior strength',()=>{
-  const model={day:end,index:new Map([[codes[2],{strong_weeks:13}]]),market:{state:'dry'},focus:[codes[2]]}
-  const row={symbol:codes[2],entry:{day:dateAt(-2),close:33,h4:32},stock:{r13:1.8},last:{close:31,ma10:29,events:['lost','strong']}}
-  assert.match(deskVerdict(row),/反弹，仍未收回 32.00/)
-  const result=deskResearch(row,model)
-  assert.match(result,/入选时高于前高/)
-  assert.doesNotMatch(result,/13 周都|跳过模拟/)
-  row.entry.day=end
-  assert.match(deskResearch(row,model),/跳过模拟趋势开仓/)
-})
-test('older hosts retain a quote action without starting a second chart implementation',async t=>{
-  const f=fixture(t)
-  if(!f)return
-  const {find,click}=f.mount({mountStockChart:undefined,openStockPreview:()=>true})
-  await tick()
-  click('.tile')
-  assert.match(find('#message').textContent,/更新主程序/)
-  assert.ok(find('[data-go=host]'))
+  assert.deepEqual(s.top,[codes[0]])
 })
 
-test('help follows the selected signal, uses the original industry size and never opens a stock',async t=>{
-  const f=fixture(t)
-  if(!f)return
-  const request=f.api.extensionRequest
-  f.api.extensionRequest=async(...args)=>args[1].startsWith('changes')?industryData(end):request(...args)
-  const {find,root,click,detail}=f.mount()
+test('one retry on a host timeout, never on a mismatched or abandoned series',async()=>{
+  let calls=0
+  const api={async klinePeriod(symbol){
+    calls++
+    if(calls===1||calls===4)throw Object.assign(new Error('请求超时'),{status:0})
+    return {symbol:calls===3?codes[0]:symbol,rows:history(end)}
+  }}
+  const series=deskSeries(api)
+  const read=i=>new Promise(resolve=>series.read({day:end,revision:1},track(i),resolve))
+  assert.ok(await read(0))
+  assert.equal(calls,2)
+  assert.equal(await read(1),null)
+  series.read({day:end,revision:1},track(2),()=>assert.fail('stale callback'))()
   await tick()
-  const tip=find('[role=tooltip]')
-  assert.equal(tip.hidden,true)
-  assert.deepEqual([...root.querySelectorAll('[data-help]')].map(b=>b.dataset.help),['market','industry','peers','focus','changes'])
-  const trigger=find('[data-help=industry]')
-  trigger.dispatchEvent(new f.window.Event('pointerover',{bubbles:true}))
-  assert.equal(tip.hidden,false)
-  assert.equal(trigger.getAttribute('aria-describedby'),tip.id)
-  assert.match(tip.textContent,/设备.*8 只，3 只突破，占 37.5%/)
-  assert.match(tip.textContent,/3 只.*25%.*4 周/)
-  click('[data-industry="1"]')
-  assert.ok(tip.hidden)
-  click('[data-help=industry]')
-  assert.match(tip.textContent,/医药.*3 只收复/)
-  click('[data-help=peers]')
-  assert.match(tip.textContent,/二十四周线.*1.5 倍/)
-  click('[data-help=peers]')
-  assert.ok(tip.hidden)
-  click('[data-go=industries]')
-  click('[data-industry="2"]')
-  click('[data-help=industry]')
-  assert.match(tip.textContent,/触发当周.*所选周/)
-  assert.ok(tip.textContent.includes(dateAt(-2)))
-  click('[data-help=peers]')
-  assert.match(tip.textContent,/原名单.*失守/)
-  assert.equal(detail(),undefined)
-})
-
-test('keyboard help closes before leaving detail, outside taps dismiss it and filters survive',async t=>{
-  const f=fixture(t)
-  if(!f)return
-  const {find,click,detail}=f.mount()
-  await tick()
-  const tip=find('#desk-tip')
-  const escape=()=>find('main').dispatchEvent(new f.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,composed:true,cancelable:true}))
-  click('.tile')
-  find('[data-help=chart]').focus()
-  assert.match(tip.textContent,/指标设置/)
-  assert.ok(!tip.hidden)
-  escape()
-  assert.ok(tip.hidden)
-  assert.equal(detail().symbol,codes[0])
-  for(let i=0;i<3;i++){
-    click('[data-help=research-'+i+']')
-    assert.ok(!tip.hidden)
-    f.window.document.body.dispatchEvent(new f.window.Event('pointerdown',{bubbles:true}))
-    assert.ok(tip.hidden)
-  }
-  escape()
-  click('nav [data-go=prior]')
-  click('[data-filter=weak]')
-  click('[data-help=tracking]')
-  assert.match(tip.textContent,/13 周/)
-  assert.equal(find('[data-filter=weak]').getAttribute('aria-pressed'),'true')
-  click('[data-help=changes]')
-  assert.match(tip.textContent,/走强和走弱/)
+  assert.equal(calls,4)
 })

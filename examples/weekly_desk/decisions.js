@@ -1,6 +1,6 @@
 // Private to one discovery page. No host context, storage, or public task dependency.
 const wdDecisionFormat='weekly-desk.decisions'
-const wdDecisionActions=Object.freeze({choose:'选择',skip:'放弃',replace:'改选'})
+const wdDecisionActions=Object.freeze({choose:'选择',skip:'放弃',replace:'替换重点',watch:'继续观察',priority:'优先研究',pass:'放弃'})
 
 function wdDecisionCheck(condition,message='决策文件格式不符，请使用观察台导出的决策 JSON。'){
   if(!condition)throw Error(message)
@@ -48,37 +48,57 @@ function wdDecisionWeek(board){
   return {board,entries:[],latest:new Map()}
 }
 
-function wdDecisionAppend(week,input){
-  wdDecisionFields(input,['original','action','symbol','reason','invalidation','at'])
+function wdDecisionAppend(week,input,version=1){
+  // Keep slot-only v1 records byte-for-byte compatible. A v2 note may describe
+  // any stock, without inserting it into the frozen machine candidate pool.
+  const fields=['original','action','symbol','reason','invalidation','at']
+  const note=version===2 && input?.revision!==undefined
+  wdDecisionFields(input,note?[...fields,'name','revision']:fields)
   const {original,action,symbol,reason,invalidation,at}=input
   const {board,entries,latest}=week
-  wdDecisionCheck(board.picks.some(x=>x.symbol===original) &&
+  const standalone=note && original===null
+  if(note){
+    const candidate=board.candidates.find(row=>row.symbol===symbol)
+    wdDecisionCheck(!candidate||candidate.name===input.name)
+    wdDecisionCheck(swingCode(symbol) && (standalone?['watch','priority','pass'].includes(action):
+      action==='replace' && board.picks.length<=3 && !board.version.endsWith('-focus8')))
+  }
+  if(!standalone)wdDecisionCheck(board.picks.some(x=>x.symbol===original) &&
     (action==='choose' && symbol===original || action==='skip' && symbol===null ||
      action==='replace' && symbol!==original && board.candidates.some(x=>x.symbol===symbol)),
      '请核对原始名额和所选股票，改选必须来自当周其他候选。')
   wdDecisionCheck(typeof at==='string' && Number.isFinite(Date.parse(at)) && Date.parse(at)<=Date.now() &&
     new Date(at).toISOString()===at && at>=board.day && (!entries.length || at>=entries.at(-1).at),
     '记录时间与观察日期或记录顺序不符。')
-  for(const prior of latest.values()){
-    wdDecisionCheck(!symbol || prior.original===original || prior.symbol!==symbol,
-      '这只股票已用于其他名额，请先调整原选择。')
+  if(!standalone){
+    for(const prior of latest.values()){
+      wdDecisionCheck(!symbol || prior.original===original || prior.symbol!==symbol,
+        '这只股票已用于其他名额，请先调整原选择。')
+    }
   }
   const entry=Object.freeze({original,action,symbol,reason:wdDecisionText(reason,500,true),
-    invalidation:wdDecisionText(invalidation,500,true),at})
+    invalidation:wdDecisionText(invalidation,500,true),at,
+    ...(note?{name:wdDecisionText(input.name),revision:wdDecisionText(input.revision)}:{})})
   entries.push(entry)
-  latest.set(original,entry)
+  if(!standalone)latest.set(original,entry)
+  else if(action!=='priority'){
+    // Changing a replacement back to observation or decline releases its slot.
+    for(const prior of latest.values())if(prior.symbol===symbol)latest.delete(prior.original)
+  }
 }
 
 function wdDecisionExport(journal){
   const weeks=[...journal.values()].map(({board,entries})=>({board,entries}))
-  return JSON.stringify({format:wdDecisionFormat,version:1,weeks})
+  const version=weeks.some(w=>w.entries.some(e=>e.revision))?2:1
+  return JSON.stringify({format:wdDecisionFormat,version,weeks})
 }
 
 function wdDecisionMerge(journal,text){
   let file
   try{file=JSON.parse(text)}catch{throw Error('无法解析文件，请选择决策 JSON。')}
   wdDecisionFields(file,['format','version','weeks'])
-  wdDecisionCheck(file.format===wdDecisionFormat && file.version===1 && Array.isArray(file.weeks))
+  wdDecisionCheck(file.format===wdDecisionFormat && [1,2].includes(file.version) && Array.isArray(file.weeks) &&
+    (file.version===1 || file.weeks.some(w=>Array.isArray(w?.entries)&&w.entries.some(e=>e?.revision))))
   // Validate and replay the entire file before publishing any new week.
   const pending=new Map()
   let added=0
@@ -88,7 +108,7 @@ function wdDecisionMerge(journal,text){
     const {day}=board
     wdDecisionCheck(!pending.has(day) && Array.isArray(item.entries) && item.entries.length>0)
     const incoming=wdDecisionWeek(board)
-    for(const entry of item.entries)wdDecisionAppend(incoming,entry)
+    for(const entry of item.entries)wdDecisionAppend(incoming,entry,file.version)
     const old=journal.get(day)
     if(old){
       const shared=Math.min(old.entries.length,incoming.entries.length)
@@ -104,289 +124,210 @@ function wdDecisionMerge(journal,text){
   return added
 }
 
-const wdDecisionMarkup=`
-<style>
-  .wd-journal{margin:12px 0;border:1px solid var(--line);border-radius:10px;font-size:13px;overflow-wrap:anywhere}
-  .wd-journal>summary{cursor:pointer;padding:11px 13px;font-weight:600}
-  .wd-journal>summary span{margin-inline-start:8px;font-weight:400;color:var(--brand)}
-  .wd-journal section{padding:0 13px 12px}
-  .wd-journal .wd-journal-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
-  .wd-journal .wd-journal-inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin:9px 0}
-  .wd-journal label{display:block;min-width:0;font-weight:500}
-  .wd-journal textarea,.wd-journal select,.wd-journal input[type=search]{display:block;font:inherit;font-weight:400;max-width:100%;width:100%;margin-top:5px}
-  .wd-journal textarea{resize:vertical;min-height:76px;background:var(--wash);color:inherit;border:1px solid var(--line);border-radius:7px;padding:8px}
-  .wd-journal button{min-height:36px}
-  .wd-journal button:disabled{cursor:default}
-  .wd-journal [aria-pressed=true]{border-color:var(--brand);color:var(--brand);background:var(--tint)}
-  .wd-journal [role=status]{font-size:13px;font-weight:500}
-  .wd-journal article{padding-block:8px;border-bottom:1px solid var(--line);white-space:pre-wrap}
-  .wd-journal [data-wdj-save]{font-weight:600;color:var(--on-action);background:var(--action);border-color:transparent}
-</style>
-<details class="wd-journal" data-wdj-panel>
-  <summary>我的决策<span data-wdj-count></span>　<small style="display:inline">仅本页保留，离开前请导出</small></summary>
-  <section>
-    <small>仅在本页保留，刷新或离开前请导出。文字随文件保存，请勿填写持仓或账户信息。不会写入公开研究任务。</small>
-    <div class="wd-journal-bar">
-      <button type="button" data-wdj-export>导出全部决策</button>
-      <button type="button" data-wdj-import>导入决策</button>
-      <input type="file" hidden data-wdj-file accept=".json,application/json">
-      <small data-wdj-total></small>
-    </div>
-    <p data-wdj-context></p>
-    <p data-wdj-warning></p>
-    <div data-wdj-editor hidden>
-      <label>系统原选
-        <select data-wdj-slot></select>
-      </label>
-      <small data-wdj-facts></small>
-      <div class="wd-journal-bar" role="group" aria-label="人工决策">
-        <button type="button" data-wdj-choose>选择</button>
-        <button type="button" data-wdj-skip>放弃</button>
-        <button type="button" data-wdj-replace>改选</button>
-      </div>
-      <div data-wdj-alternatives class="wd-journal-inputs" hidden>
-        <label>搜索全部候选<input type="search" data-wdj-search autocomplete="off" placeholder="输入股票简称或代码"></label>
-        <label>改选为<select data-wdj-target></select></label>
-      </div>
-      <div class="wd-journal-inputs">
-        <label>理由<textarea maxlength="500" autocomplete="off" rows="2" data-wdj-why placeholder="哪些周线或行业证据支持你的判断？"></textarea></label>
-        <label><span data-wdj-condition></span><textarea maxlength="500" autocomplete="off" rows="2" data-wdj-until placeholder="出现什么变化时要重新判断？"></textarea></label>
-      </div>
-      <div class="wd-journal-bar">
-        <button type="button" class="primary" data-wdj-save>保存决策</button>
-        <small>修改会追加一条记录，保留当周原始名单。</small>
-      </div>
-    </div>
-    <p role="status" aria-live="polite" data-wdj-notice></p>
-    <details data-wdj-history hidden>
-      <summary>已保存的决策 · 北京时间</summary>
-      <label>查看记录周<select data-wdj-historyday></select></label>
-      <div data-wdj-log></div>
-    </details>
-  </section>
-</details>`
-
-function wdDecisionMount(el,snapshot,journal,session){
-  const doc=el.ownerDocument
-  el.innerHTML=wdDecisionMarkup
-  const get=key=>el.querySelector('[data-wdj-'+key+']')
-  const panel=get('panel'),notice=get('notice'),slot=get('slot'),target=get('target')
-  const why=get('why'),until=get('until'),file=get('file'),search=get('search')
-  const create=(tag,text)=>{const x=doc.createElement(tag);x.textContent=text;return x}
-  const option=(value,text)=>{
-    const x=create('option',text)
-    x.value=value
-    return x
-  }
-  const day=snapshot?.day
-  let closed=false,week,original,draft,choices
-  panel.open=session.open
-  panel.ontoggle=()=>{if(!closed)session.open=panel.open}
-
-  function describe(x,board=week.board){
-    const who=board.candidates.find(s=>s.symbol===x.symbol)
-    return wdDecisionActions[x.action]+(who?' '+who.name+' '+who.symbol:'')
-  }
-  function renderTargets(){
-    const term=search.value.trim().toUpperCase()
-    const matches=choices.filter(x=>x.symbol.includes(term)||x.name.toUpperCase().includes(term))
-    const caption=matches.length?'请选择候选 · '+matches.length+' 只':'无匹配项，已选股票不可重复'
-    target.replaceChildren(option('',caption),...matches.map(x=>
-      option(x.symbol,x.name+' '+x.symbol+' · 第 '+x.rank+' 名 · '+x.routes.join(' / '))))
-    if(!matches.some(x=>x.symbol===draft.target))draft.target=''
-    target.value=draft.target
-    target.disabled=!matches.length
-  }
-  function renderAction(){
-    const owners=[...week.latest.values()].filter(x=>x.original!==original).map(x=>x.symbol)
-    choices=week.board.candidates.filter(x=>x.symbol!==original && !owners.includes(x.symbol))
-    const blocked=owners.includes(original)
-    get('choose').disabled=blocked
-    get('replace').disabled=!choices.length
-    for(const k of Object.keys(wdDecisionActions))get(k).setAttribute('aria-pressed',String(draft.action===k))
-    get('alternatives').hidden=draft.action!=='replace'
-    if(draft.action==='replace'){
-      search.value=draft.query||''
-      renderTargets()
-    }
-    get('condition').textContent=draft.action==='skip'?'重新考虑条件':'失效条件'
-    get('save').disabled=draft.action==='choose'&&blocked || draft.action==='replace'&&!choices.length
-    get('save').textContent='记下'+wdDecisionActions[draft.action]
-    if(draft.action==='choose'&&blocked)notice.textContent='原选股票已用于其他名额。可以放弃此名额，或另选一只。'
-  }
-  function edit(){
-    const row=week.board.picks.find(x=>x.symbol===original)
-    if(!row)return
-    session.active=original
-    slot.value=original
-    get('facts').textContent=(row.routes.join(' / ')||'路线未知')+' · 原研究排名第 '+row.rank+' 名'
-    if(!session.drafts.has(original)){
-      const last=week.latest.get(original)
-      session.drafts.set(original,{action:last?.action||'choose',target:last?.symbol||'',reason:'',invalidation:''})
-    }
-    draft=session.drafts.get(original)
-    why.value=draft.reason
-    until.value=draft.invalidation
-    renderAction()
-  }
-  function render(){
-    get('export').disabled=!journal.size
-    get('total').textContent='本页共 '+journal.size+' 周有记录'
-    week=journal.get(day)
-    const conflict=week && JSON.stringify(snapshot)!==JSON.stringify(week.board)
-    if(!week && snapshot)week=wdDecisionWeek(snapshot)
-    const board=week?.board
-    const rows=board?.picks||[]
-    get('editor').hidden=!rows.length
-    get('count').textContent=rows.length?'已记录 '+week.latest.size+' / '+rows.length+' 个名额':'暂无可记录名额'
-    get('context').textContent=board?board.day+' · '+board.market+' · 版本 '+board.version:'本周资料不足，可导入或导出已有记录。'
-    get('warning').textContent=conflict?'当前名单或版本与原记录不同，以下沿用首次记录时的名单。':
-      board&&!rows.length?'当周无系统原选。':''
-    if(rows.length){
-      slot.replaceChildren(...rows.map((row,i)=>{
-        const last=week.latest.get(row.symbol)
-        return option(row.symbol,(i+1)+' · '+row.name+' '+row.symbol+' ｜ '+(last?describe(last):'待记录'))
-      }))
-      original=rows.some(x=>x.symbol===session.active)?session.active:rows[0].symbol
-      edit()
-    }
-    get('history').hidden=!journal.size
-    const dates=[...journal.keys()].sort().reverse()
-    get('historyday').replaceChildren(...dates.map(d=>option(d,d+' · '+journal.get(d).entries.length+' 条')))
-    get('historyday').value=journal.has(day)?day:dates[0]||''
-    history()
-  }
-  function history(){
-    const saved=journal.get(get('historyday').value)
-    const log=get('log')
-    log.replaceChildren()
-    if(!saved)return
-    const {board}=saved
-    log.append(create('p',board.market+' · 版本 '+board.version+' · 原选 '+board.picks.map(x=>x.name).join('、')))
-    for(const entry of [...saved.entries].reverse()){
-      const before=board.picks.find(x=>x.symbol===entry.original)
-      const stamp=new Date(Date.parse(entry.at)+8*3600000).toISOString().slice(0,19).replace('T',' ')
-      const item=doc.createElement('article')
-      item.append(create('small',stamp+' · 原选 '+before.name+' '+before.symbol),
-        create('b',describe(entry,board)),create('p','理由　'+entry.reason),
-        create('p',(entry.action==='skip'?'重新考虑　':'失效条件　')+entry.invalidation))
-      log.append(item)
-    }
-  }
-
-  get('historyday').onchange=history
-  slot.onchange=()=>{notice.textContent='';original=slot.value;edit()}
-  for(const k of Object.keys(wdDecisionActions))get(k).onclick=()=>{
-    notice.textContent=''
-    draft.action=k
-    renderAction()
-  }
-  target.onchange=()=>{draft.target=target.value}
-  search.oninput=()=>{draft.query=search.value;renderTargets()}
-  why.oninput=()=>{draft.reason=why.value}
-  until.oninput=()=>{draft.invalidation=until.value}
-  get('save').onclick=()=>{
-    if(closed || !draft)return
-    if(!why.value.trim() || !until.value.trim()){
-      notice.textContent='请填写理由和'+get('condition').textContent+'。'
-      const field=why.value.trim()?until:why
-      field.focus()
-      return
-    }
-    const symbol=draft.action==='skip'?null:draft.action==='choose'?original:target.value
-    try{
-      wdDecisionAppend(week,{original,action:draft.action,symbol,reason:why.value,
-        invalidation:until.value,at:new Date().toISOString()})
-    }catch(e){notice.textContent=e.message;return}
-    journal.set(day,week)
-    notice.textContent='已记录 '+describe(week.latest.get(original))+'。'
-    session.drafts.delete(original)
-    render()
-    get('history').open=true
-  }
-  get('export').onclick=()=>{
-    if(closed || !journal.size)return
-    const url=URL.createObjectURL(new Blob([wdDecisionExport(journal)],{type:'application/json'}))
-    const link=doc.createElement('a')
-    link.download='weekly-decisions-'+[...journal.keys()].sort().at(-1)+'.json'
-    link.href=url
-    try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
-    notice.textContent='已生成本页全部已保存决策的 JSON 文件。'
-  }
-  get('import').onclick=()=>file.click()
-  file.onchange=async()=>{
-    const selected=file.files?.[0]
-    file.value=''
-    if(closed || !selected)return
-    const button=get('import')
-    button.disabled=true
-    try{
-      const text=await selected.text()
-      if(closed)return
-      const added=wdDecisionMerge(journal,text)
-      render()
-      get('history').open=true
-      notice.textContent='已新增 '+added+' 条。可在下方切换记录周查看。'
-    }catch(e){
-      if(!closed)notice.textContent=e.message||'导入失败，请检查文件。'
-    }finally{if(!closed)button.disabled=false}
-  }
-  render()
-  function release(){
-    if(closed)return
-    closed=true
-    session.open=panel.open
-    for(const key of ['panel','slot','target','search','why','until','choose','skip','replace','save','import','export','file','historyday']){
-      const node=get(key)
-      if(node)node.onclick=node.onchange=node.oninput=node.ontoggle=null
-    }
-    why.value=until.value=search.value=''
-    get('log')?.replaceChildren()
-    week=original=draft=choices=null
-    el.replaceChildren()
-  }
-  function select(symbol){
-    if(closed||!week?.board.picks.some(p=>p.symbol===symbol))return false
-    panel.open=true
-    original=symbol
-    notice.textContent=''
-    edit()
-    slot.focus({preventScroll:true})
-    panel.scrollIntoView({block:'start'})
-    return true
-  }
-  return {release,select}
+// Classify each save using the next weekly cutoff, including holiday-shortened weeks.
+function wdDecisionTiming(day,at){
+  const next=Date.parse(friday(day)+'T16:00:00+08:00')+7*DAY
+  return Date.parse(at)>=next?'历史回看':'当周记录'
 }
 
-export function createDecisionJournal(){
-  const journal=new Map(),sessions=new Map()
-  let active,disposed=false
-  function mountDecisions(container,input){
-    active?.release()
-    if(disposed)return ()=>{}
-    let board
-    try{board=wdDecisionBoard(input)}catch{board=null}
-    const key=board?.day
-    if(!sessions.has(key))sessions.set(key,{open:false,active:null,drafts:new Map()})
-    const editor=wdDecisionMount(container,board,journal,sessions.get(key))
-    active=editor
-    return ()=>{
-      if(active===editor)active=null
-      editor.release()
+export function createWeeklyJournal(){
+  const journal=new Map()
+  let disposed=false,releaseEditor,releaseHistory
+  const size=()=>[...journal.values()].reduce((total,week)=>total+week.entries.length,0)
+  function edit(el,{symbol,model,stock,close,saved}){
+    releaseEditor?.()
+    if(disposed)return
+    let snapshot
+    try{
+      wdDecisionCheck(swingCode(symbol)&&model?.revision&&Array.isArray(model.picks))
+      snapshot=wdDecisionBoard(swingJournal({...model,expanded:false,focus:model.picks}))
+    }catch{
+      el.innerHTML='<p class="hint">原名单未就绪，暂不能保存判断。请等本周数据加载完成后重试。</p>'
+      const message=el.firstElementChild
+      releaseEditor=()=>message.remove()
+      return releaseEditor
     }
+    const {day}=snapshot
+    const existing=journal.get(day)
+    const week=existing||wdDecisionWeek(snapshot)
+    const {board}=week
+    const originalRevision=week.entries.find(e=>e.revision)?.revision
+    const frozen=JSON.stringify(snapshot)!==JSON.stringify(board)||originalRevision&&model.revision!==originalRevision
+    const who=board.candidates.find(row=>row.symbol===symbol)
+    const name=who?.name||stock?.name||symbol
+    const legacy=board.version.endsWith('-focus8')||board.picks.length>3
+    const slots=legacy||!who?[]:board.picks.filter(p=>p.symbol!==symbol)
+    const owner=[...week.latest.values()].find(e=>e.symbol===symbol&&e.action==='replace')
+    const get=key=>el.querySelector('[data-wdj-'+key+']')
+    const actions=['watch','priority','replace','pass']
+    let selected='watch',closed=false
+    el.innerHTML=`
+      <div class="row wrap">
+        <div class="flex wrap"><h2>${esc(name)}</h2><small>${esc(symbol)}</small></div>
+        <span class="pill purple">私人记录</span>
+      </div>
+      <p class="mt">${day} 完成周　·　${esc(swingStates[model.market.state][1])}</p>
+      <div class="hint gap">
+        <small>当周机器原名单 · ${legacy?'旧版八只':'首次保存后固定'}</small>
+        <div class="mt6" data-wdj-picks>${board.picks.map(p=>esc(p.name)).join('　')||'当周没有重点标的'}</div>
+        ${frozen?'<p class="mt6">当周名单或版本有变，沿用首次保存的名单。</p>':''}
+        ${legacy?'<p class="mt6">旧版名额独立保留，可另记个人判断。</p>':''}
+      </div>
+      <label class="gap">我的选择</label>
+      <div class="btns mt6" role="group" aria-label="我的选择">
+        ${actions.map(key=>`<button type="button" class="ch" data-wdj-${key}>${wdDecisionActions[key]}</button>`).join('')}
+      </div>
+      <select aria-label="替换原标的" class="field" data-wdj-slot>
+        ${slots.map(p=>`<option value="${p.symbol}">替换 ${esc(p.name)} · ${p.symbol}</option>`).join('')}
+      </select>
+      ${owner?'<p class="mt6">此前替换了 '+esc(owner.original)+'。改为观察或放弃会解除替换。</p>':''}
+      ${!who?'<p class="mt6">此标的不在原候选池，可独立记录，不能替换重点。</p>':''}
+      <label class="gap">判断依据
+        <textarea rows="3" maxlength="500" autocomplete="off" class="field" data-wdj-why
+          placeholder="写下看好或放弃的主要依据"></textarea>
+      </label>
+      <label class="gap">什么情况会改变判断？
+        <textarea rows="3" maxlength="500" autocomplete="off" class="field" data-wdj-until
+          placeholder="例如周收重新跌回关键均线下方"></textarea>
+      </label>
+      <p class="gap flag">${wdDecisionTiming(day,new Date().toISOString())}，仅本页保留。刷新或离开前请导出。每次保存都追加记录，不写入公开研究文件。</p>
+      <p role="alert" data-wdj-notice></p>
+      <footer><button type="button" class="btn" data-wdj-cancel>取消</button>
+        <button type="button" class="btn primary" data-wdj-save>保存判断</button></footer>`
+    const slot=get('slot'),why=get('why'),until=get('until'),notice=get('notice')
+    const select=action=>{
+      selected=action
+      notice.textContent=''
+      for(const key of actions){
+        get(key).classList.toggle('on',key===action)
+        get(key).setAttribute('aria-pressed',String(key===action))
+      }
+      slot.classList.toggle('hide',action!=='replace')
+    }
+    for(const key of actions)get(key).onclick=()=>select(key)
+    get('replace').disabled=!slots.length
+    select(selected)
+    get('cancel').onclick=()=>close()
+    get('save').onclick=()=>{
+      if(closed)return
+      if(!why.value.trim()||!until.value.trim()){
+        notice.textContent='请填写判断依据和失效条件。'
+        const field=why.value.trim()?until:why
+        field.focus()
+        return
+      }
+      try{
+        wdDecisionCheck(journal.get(day)===existing,'记录已更新，请重新打开判断栏。')
+        wdDecisionAppend(week,{symbol,name,revision:model.revision,action:selected,
+          original:selected==='replace'?slot.value:null,
+          reason:why.value,invalidation:until.value,at:new Date().toISOString()},2)
+      }catch(e){notice.textContent=e.message;return}
+      journal.set(day,week)
+      saved()
+    }
+    releaseEditor=()=>{
+      if(closed)return
+      closed=true
+      for(const button of el.querySelectorAll('button'))button.onclick=null
+      why.value=until.value=''
+      el.replaceChildren()
+      releaseEditor=null
+    }
+    return releaseEditor
   }
-  mountDecisions.select=symbol=>active?.select(symbol)??false
-  mountDecisions.dispose=()=>{
+
+  function mount(el,onChange){
+    releaseHistory?.()
+    if(disposed)return
+    let closed=false
+    el.innerHTML=`<section class="panel pad gap">
+      <div class="row wrap">
+        <div class="flex"><h2>我的判断</h2><span class="pill purple">私人记录</span></div>
+        <div class="flex wrap">
+          <button class="btn" type="button" data-wdj-import>导入记录</button>
+          <input type="file" hidden data-wdj-file accept=".json,application/json">
+          <button class="btn" type="button" data-wdj-export>导出全部判断</button>
+        </div>
+      </div>
+      <p class="mt sm">仅本页保留，刷新或离开前请导出。支持导入旧版决策 JSON。保存时间按北京时间显示。</p>
+      <p class="mt6" role="status" data-wdj-notice></p>
+      <select class="field" aria-label="查看记录周" data-wdj-historyday></select>
+      <div data-wdj-log style="overflow-wrap:anywhere"></div>
+    </section>`
+    const get=key=>el.querySelector('[data-wdj-'+key+']')
+    const file=get('file'),notice=get('notice'),select=get('historyday'),log=get('log')
+    const importButton=get('import'),exportButton=get('export')
+    function history(){
+      const week=journal.get(select.value)
+      if(!week){
+        log.innerHTML='<div class="empty">暂无判断记录。打开个股详情，点击「记录判断」开始记录。</div>'
+        return
+      }
+      const {board,entries}=week
+      const names=new Map(board.candidates.map(p=>[p.symbol,p.name]))
+      log.innerHTML=`<div class="hint gap">${esc(board.market)} · ${esc(board.version)} · 原名单　${board.picks.map(p=>esc(p.name)).join('、')||'空'}</div>`+
+        [...entries].reverse().map(e=>{
+          const stamp=new Date(Date.parse(e.at)+8*3600000).toISOString().slice(0,19).replace('T',' ')
+          const code=e.symbol||e.original
+          const label=wdDecisionActions[e.action]+(e.action==='replace'?' · 原选 '+names.get(e.original):'')
+          return `<article class="gap cut" style="padding-bottom:15px">
+            <div class="flex wrap">
+              <span class="pill teal">${esc(label)}</span>
+              <h3>${esc(e.name||names.get(code))}</h3><small>${esc(code)}</small>
+              <small>${stamp} · ${wdDecisionTiming(board.day,e.at)}</small>
+            </div>
+            <p class="mt md" style="white-space:pre-wrap">判断依据　${esc(e.reason)}</p>
+            <p class="mt6 secondary md" style="white-space:pre-wrap">失效条件　${esc(e.invalidation)}</p>
+          </article>`
+        }).join('')
+    }
+    function render(){
+      exportButton.disabled=!journal.size
+      select.classList.toggle('hide',!journal.size)
+      select.innerHTML=[...journal.keys()].sort().reverse().map(day=>
+        `<option value="${day}">${day} · ${journal.get(day).entries.length} 条</option>`).join('')
+      history()
+    }
+    select.onchange=history
+    importButton.onclick=()=>file.click()
+    file.onchange=async()=>{
+      const selected=file.files?.[0]
+      file.value=''
+      if(closed||!selected)return
+      importButton.disabled=true
+      try{
+        const text=await selected.text()
+        if(closed)return
+        const added=wdDecisionMerge(journal,text)
+        render()
+        notice.textContent='已新增 '+added+' 条判断。'
+        onChange?.()
+      }catch(e){if(!closed)notice.textContent=e.message||'导入失败，请检查文件。'}
+      finally{if(!closed)importButton.disabled=false}
+    }
+    exportButton.onclick=()=>{
+      if(closed||!journal.size)return
+      const url=URL.createObjectURL(new Blob([wdDecisionExport(journal)],{type:'application/json'}))
+      const link=el.ownerDocument.createElement('a')
+      link.download='weekly-decisions-'+[...journal.keys()].sort().at(-1)+'.json'
+      link.href=url
+      try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
+      notice.textContent='已生成本页全部已保存记录的私人 JSON 文件。'
+    }
+    render()
+    releaseHistory=()=>{
+      if(closed)return
+      closed=true
+      select.onchange=file.onchange=importButton.onclick=exportButton.onclick=null
+      el.replaceChildren()
+      releaseHistory=null
+    }
+    return releaseHistory
+  }
+  return {edit,mount,size,dispose(){
     disposed=true
-    active?.release()
-    active=null
-    for(const session of sessions.values())session.drafts.clear()
-    for(const week of journal.values()){
-      week.entries.length=0
-      week.latest.clear()
-    }
-    sessions.clear()
+    releaseEditor?.()
+    releaseHistory?.()
     journal.clear()
-  }
-  return mountDecisions
+  }}
 }

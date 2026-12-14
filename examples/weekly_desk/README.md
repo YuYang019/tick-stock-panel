@@ -6,26 +6,25 @@
 
 ## 构建和验证
 
-在 stock 根目录运行，使用安装了后端依赖的 Python 环境。脚本使用标准库组装前后端 ZIP，资源包则通过宿主的正式导入与导出生成。两包可分别升级。前端测试仅需 Node.js，页面运行不依赖 Node.js。
+在 stock 根目录运行，使用安装了后端依赖的 Python 环境。脚本使用标准库组装前后端 ZIP，资源包则通过宿主的正式导入与导出生成。两包可分别升级。安装 frontend 依赖后使用 Node.js 运行前端和 DOM 集成测试，页面运行不依赖 Node.js。
 
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v4.1.1.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.0.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
 
-## 4.1.1 行业与个股研究
+## 5.0.0 统一工作区
 
-默认入口 `/weekly-desk`。将鼠标停在标题旁的问号上，或用 Tab 聚焦、点按问号，查看当前板块的用途、筛选依据与操作。按 Esc 或点空白处关闭。
+仅有一个侧栏入口 `/weekly-desk`。旧地址 `/weekly-desk-classic` 只负责跳转。升级前先导出个人记录，再导入新包、重启服务并刷新。下文 3.x 与更早版本的说明是历史记录，最新操作见[使用指南](../../docs/research/weekly-desk.md)。
 
-行业机会由同一截止周的 `changes` 独立加载。同行原名单、精选八股与往期列表各自提供详情切股范围。按方向键切换，Esc 恢复原列表和筛选。
-
-大图、小图都通过路由提供的 `ctx.ui.mountStockChart` 渲染。部署时需同步更新支持该能力的宿主前端，旧宿主仍可通过完整行情弹窗查看当前行情。小图按可见范围通过 `klinePeriod` 获取周 K，并发最多四个，按股票、日期和版本复用。详情通过主程序查询并共享主图、指标设置和交互，在所选截止日截断行情。主图标记入选或触发点，报价栏显示相应日期和价格。
-
-旧版入口 `/weekly-desk-classic` 不占侧栏，按需打开。原研究工具、判断记录和旧文件导入导出继续在该页使用。升级请先导出尚未保存到文件的个人记录，重启并刷新。需要回退时在已安装扩展中恢复 4.1.0，再重启。以下版本说明描述旧版界面。
+- `desk.js` 管理日期、导航、请求失效与组件释放。`hub.js` 按同周代码合并三条路线并限制公开字段。`layout.js`、`research.js` 负责概览、发现、同行和个股详情。首页先固定三只，再补最多五只。原始独立八只不随展示改变。
+- `discover` 先返回市场和基础形态。`swing` 通过日期与 source_id 校验后显示历史排名。`changes` 单独核对背离与行业，缺失显示未知并可重试。`candles.js` 最多四个并发请求，复用宿主周 K。`relative.js` 按交易周对齐中证全指，数据不匹配时隐藏 RS 并提示。
+- `holdings.js` 仅在最新周进入持仓时读取账户。`decisions.js` 与 `watch-research.js` 管理私有文件。当前页面的锁定状态在切换标签时保留。公开导出不读取私有模块。
+- `review.js` 通过 `GET /api/extensions/research.weekly-desk/review` 分页调取名单。`backend/review.py` 与 `scripts/weekly_swing_review.py` 共用复核逻辑。原始归档、当前版本重建和私人判断分开。详见[名单和研究口径](../../docs/research/weekly-swing.md)。
 
 ## 3.0.1 本周新发现与往期追踪
 

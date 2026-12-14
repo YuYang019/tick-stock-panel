@@ -211,6 +211,16 @@ def _select(ranked, items, last, i, size):
     return selected
 
 
+def week_lists(items, i, last3, last8):
+    """The same per-budget reminder history feeds live ranking and offline review."""
+    cap = [s for s, v in items.items() if v[2]]
+    ranked = sorted(cap, key=lambda s: -items[s][0])
+    reversal = [s for s, v in items.items() if v[3]]
+    picks = _select(ranked, items, last3, i, 3)
+    focus = _select(ranked, items, last8, i, 8)
+    return cap, ranked, reversal, picks, focus
+
+
 def replay(history):
     """Each display budget has its own reminder history. No portfolio filters here."""
     last3, last8, last30, seen = {}, {}, {}, {}
@@ -219,9 +229,7 @@ def replay(history):
     for i, (stamp, items) in enumerate(history):
         day = date.fromisoformat(stamp).isoformat()
         since = since or day
-        cap = [s for s, v in items.items() if v[2]]
-        ranked = sorted(cap, key=lambda s: -items[s][0])
-        reversal = [s for s, v in items.items() if v[3]]
+        cap, ranked, reversal, picks, focus = week_lists(items, i, last3, last8)
         for route, names in (("trend", cap), ("reversal", reversal)):
             for s in names:
                 close = items[s][1]
@@ -229,8 +237,6 @@ def replay(history):
                 row.setdefault("first_" + route, day)
                 row.setdefault("first_" + route + "_close", close)
                 row["last_" + route] = day
-        picks = _select(ranked, items, last3, i, 3)
-        focus = _select(ranked, items, last8, i, 8)
         for symbol in focus:
             item = items[symbol]
             entries[symbol].append(
