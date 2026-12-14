@@ -9,7 +9,7 @@
 ## 这个 fork 的定制
 
 - [Core 研究接口与 CLI](./docs/tsp-core-research.md) · [CLI 用法](./cli/README.md)
-- [行情归档、增量同步与恢复](./docs/market-archive.md)
+- [OSS 行情仓库、增量发布与恢复](./docs/market-archive.md) · [版本回退与修复](./docs/market-archive.md#更新修复和回滚)
 - [市场观察工作台](./docs/observation-workbench-acceptance.md)
 
 [![官网](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-tsp.shy313.com-8B5CF6?style=for-the-badge&labelColor=181717&logo=googlechrome&logoColor=white)](https://tsp.shy313.com/)

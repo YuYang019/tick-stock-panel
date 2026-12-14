@@ -5,10 +5,8 @@
 """Incrementally extend an existing private market-data/v1 raw catalog."""
 
 import gzip
-import hashlib
 import io
 import json
-import logging
 import os
 import re
 import sys
@@ -17,6 +15,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import polars as pl
+
+from market_oss import ObjectStore, digest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.plugins.tushare.client import TushareClient  # noqa: E402
@@ -47,58 +47,16 @@ DATES = ("trade_date", "quarter", "month", "date", "ann_date", "end_date")
 LOCAL = timezone(timedelta(hours=8))
 
 
-def digest(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-class Store:
+class Store(ObjectStore):
     def __init__(self):
-        import alibabacloud_oss_v2 as oss
-
-        logging.getLogger("alibabacloud_oss_v2").setLevel(logging.CRITICAL)
-        self.models = oss.models
-        cfg = oss.config.load_default()
-        cfg.region = os.environ["ALI_OSS_REGION"]
-        cfg.credentials_provider = oss.credentials.StaticCredentialsProvider(
-            os.environ["ALI_OSS_AK"], os.environ["ALI_OSS_SK"]
-        )
-        self.bucket = os.environ["ALI_OSS_BUCKET"]
-        self.client = oss.Client(cfg)
+        super().__init__(PREFIX, acl=None)
 
     def latest(self):
-        request = self.models.ListObjectsV2Request(
-            bucket=self.bucket, prefix=PREFIX + "catalog/runs/"
-        )
         return max(
-            obj.key[len(PREFIX) :]
-            for page in self.client.list_objects_v2_paginator().iter_page(request)
-            for obj in page.contents or []
-            if re.fullmatch(
-                r"catalog/runs/\d{8}T\d{6}Z-[0-9a-f]{16}\.json\.gz",
-                obj.key[len(PREFIX) :],
-            )
+            key
+            for key in self.keys("catalog/runs/")
+            if re.fullmatch(r"catalog/runs/\d{8}T\d{6}Z-[0-9a-f]{16}\.json\.gz", key)
         )
-
-    def get(self, key):
-        return self.client.get_object(
-            self.models.GetObjectRequest(bucket=self.bucket, key=PREFIX + key)
-        ).body.read()
-
-    def put(self, key, data):
-        try:
-            self.client.put_object(
-                self.models.PutObjectRequest(
-                    bucket=self.bucket,
-                    key=PREFIX + key,
-                    body=data,
-                    forbid_overwrite=True,
-                    metadata={"sha256": digest(data)},
-                )
-            )
-        except Exception:
-            # An interrupted run may have already uploaded this exact object.
-            if self.get(key) != data:
-                raise
 
 
 def calendar_days(frame, start, today):

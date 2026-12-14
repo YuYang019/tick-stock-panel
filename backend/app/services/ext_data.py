@@ -953,6 +953,18 @@ def empty_ext_dataframe(config: ExtConfig) -> pl.DataFrame:
     return pl.DataFrame(schema=schema)
 
 
+def archive_concept_snapshot(df: pl.DataFrame, data_dir: Path, as_of: date) -> None:
+    """只记录实际观测日的概念归属。同日再次拉取更新当日记录。"""
+    if not {"symbol", "所属概念"} <= set(df.columns):
+        return
+    rows = df.select("symbol", "所属概念").drop_nulls().unique("symbol", keep="last", maintain_order=True)
+    if rows.is_empty():
+        return
+    history = _config_dir("ext_gn_ths", data_dir) / "history" / f"date={as_of.isoformat()}"
+    history.mkdir(parents=True, exist_ok=True)
+    atomic_write_parquet(rows, history / "part.parquet")
+
+
 def write_ext_parquet(
     df: pl.DataFrame,
     config: ExtConfig,
@@ -1017,6 +1029,8 @@ def write_ext_parquet(
     if tf and tf in df.columns and tf not in key:
         key.append(tf)
 
+    # 当前表会合并旧行，按日归档只应收录本次实际观测到的归属。
+    observed = df if config.mode == "snapshot" else None
     if out_path.exists() and not (replace_partition and not tf):
         existing = cast_df_to_schema(pl.read_parquet(out_path, glob=False), config.fields)
         old_schema, new_schema = existing.schema, df.schema
@@ -1036,16 +1050,6 @@ def write_ext_parquet(
     if not df.is_empty():
         df = df.unique(subset=key, keep="last", maintain_order=True)
 
-    if config.mode == "snapshot" and not df.is_empty():
-        # 行业快照点时归档 (RPS 行业相对因子的 PIT 来源): 每次写入同步落 history/date=snap;
-        # 归档失败不阻断快照写入 (因子侧回退快照 + 结果注记偏差)。
-        try:
-            from app.factors.relative_strength import INDUSTRY_CONFIG_ID, archive_industry_snapshot
-
-            if config.id == INDUSTRY_CONFIG_ID:
-                archive_industry_snapshot(df, data_dir, snap)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("行业归属归档失败 (不影响快照写入): %s", e)
     if config.mode != "snapshot" and not df.is_empty():
         # 日内序列表: 分区内按 [symbol, 时间列] 升序落盘。读侧 (screener._load_ext_value_maps、
         # ext_factors 因子帧、板块资金流) 按 symbol unique(keep="last") 收敛到一行, 只认行序;
@@ -1055,6 +1059,17 @@ def write_ext_parquet(
             df = df.sort(["symbol", tf] if "symbol" in df.columns else [tf], maintain_order=True)
     # 中断时保留旧分区, 避免读侧看到半截文件。
     atomic_write_parquet(df, out_path)
+    if observed is not None and not observed.is_empty():
+        # 主表已成功替换。历史归档失败时保留主表并告警。
+        try:
+            from app.factors.relative_strength import INDUSTRY_CONFIG_ID, archive_industry_snapshot
+
+            if config.id == INDUSTRY_CONFIG_ID:
+                archive_industry_snapshot(observed, data_dir, snap)
+            elif config.id == "ext_gn_ths":
+                archive_concept_snapshot(observed, data_dir, snap)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("%s 归属归档失败 (不影响快照写入): %s", config.id, e)
     logger.info("扩展表写入: %s → %s (%d 行)", config.id, out_path, len(df))
     # 扩展列已接入 enriched 帧/因子注册表: 写入后必须失效相关缓存
     _invalidate_ext_derived(data_dir, keep_strategy_cache=keep_strategy_cache)
