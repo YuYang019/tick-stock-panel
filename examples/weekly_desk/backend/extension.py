@@ -1,0 +1,360 @@
+"""Read-only weekly cross section. No orders or changes to the host's data."""
+
+import json
+from concurrent.futures import Future
+import re
+from collections import OrderedDict
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from threading import Lock
+
+import numpy as np
+import polars as pl
+from fastapi import APIRouter, HTTPException, Response
+
+EXTENSION_ID = "research.weekly-desk"
+EXTENSION_API_VERSION = 1
+_context = None
+_cache = OrderedDict()
+_flights = {}
+_lock = Lock()
+
+
+def startup(context):
+    global _context
+    _context = context
+    _cache.clear()
+
+
+def setup(registrar):
+    router = APIRouter(prefix=f"/api/extensions/{EXTENSION_ID}")
+
+    @router.get("/discover")
+    def discover(as_of: date | None = None):
+        if _context is None:
+            raise HTTPException(503, "观察台尚未启动")
+        try:
+            content = snapshot(Path(_context.data_dir), as_of)
+        except (OSError, ValueError, KeyError, pl.exceptions.PolarsError) as exc:
+            raise HTTPException(
+                422, "无法生成周线截面，请核对完整日线、P0 行业归档及日期。"
+            ) from exc
+        return Response(
+            content,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    registrar.include_router(router)
+
+
+def complete_friday(as_of=None, now=None):
+    now = now or datetime.now(timezone(timedelta(hours=8)))
+    limit = now.date() - timedelta(days=int(now.hour < 16))
+    d = min(as_of or limit, limit)
+    return d - timedelta(days=(d.weekday() - 4) % 7)
+
+
+def calendar(data, cut):
+    groups = {}
+    for p in sorted((data / "kline_daily_enriched").glob("date=*/part.parquet")):
+        d = date.fromisoformat(p.parent.name[5:])
+        if d > cut:
+            break
+        groups.setdefault(d + timedelta(days=4 - d.weekday()), []).append((d, p))
+    if len(groups) < 36:
+        raise HTTPException(422, "发现功能需要至少 36 个已完成交易周的全市场日线。")
+    weeks = list(groups.values())[-50:]
+    return weeks
+
+
+def archive_paths(data, day):
+    home = data / "research/p0"
+    current = home / "current.json"
+    if not current.exists():
+        return []
+    doc = json.loads(current.read_bytes())
+    parts = doc["files"]
+    keys = ["features/" + day[:6], "index_member_all/Y", "index_member_all/N"]
+    if day > doc["end"] or not all(k in parts for k in keys):
+        return []
+    result = []
+    for k in keys:
+        digest = parts[k]["sha256"]
+        if not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Invalid archive key")
+        result.append(home / "objects" / (digest + ".parquet"))
+    return result
+
+
+def dated_membership(info, history, day):
+    pool = info.filter(
+        (pl.col("trade_date") == day) & pl.col("listed") & ~pl.col("is_st")
+    ).select(pl.col("ts_code").alias("symbol"))
+    if pool.is_empty():
+        raise HTTPException(422, "选定周末缺少 P0 上市及风险警示截面。")
+    members = (
+        history.filter(
+            (pl.col("in_date") <= day)
+            & (pl.col("out_date").fill_null("99999999") >= day)
+        )
+        .sort(["ts_code", "in_date", "l3_code"])
+        .unique("ts_code", keep="last")
+        .select(
+            pl.col("ts_code").alias("symbol"), "name", "l1_name", "l2_name", "l3_name"
+        )
+    )
+    return pool.join(members, on="symbol", how="left", validate="1:1")
+
+
+def membership(paths, day, ths, latest):
+    if paths:
+        return dated_membership(
+            pl.read_parquet(paths[0]),
+            pl.concat(
+                [pl.read_parquet(path) for path in paths[1:]], how="vertical_relaxed"
+            ),
+            day,
+        ), "申万 · 按当日有效成分"
+    if not latest or not ths.is_file():
+        raise HTTPException(
+            422, "缺少该日期的 P0 行业归档。当前同花顺快照仅限最新一周使用。"
+        )
+    # Snapshot only. Do not use it to assign industries to earlier weeks.
+    group = pl.col("所属同花顺行业")
+    names = pl.col("股票简称")
+    return (
+        pl.read_parquet(ths)
+        .filter(~names.str.contains(r"^(?:SST|S\*ST|\*ST|ST|退)"))
+        .select(
+            "symbol",
+            names.alias("name"),
+            group.str.split("-").list.first().alias("l1_name"),
+            group.alias("l2_name"),
+            group.alias("l3_name"),
+        )
+        .unique("symbol")
+    ), "同花顺 · 当前快照，按简称排除 ST"
+
+
+def price_arrays(weeks, pool):
+    # Use the actual last session of holiday-shortened weeks. Do not forward-fill.
+    ends = [w[-1][0] for w in weeks]
+    paths = [p for w in weeks for _, p in w]
+    aggregated = (
+        pl.scan_parquet(paths)
+        .select("date", "symbol", "close", "high", "volume", "raw_close")
+        .filter((pl.col("volume") > 0) & (pl.col("close") > 0))
+        .group_by(pl.col("date").dt.truncate("1w").alias("week"), "symbol")
+        .agg(
+            pl.col("date").max(),
+            pl.col("close", "raw_close").sort_by("date").last(),
+            pl.col("high").max(),
+            pl.col("volume").mean(),
+        )
+        .collect()
+        .join(pl.DataFrame({"date": ends}).with_row_index("i"), on="date")
+        .join(pool.select("symbol").with_row_index("j"), on="symbol")
+    )
+    i, j = aggregated["i"].to_numpy(), aggregated["j"].to_numpy()
+    for col in ("close", "high", "volume", "raw_close"):
+        x = np.full((len(weeks), pool.height), np.nan)
+        x[i, j] = aggregated[col].to_numpy()
+        yield x
+
+
+def rolling(a, n):
+    return np.lib.stride_tricks.sliding_window_view(a, n, axis=0).mean(axis=-1)
+
+
+def reclaim_signal(close, volume):
+    m24 = rolling(close, 24)
+    ratio = volume[-1] / volume[-11:-1].mean(axis=0)
+    return (
+        (close[-1] > m24[-1])
+        & (close[-13:-1] < m24[-13:-1]).all(axis=0)
+        & (ratio >= 1.5)
+        & np.isfinite(close[-14])
+    )
+
+
+def indicators(close, high, volume, raw):
+
+    c = close[-1]
+    m10, m20, m30 = [rolling(close, n) for n in (10, 20, 30)]
+    r4, r13, r26 = [c / close[-1 - n] - 1 for n in (4, 13, 26)]
+    # Best rank 1 for ties. Exclude missing returns from the denominator.
+    ordered = np.sort(r13[np.isfinite(r13)])
+    rps = np.full_like(r13, np.nan)
+    if len(ordered) > 1:
+        mask = np.isfinite(r13)
+        rps[mask] = (
+            100
+            * (np.searchsorted(ordered, r13[mask], side="right") - 1)
+            / (len(ordered) - 1)
+        )
+    vol = volume[-1] / volume[-11:-1].mean(axis=0)
+    rising = (m10[-1] > m20[-1]) & (m20[-1] > m20[-5])
+    reclaim = reclaim_signal(close, volume)
+    # The previous 12 weeks all closed below their means. Only week -13
+    # can be another crossover inside the 13-week cooldown.
+    repeated = (
+        reclaim_signal(close[:-13], volume[:-13])
+        if len(close) >= 49
+        else np.zeros(len(c), bool)
+    )
+    accel = np.zeros(len(c), bool)
+    for shift in range(4):
+        x = close[: len(close) - shift]
+        speed = x[-1] / x[-5]
+        accel |= (
+            (x[-1] / x[-27] - 1 >= 0.3)
+            & (x[-1] > x[-27:-1].max(axis=0))
+            & (speed - 1 >= 0.25)
+            & (speed**2 > x[-5] / x[-13])
+        )
+    danger = accel & (c < close[-5:].mean(axis=0))
+    trend = (rps >= 90) & rising & (c > m10[-1]) & (c > high[-5:-1].max(axis=0))
+    pull = (rps >= 95) & rising & (c >= m10[-1]) & (c <= m10[-1] * 1.05)
+    retry = (
+        (m30[-1] > m30[-5])
+        & (c > m10[-1])
+        & (c > close[-5:-1].max(axis=0))
+        & (close[-14:-1] < m10[-14:-1]).any(axis=0)
+    )
+    return dict(
+        close=c,
+        raw_close=raw[-1],
+        danger=danger,
+        repeated=repeated & reclaim,
+        r4=r4,
+        r13=r13,
+        r26=r26,
+        rps=rps,
+        vol=vol,
+        m10=m10[-1],
+        m30=m30[-1],
+        reclaim=reclaim,
+        trend=trend,
+        pull=pull,
+        retry=retry,
+    )
+
+
+def assemble(pool, arrays, source, day):
+    with np.errstate(divide="ignore", invalid="ignore"):
+        values = indicators(*arrays)
+    for value in values.values():
+        if value.dtype.kind == "f":
+            value[~np.isfinite(value)] = np.nan
+    rows = pool.with_columns(
+        **{k: pl.Series(v, nan_to_null=True) for k, v in values.items()}
+    ).sort("symbol")
+    valid = rows.filter(pl.col("r13").is_not_null())
+    if valid.height < 2:
+        raise HTTPException(422, "全市场可用报价不足，请先同步行情。")
+    return dict(
+        day=day.isoformat(),
+        source=source,
+        total=len(rows),
+        valid=len(valid),
+        median=valid["r13"].median(),
+        columns=rows.columns,
+        rows=rows.rows(),
+    )
+
+
+def _singleflight(key, compute):
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+        owner = key not in _flights
+        task = _flights.setdefault(key, Future())
+    if not owner:
+        return task.result(timeout=55)
+    try:
+        result = compute()
+        with _lock:
+            _cache[key] = result
+            if len(_cache) > 4:
+                _cache.popitem(last=False)
+        task.set_result(result)
+        return result
+    except Exception as exc:
+        task.set_exception(exc)
+        raise
+    finally:
+        with _lock:
+            _flights.pop(key, None)
+
+
+def _stamp(paths):
+    return tuple((p, st.st_mtime_ns, st.st_size) for p in paths for st in [p.stat()])
+
+
+def check_dates(data, paths, weeks, cut):
+    # Never infer a completed shortened week just from a missing Friday partition.
+    last = weeks[-1][-1][0]
+    end = last + timedelta(days=4 - last.weekday())
+    if not paths:
+        if last != end:
+            raise HTTPException(
+                422, "本周没有周五行情，且无法用 P0 核对短周，请先同步。"
+            )
+        return
+    doc = json.loads((data / "research/p0/current.json").read_bytes())
+    if doc["end"] < end.strftime("%Y%m%d"):
+        raise HTTPException(422, "P0 尚不能确认该周最后的交易日，请先同步。")
+    actual = {d.strftime("%Y%m%d") for w in weeks for d, _ in w}
+    first = min(actual)
+    limit = cut.strftime("%Y%m%d")
+    parts = []
+    for k, v in doc["files"].items():
+        if k.startswith("features/") and first[:6] <= k[9:] <= limit[:6]:
+            digest = v["sha256"]
+            if not re.fullmatch("[0-9a-f]{64}", digest):
+                raise ValueError("invalid feature key")
+            parts.append(paths[0].parent / (digest + ".parquet"))
+    expected = set(
+        pl.scan_parquet(parts)
+        .filter(pl.col("trade_date").is_between(pl.lit(first), pl.lit(limit)))
+        .select("trade_date")
+        .unique()
+        .collect()["trade_date"]
+    )
+    if expected != actual:
+        raise HTTPException(422, "日线分区与 P0 交易日不一致，请补齐日线和历史状态。")
+
+
+def snapshot(data, as_of=None):
+    cut = complete_friday(as_of)
+    weeks = calendar(data, cut)
+    last = weeks[-1][-1][0]
+    day = last.strftime("%Y%m%d")
+    manifest = data / "research/p0/current.json"
+    manifest_stamp = _stamp([manifest]) if manifest.exists() else ()
+    paths = archive_paths(data, day)
+    ths = data / "ext_data/ext_hy_ths/part.parquet"
+    latest = cut == complete_friday() and 0 <= (cut - last).days < 7
+    if not paths and (not latest or not ths.exists()):
+        raise HTTPException(
+            422, "缺少该日 P0 行业归档。同花顺行业快照仅供最新一周使用。"
+        )
+    refs = (paths or [ths]) + [p for w in weeks for _, p in w]
+    stamps = _stamp(refs)
+
+    def compute():
+        check_dates(data, paths, weeks, cut)
+        pool, source = membership(paths, day, ths, latest)
+        result = assemble(pool, price_arrays(weeks, pool), source, last)
+        result["weeks"] = len(weeks)
+        result["lag"] = (cut - last).days
+        if _stamp(refs) != stamps or manifest_stamp != (
+            _stamp([manifest]) if manifest.exists() else ()
+        ):
+            raise HTTPException(409, "行情或归档刚完成更新，请重新扫描。")
+        return json.dumps(
+            result, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        ).encode()
+
+    return _singleflight((data, cut, manifest_stamp, stamps), compute)

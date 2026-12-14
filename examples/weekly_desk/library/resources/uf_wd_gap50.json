@@ -1,0 +1,7 @@
+{
+  "id": "uf_wd_gap50",
+  "label": "50 日线乖离率（小数）",
+  "kind": "custom",
+  "lang": "dsl",
+  "formula": "close / ts_mean(close, 50) - 1"
+}

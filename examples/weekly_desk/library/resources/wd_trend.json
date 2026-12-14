@@ -1,0 +1,18 @@
+{
+  "id": "wd_trend",
+  "name": "日线确认 · 趋势排列",
+  "enabled": true,
+  "kind": "entry",
+  "conditions": [
+    {
+      "left": "uf_wd_gap50",
+      "op": ">=",
+      "right": 0
+    },
+    {
+      "left": "uf_wd_gap50",
+      "op": "<",
+      "right": "field:uf_wd_gap120"
+    }
+  ]
+}

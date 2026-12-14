@@ -1,0 +1,29 @@
+{
+  "id": "wd_reclaim",
+  "name": "日线确认 · 五日内放量收复半年线",
+  "enabled": true,
+  "kind": "entry",
+  "conditions": [
+    {
+      "left": "uf_wd_gap50",
+      "op": ">=",
+      "right": 0
+    },
+    {
+      "left": "uf_wd_gap120",
+      "op": ">",
+      "right": 0
+    },
+    {
+      "left": "uf_wd_gap120",
+      "op": "<=",
+      "right": 0,
+      "leftDays": 5
+    },
+    {
+      "left": "uf_wd_volume",
+      "op": ">=",
+      "right": 1.5
+    }
+  ]
+}

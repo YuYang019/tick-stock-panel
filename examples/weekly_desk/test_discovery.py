@@ -1,0 +1,179 @@
+"""Exercise the extension through the same managed loader as an installed ZIP."""
+
+import hashlib
+import io
+import json
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
+
+import numpy as np
+import polars as pl
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app.extensions.contracts import ExtensionContext
+from app.extensions.packages import ExtensionPackageStore, start_managed_extensions
+from app.extensions.registry import BackendExtensionRegistry
+from examples.weekly_desk.backend.extension import (
+    complete_friday,
+    dated_membership,
+    indicators,
+    membership,
+)
+from examples.weekly_desk.build import build
+
+END = date(2025, 6, 27)
+API = "/api/extensions/research.weekly-desk/discover"
+
+
+def test_finished_week_and_no_current_lookahead(tmp_path):
+    assert complete_friday(now=datetime(2025, 6, 27, 15, 59)) == END - timedelta(days=7)
+    assert complete_friday(date(2099, 1, 1), now=datetime(2025, 6, 27, 16)) == END
+    assert complete_friday(END + timedelta(days=4), now=datetime(2025, 7, 2, 17)) == END
+    ths = tmp_path / "ths.parquet"
+    pl.DataFrame(
+        {
+            "symbol": ["A", "B"],
+            "股票简称": ["甲", "*ST乙"],
+            "所属同花顺行业": ["总-细", "总-细"],
+        }
+    ).write_parquet(ths)
+    pool, _ = membership([], "20250627", ths, True)
+    assert pool["symbol"].to_list() == ["A"]
+    with pytest.raises(HTTPException, match="当前同花顺"):
+        membership([], "20250620", ths, False)
+
+
+def test_historical_industry_and_eligibility():
+    df = pl.DataFrame(
+        {
+            "ts_code": ["A", "B", "C", "D"],
+            "listed": [True, True, False, True],
+            "is_st": [False, True, False, False],
+            "trade_date": ["20250627"] * 4,
+        }
+    )
+    history = pl.DataFrame(
+        {
+            "ts_code": ["A", "A", "D"],
+            "in_date": ["20200101", "20250628", "20200101"],
+            "out_date": ["20250627", None, "20250626"],
+            "name": ["甲", "甲", "丁"],
+            "l1_name": ["旧", "新", "已过期"],
+            "l2_name": ["a", "b", "c"],
+            "l3_name": ["a", "b", "c"],
+            "l3_code": ["1", "2", "3"],
+        }
+    )
+    result = dated_membership(df, history, "20250627").sort("symbol")
+    assert result.select("symbol", "l1_name").rows() == [("A", "旧"), ("D", None)]
+
+
+def test_rps_ties_missing_and_repeated_reclaim():
+    close = np.full((50, 5), 100.0)
+    close[-1] = [120, 120, 90, np.nan, 120]
+    close[-14, 4] = 120
+    close[-26:-14, 4] = 90
+    close[-13:-1, 4] = 80
+    vol = np.ones_like(close)
+    vol[[-1, -14], 4] = 1.5
+    v = indicators(close, close, vol, close / 2)
+    np.testing.assert_allclose(v["rps"], [100, 100, 0, np.nan, 100 / 3])
+    assert v["reclaim"].tolist() == v["repeated"].tolist() == [False] * 4 + [True]
+    assert v["raw_close"][4] == 60
+
+
+def fixture_archive(root, dates, extra=None):
+    home = root / "research/p0"
+    (home / "objects").mkdir(parents=True, exist_ok=True)
+    doc = {"end": "20250704", "files": {}}
+
+    def put(key, df):
+        buf = io.BytesIO()
+        df.write_parquet(buf)
+        digest = hashlib.sha256(buf.getvalue()).hexdigest()
+        (home / "objects" / (digest + ".parquet")).write_bytes(buf.getvalue())
+        doc["files"][key] = {"sha256": digest}
+
+    hist = pl.DataFrame(
+        {
+            "ts_code": ["A", "B"],
+            "in_date": ["20200101"] * 2,
+            "out_date": [None, None],
+            "name": ["甲", "乙"],
+            "l1_name": ["行业"] * 2,
+            "l2_name": ["行业"] * 2,
+            "l3_name": ["行业"] * 2,
+            "l3_code": ["1"] * 2,
+        },
+        schema_overrides={"out_date": pl.String},
+    )
+    put("index_member_all/Y", hist)
+    put("index_member_all/N", hist.head(0))
+    rows = [
+        (d.strftime("%Y%m%d"), code, True, False)
+        for d in [*dates, *(extra or [])]
+        for code in ("A", "B")
+    ]
+    info = pl.DataFrame(
+        rows, schema=["trade_date", "ts_code", "listed", "is_st"], orient="row"
+    )
+    for month in {d[:6] for d in info["trade_date"]}:
+        put(
+            "features/" + month,
+            info.filter(pl.col("trade_date").str.starts_with(month)),
+        )
+    (home / "current.json").write_text(json.dumps(doc))
+
+
+def test_managed_package_scan_holidays_and_cache_invalidation(tmp_path):
+    pack = tmp_path / "desk.zip"
+    build(pack)
+    store = ExtensionPackageStore(tmp_path)
+    data = pack.read_bytes()
+    preview = store.inspect(data)
+    assert not preview["errors"]
+    store.install(data, preview["digest"], preview["revision"])
+    app = FastAPI()
+    registry = BackendExtensionRegistry()
+    registry.freeze()
+    app.state.extension_registry = registry
+    start_managed_extensions(app, ExtensionContext(1, tmp_path, SimpleNamespace()))
+    assert app.state.managed_extension_versions == {"research.weekly-desk": "2.0.0"}
+    assert store.runtime_pages(app.state.managed_extension_versions)[0].enabled
+    with TestClient(app) as client:
+        assert client.get(API).status_code == 422
+        dates = [END - timedelta(weeks=i) for i in range(49, 0, -1)]
+        dates.extend([END - timedelta(days=1), END + timedelta(weeks=1)])
+        fixture_archive(tmp_path, dates)
+
+        def write(d, value):
+            dst = tmp_path / "kline_daily_enriched" / ("date=" + d.isoformat())
+            dst.mkdir(parents=True, exist_ok=True)
+            pl.DataFrame(
+                {
+                    "date": [d, d],
+                    "symbol": ["A", "B"],
+                    "close": [value, 100.0],
+                    "raw_close": [value / 2, 50.0],
+                    "volume": [3.0, 3.0],
+                    "high": [value, 100.0],
+                }
+            ).write_parquet(dst / "part.parquet")
+
+        for i, d in enumerate(dates):
+            write(d, 100.0 + i)
+        query = {"as_of": END.isoformat()}
+        res = client.get(API, params=query)
+        assert res.status_code == 200, res.text
+        assert res.headers["cache-control"] == "no-store"
+        payload = res.json()
+        assert payload["day"] == "2025-06-26"
+        i = payload["columns"].index("close")
+        assert payload["rows"][0][i] == 149
+        assert client.get(API, params=query).content == res.content
+        write(dates[-2], 150.0)
+        assert client.get(API, params=query).json()["rows"][0][i] == 150
+        fixture_archive(tmp_path, dates, extra=[END])
+        assert client.get(API, params=query).status_code == 422

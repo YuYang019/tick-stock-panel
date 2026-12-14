@@ -1,0 +1,7 @@
+{
+  "id": "uf_wd_volume",
+  "label": "近 5 日均量相对前 20 日倍数",
+  "kind": "custom",
+  "lang": "dsl",
+  "formula": "ts_mean(volume, 5) / ts_mean(ts_delay(volume, 5), 20)"
+}
