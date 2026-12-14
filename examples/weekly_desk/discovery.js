@@ -54,18 +54,52 @@ function cycleReview(c,day){
     <small>波动分位未知 ${c.unknown} 只保留。跳过高波动会漏掉 ${c.high.winners} 只期末涨幅至少 20% 的股票。
     下行分母只计周收完整的路径。全市场反转观察去重后固定名单，不受当前搜索、筛选和行业影响。未模拟成交。</small></details>`
 }
+// The date input is an upper bound. Week navigation always crosses a Friday,
+// even when the user picked a weekday or the exchange closed for a holiday.
+function reviewFriday(day,offset=0) {
+  const date=new Date(day+'T00:00:00Z')
+  date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+2)%7+offset*7)
+  return date.toISOString().slice(0,10)
+}
 function mountDiscovery(el,ctx,tools) {
   const {root,box,wrap}=container(el)
   const $=id=>root.getElementById(id)
   const demo=!!ctx.demo
   wrap.innerHTML=`<style>
-    .wrap{padding:14px 0;max-width:none}
+    .wrap{padding:10px 0;max-width:none}
     .fields{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
     .fields input{max-width:175px}
     .fields label{font-size:13px}
     .thresholds{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
     .thresholds select{font-size:13px;padding:7px 5px}
-    .wrap{--brand:light-dark(#087565,#4ad2bd)}
+    .date-row,.week-control,.week-control label,.week-step{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .date-row{justify-content:space-between;font-size:13px;margin-bottom:10px}
+    .week-control label,.week-step,#status{color:var(--muted)}
+    #status b{color:light-dark(#242535,#ececf5);font-size:14px;margin-right:9px}
+    #warning{color:var(--caution);margin-bottom:12px}
+    .week-control button,.week-control input{padding:5px 9px}
+    .week-step{gap:0;background:var(--wash);border:1px solid var(--line);border-radius:8px}
+    .week-step input{border:0;border-inline:1px solid var(--line);border-radius:0;color:light-dark(#252535,#f0f1fa)}
+    .week-step button{border:0;padding:0;width:30px;font-size:20px;line-height:31px}
+    #scan{display:inline-flex;align-items:center;gap:6px}
+    #weekInfo{margin:12px 0 14px}
+    #weekInfo summary{font-weight:400;font-size:13px;color:var(--muted)}
+    .board-head small{margin-top:3px}
+    #moreFilters{margin-top:10px}
+    #moreFilters summary{font-size:13px;color:var(--brand)}
+    #moreFilters[open]{padding-bottom:10px}
+    #resetFilters{font-size:13px;color:var(--brand)}
+    #inspect{padding-top:12px;scroll-margin-top:112px}
+    .stock:focus-visible,.sector:focus-visible{outline-offset:-2px}
+    .stock.on,.change-stock.on{box-shadow:inset 3px 0 var(--brand)}
+    #status.error{color:var(--caution);max-width:100%;overflow-wrap:anywhere}
+    @container(max-width:740px){
+      .date-row{gap:10px}.week-control{width:100%;gap:6px}
+      .week-control label{gap:4px}.week-control input{padding-inline:3px}
+      .week-step button{width:26px}
+      #scan span,.week-control .caption{display:none}
+      #scan{padding:8px}
+    }
     .wd-cycle{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:8px;margin-block:10px}
     .wd-cycle div{padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px}
     .wd-cycle b{display:block;font-size:18px}
@@ -79,8 +113,13 @@ function mountDiscovery(el,ctx,tools) {
     .lead-result{display:grid;grid-template-columns:1.3fr 1fr 1fr .8fr;gap:5px;align-items:center;text-align:right;border-bottom:1px solid var(--line);padding:7px 0;font-size:13px;font-variant-numeric:tabular-nums}.lead-result :first-child{text-align:left}@container(max-width:480px){.lead-result{font-size:11px;grid-template-columns:1fr 1.2fr 1.2fr .8fr;gap:2px}}
     #changes{margin-bottom:18px;overflow-wrap:anywhere}
     .change-market{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;border-block:1px solid var(--line);padding:12px 0;margin:12px 0;font-variant-numeric:tabular-nums}
+    #changes>.change-market{background:var(--wash);border:1px solid var(--line);border-radius:12px;padding:16px}
+    .direction,.sector,.routes button{background:var(--wash)}
+    .direction.on,.sector.on,.routes button.on{background:var(--tint)}
     .change-market b{font-size:21px;display:block}.compact-stats b{font-size:17px}
     .change-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:10px 0}
+    .weekly-compare{display:grid;grid-template-columns:32px 1fr 62px;gap:6px;align-items:center;text-align:right;margin-top:6px}
+    .weekly-compare .track{margin:0}.heading+.weekly-compare .track i{background:var(--muted)}
     .direction{text-align:left;padding:12px}.direction b{font-size:16px}
     #eventPanel{margin:10px 0}.change-title{margin:18px 0 6px}
     .change-stock{display:grid;width:100%;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:7px;text-align:right;align-items:center;padding:6px 10px;font-variant-numeric:tabular-nums;border:none;border-bottom:1px solid var(--line);border-radius:0}
@@ -103,30 +142,50 @@ function mountDiscovery(el,ctx,tools) {
     #notice{padding:4px 0;font-size:13px}
     #matches{max-height:525px;overflow:auto}
     .stock{display:grid;grid-template-columns:minmax(138px,1.8fr) repeat(3,minmax(65px,1fr)) minmax(95px,1.15fr);gap:8px;align-items:center;text-align:right;border:0;border-radius:0;border-bottom:1px solid var(--line);width:100%;padding:12px 4px;font-variant-numeric:tabular-nums}
-    .stock :first-child{text-align:left}.columns{font-size:12px;opacity:.72}
+    .stock{padding-inline:10px}
+    .stock :first-child{text-align:left}.columns{font-size:12px;color:var(--muted)}
     .terms{font-size:13px;margin-bottom:8px}
     @container(max-width:890px){.body{grid-template-columns:1fr}#bands{max-height:214px}.stock{font-size:13px}}
     @container(max-width:570px){.stock{grid-template-columns:1.7fr 1fr 1fr;gap:5px}.stock .option{display:none}.card{padding:10px}.routes button{padding:7px;min-width:38%}.native select{max-width:100%}}
   </style>
-  <div class="head"><div><div class="kicker">行业发现　/　全市场</div><h2>哪些行业正在一起转强？</h2></div>
-    <div class="fields">${demo?'<select id="when" aria-label="历史截面">'+ctx.dates.map(d=>'<option>'+esc(d)+'</option>').join('')+'</select>':'<input id="when" type="date" aria-label="回看至" max="'+cutoff()+'" value="'+cutoff()+'">'}<button id="scan">重新扫描</button><button id="jumpBoard" disabled>全市场榜单 ↓</button></div></div>
-  <div id="status" role="status"></div>
+  <div class="date-row">
+    <div id="status" role="status"></div>
+    <div class="week-control">
+      ${demo?'<select id="when" aria-label="历史截面">'+ctx.dates.map(d=>'<option>'+esc(d)+'</option>').join('')+'</select>':`
+      <span class="caption">回看至</span>
+      <div class="week-step">
+        <button id="prevWeek" aria-label="上一周" title="上一周">‹</button>
+        <input id="when" type="date" aria-label="回看至" max="${cutoff()}" value="${cutoff()}">
+        <button id="nextWeek" aria-label="下一周" title="下一周">›</button>
+      </div>
+      <button id="latest" hidden>最新</button>`}
+      <button id="scan" aria-label="重新扫描" title="重新扫描"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3v5h-5M17 8a7.2 7.2 0 1 0 0 5"/></svg><span>重新扫描</span></button>
+    </div>
+  </div>
+  <div id="warning" role="alert" hidden></div>
   <div id="content" hidden>
-    <section id="swing"></section>
-    <section id="changes"></section>
-    <h2 id="fullBoard" tabindex="-1">全市场榜单</h2>
+    <section id="swing" aria-label="本周重点"></section>
+    <section id="changes" aria-label="行业变化" hidden></section>
+    <section id="board" aria-label="全市场榜单" hidden>
+    <div class="heading board-head"><div><h2>全市场榜单</h2>
+      <small>选一个形态，再点行业查看触发的股票。各形态可能重叠。</small></div>
+      <button id="resetFilters">重置筛选</button></div>
     <div class="routes" id="routes"></div>
     <div id="definition" class="terms"></div>
     <div class="fields">
+      <input type="search" id="search" placeholder="行业、股票或代码" aria-label="查找行业或候选股">
       <select id="level" aria-label="行业层级"></select>
       <select id="order" aria-label="行业排序"><option value="ratio">集中触发优先</option><option value="ret">行业 13 周强度</option><option value="short">行业 4 周强度</option><option value="above">十周线上占比</option></select>
+      <label><input type="checkbox" id="cluster">仅看集中触发</label>
+      <label id="dedup" hidden><input type="checkbox" id="repeat">包含重复反转</label>
+    </div>
+    <details id="moreFilters"><summary>调整集中条件、风险筛选和策略交集 <span id="filterNote"></span></summary>
+    <div class="fields">
       <span class="thresholds">
-        <label><input type="checkbox" id="cluster">仅看集中触发</label>
+        集中触发
         <select id="minimum" aria-label="集中触发最少家数"><option value="2">≥ 2 只</option><option value="3" selected>≥ 3 只</option><option value="5">≥ 5 只</option><option value="10">≥ 10 只</option></select>
         <select id="percentage" aria-label="集中触发最低比例"><option value="10">≥ 10%</option><option value="20">≥ 20%</option><option value="25" selected>≥ 25%</option><option value="33">≥ 33%</option><option value="50">≥ 50%</option></select>
       </span>
-      <label id="dedup" hidden><input type="checkbox" id="repeat">包含重复反转</label>
-      <input type="search" id="search" placeholder="行业、股票或代码" aria-label="查找行业或候选股">
     </div>
     <div id="phaseFilter" hidden><div class="fields wd-controls">
       <b>阶段筛选</b>
@@ -134,14 +193,22 @@ function mountDiscovery(el,ctx,tools) {
       <label id="volFilter"><input type="checkbox" id="skipVol"> 隐藏本组高波动</label>
       <small id="phaseCount" role="status"></small>
     </div></div>
-    <div id="cycleReview" hidden></div>
     <div class="native"><div class="fields"><b>策略交集</b>
       <select id="strategy" aria-label="选择策略"><option value="">不叠加策略</option></select>
       <button id="run" disabled>按同日运行</button><button id="clear" hidden>清除交集</button>
     </div><div id="notice" role="status"></div></div>
+    </details>
+    <div id="cycleReview" hidden></div>
     <div class="body"><div><div id="counter" class="muted"></div><div id="bands"></div></div><section class="card" id="names"></section></div>
     <details><summary>筛选口径与数据限制</summary><p>各行业以当日股票池内全部成分为分母，集中触发须同时满足所选家数和占比，默认至少 3 只且占比至少 25%。一级到三级为不同分组，未分类不参加集中判断。行业涨幅为有效成分的中位数，十周线上占比仅计有完整均线者。RPS 是全市场 13 周涨幅百分位，数值不代表上涨概率。搜索和策略交集只缩小候选名单，不重算行业比例。各路线可能重叠。前期涨幅从此前 26 周内最高盘中价之前的最低周收算起。高波动指当周同一信号池中近 13 周周收益标准差分位高于 75%，按前期位置可判者计算，至少 4 只。阶段筛选保留未知项，不改变行业分母和原始名单。日线运行使用宿主保存的参数及返回条数上限。周线信号仅供复盘。</p></details>
+    </section>
+    <details id="weekInfo"><summary>行情来源与日期说明</summary><small id="source"></small></details>
   </div>`
+  function show(id){
+    $('swing').hidden=id!=='focus'
+    $('changes').hidden=id!=='events'
+    $('board').hidden=id!=='board'
+  }
   const pane=mountSwing($('swing'),ctx,tools)
   let leadItems
   const changes=demo?null:mountChanges($('changes'),ctx,tools,c=>{
@@ -158,8 +225,9 @@ function mountDiscovery(el,ctx,tools) {
       if(demo)pane.lead(data.day,null)
       return
     }
-    const market=base.market?.day===data.day?swingStates[base.market.state]:null
-    $('swing').textContent=(market?market.join(' · ')+'。':'')+'正在复核历次入选与本周重点，原榜单可先使用…'
+    const market=base.market?.day===data.day?base.market:null
+    $('swing').innerHTML=swingStyle+(market?swingMarket(market):'')+
+      '<p class="note" role="status">正在核对历史名单，首次扫描需要一点时间。可以先看「全市场榜单」。</p>'
     try{
       const result=await ctx.api.extensionRequest('research.weekly-desk',
         'swing'+(asOf?'?as_of='+encodeURIComponent(asOf):''),{timeoutMs:90000})
@@ -168,7 +236,9 @@ function mountDiscovery(el,ctx,tools) {
       pane.load({...data,swing:result})
       if(leadItems!==undefined)pane.lead(data.day,leadItems)
     }catch(err){
-      if(token===generation)$('swing').textContent='历史精选暂不可用。'+err.message+' 可继续查看原榜单。'
+      if(token===generation){
+        pane.load({...data,swing:{...base,ready:false,reason:'历史精选暂不可用。'+err.message}})
+      }
     }
   }
   let generation=0,revision=0,snapshot=null,route='trend',chosen='',match=null,plans=[],stockOrder='rps'
@@ -192,6 +262,10 @@ function mountDiscovery(el,ctx,tools) {
     $('volFilter').hidden=route==='pull'
     const hideRun=hasPhase&&$('skipRun').checked
     const hideVol=hasPhase&&route!=='pull'&&$('skipVol').checked
+    $('filterNote').textContent=[
+      $('minimum').value!=='3'||$('percentage').value!=='25'?'自定义集中条件':'',
+      hideRun?'隐藏已翻倍':'',hideVol?'隐藏高波动':'',match?'已叠加策略':''
+    ].filter(Boolean).map(s=>' · '+s).join('')
     let hidden=0,total=0
     const groups=list.filter(g=>g.active||!$('cluster').checked).map(g=>{
       const matched=g.hits.filter(s=>passed(s)&&(g.key+(s.name||'')+s.symbol).toLowerCase().includes(term))
@@ -232,7 +306,7 @@ function mountDiscovery(el,ctx,tools) {
       <div class="stock columns"><span>股票</span><span>RPS</span><span>4 周</span><span class="option">13 周</span><span class="option">周量比</span></div>
       <div id="matches">${rows.map((s,i)=>`<button class="stock" data-stock="${i}" title="查看 ${esc(s.name||s.symbol)}">
         <span><b>${esc(s.name||s.symbol)}</b><small>${esc(s.symbol)}</small>${s.danger?'<small class="tag risk">加速后转弱</small>':''}${route==='reclaim'&&s.repeated?'<small>重复反转</small>':''}</span>
-        <span>${money(s.rps)}</span><span>${pct(s.r4)}</span><span class="option">${pct(s.r13)}</span><span class="option">${money(s.vol)} ×</span>
+        <span>${money(s.rps)}</span><span class="${changeTone(s.r4)}">${pct(s.r4)}</span><span class="option ${changeTone(s.r13)}">${pct(s.r13)}</span><span class="option">${money(s.vol)} ×</span>
         ${phases[i]?'<span class="wd-cue">'+phaseSummary(phases[i])+'</span>':''}</button>`).join('')}</div>
       <div id="inspect" class="muted" aria-live="polite">点击候选查看价格位置、峰谷变化与同业排名。</div>`
     $('sortStock').value=stockOrder
@@ -257,6 +331,7 @@ function mountDiscovery(el,ctx,tools) {
         }
       }
       if($('open'))$('open').onclick=()=>ctx.ui.openStockPreview({symbol:s.symbol,name:s.name,navList:rows.map(({symbol,name})=>({symbol,name}))})
+      $('inspect').scrollIntoView({block:'nearest'})
     }
   }
   function resetMatch(){
@@ -269,8 +344,18 @@ function mountDiscovery(el,ctx,tools) {
     render()
   }
   async function load(){
+    if(!demo){
+      const today=cutoff(),latest=reviewFriday(today)
+      $('when').max=today
+      // Keep the daily cutoff for exit checks even before this week's close.
+      if(!$('when').value||$('when').value>today)$('when').value=today
+      const current=reviewFriday($('when').value)===latest
+      $('latest').hidden=$('when').value===today
+      $('nextWeek').disabled=current
+    }
     const token=++generation
     revision++
+    releaseRisk?.();releaseRisk=null
     snapshot=null
     leadItems=undefined
     pane.clear()
@@ -280,7 +365,8 @@ function mountDiscovery(el,ctx,tools) {
     $('strategy').replaceChildren(new Option('不叠加策略',''))
     chosen=''
     $('content').hidden=true
-    $('jumpBoard').disabled=true
+    $('warning').hidden=true
+    $('status').classList.remove('error')
     $('scan').disabled=true
     $('status').textContent='正在按交易周核对行业成分与行情…'
     try{
@@ -293,9 +379,11 @@ function mountDiscovery(el,ctx,tools) {
       const level=$('level').value
       $('level').innerHTML=ths?'<option value="l2_name">同花顺细分</option><option value="l1_name">同花顺大类</option>':'<option value="l3_name">申万三级</option><option value="l2_name">申万二级</option><option value="l1_name">申万一级</option>'
       if([...$('level').options].some(o=>o.value===level))$('level').value=level
-      $('status').textContent=data.day+' 收盘　·　'+data.source+'　·　13 周有效 '+data.valid+' / '+data.total+' 只　·　市场 13 周中位涨幅 '+pct(data.median)+(data.lag>=7?'　⚠ 数据滞后，请核对同步状态。':'')+(data.weeks<49?'　历史不足，无法排除重复反转。':'')
+      $('status').innerHTML='<b>'+esc(data.day)+' 收盘</b>覆盖 '+esc(data.total)+' 只股票'
+      $('source').textContent=data.source+' · 13 周有效 '+data.valid+' / '+data.total+' 只 · 市场 13 周中位涨幅 '+pct(data.median)+'。回看日期是上限，只使用已结束的交易周，周五北京时间 16 点后确认。'
+      $('warning').textContent=(data.lag>=7?'数据滞后，请核对同步状态。':'')+(data.weeks<49?'历史不足，无法排除重复反转。':'')
+      $('warning').hidden=!$('warning').textContent
       $('content').hidden=false
-      $('jumpBoard').disabled=false
       loadSwing(data,requestDay,token)
       changes?.load(requestDay,data.day)
       $('strategy').value=''
@@ -309,7 +397,10 @@ function mountDiscovery(el,ctx,tools) {
         resetMatch()
       }catch{if(token===generation)$('notice').textContent='未能读取策略库，可继续按周线筛选。'}
     }catch(error){
-      if(token===generation)$('status').textContent='扫描未完成。'+(error.message||'请核对本地行情和 P0。')
+      if(token===generation){
+        $('status').classList.add('error')
+        $('status').textContent='扫描未完成。'+(error.message||'请核对本地行情和 P0。')+' 可更换日期或重新扫描。'
+      }
     }finally{if(token===generation)$('scan').disabled=false}
   }
   $('run').onclick=async()=>{
@@ -336,7 +427,22 @@ function mountDiscovery(el,ctx,tools) {
   }
   $('clear').onclick=()=>{$('strategy').value='';resetMatch()}
   $('strategy').onchange=resetMatch
-  $('jumpBoard').onclick=()=>{$('fullBoard').focus();$('fullBoard').scrollIntoView()}
+  if(!demo){
+    function go(day){$('when').value=day;load()}
+    $('prevWeek').onclick=()=>go(reviewFriday($('when').value,-1))
+    $('nextWeek').onclick=()=>go(reviewFriday($('when').value,1))
+    $('latest').onclick=()=>go(cutoff())
+  }
+  $('resetFilters').onclick=()=>{
+    chosen='';route='trend';stockOrder='rps'
+    for(const id of ['repeat','cluster','skipRun','skipVol'])$(id).checked=false
+    for(const id of ['search','strategy'])$(id).value=''
+    for(const id of ['order','level'])$(id).selectedIndex=0
+    $('minimum').value='3'
+    $('percentage').value='25'
+    $('moreFilters').open=false
+    resetMatch()
+  }
   $('scan').onclick=load
   $('when').onchange=load
   $('routes').onclick=e=>{
@@ -346,5 +452,5 @@ function mountDiscovery(el,ctx,tools) {
   for(const key of ['level','order','repeat','skipRun','skipVol','cluster','minimum','percentage'])$(key).onchange=()=>{chosen='';render()}
   $('search').oninput=()=>{chosen='';render()}
   load()
-  return ()=>{generation++;revision++;pane.dispose();changes?.dispose();releaseRisk?.();box.remove()}
+  return {show,journal:()=>pane.journal(),dispose(){generation++;revision++;pane.dispose();changes?.dispose();releaseRisk?.();box.remove()}}
 }

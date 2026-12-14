@@ -7,6 +7,7 @@ const cases = [
 ].map(([symbol,name])=>({symbol,name}))
 const esc = x => String(x ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const money = x => Number.isFinite(x) ? x.toFixed(2) : '—'
+const changeTone = x => !Number.isFinite(x)||x===0?'':x>0?'gain':'loss'
 const pct = x => Number.isFinite(x) ? (x>0?'+':'')+(100*x).toFixed(1)+'%' : '—'
 // Hold the last complete week's line fixed. This is a move from the close,
 // not the quote's premium over the average or a forecast of the next average.
@@ -95,14 +96,39 @@ function chart(a) {
     '<g fill="currentColor" font-size="12"><text x="9" y="189">'+bars[0].date+'</text><text x="509" y="189">'+bars.at(-1).date+'</text></g></svg>'
 }
 const css=`
-:host{display:block;color:inherit;font:14px/1.6 system-ui,"Microsoft Yahei",sans-serif;--line:#8699a538;--wash:#8199ae0c;--brand:#0c8e7d}
-*{box-sizing:border-box}button,input,select{font:inherit;background:transparent;color:inherit;border:1px solid var(--line);padding:6px 11px;border-radius:7px;min-width:0}button{cursor:pointer}button:hover,button.on{background:#12a58a16;border-color:#129d89;color:var(--brand)}[hidden]{display:none!important}select{max-width:180px}option{background:Canvas;color:CanvasText}button:disabled{opacity:.52;cursor:wait}
-.wrap{max-width:1490px;margin:auto;padding:20px 24px;container-type:inline-size}.head,.bar,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.head{justify-content:space-between;margin-bottom:16px}.kicker{letter-spacing:2px;font-size:11px;color:var(--brand);font-weight:700}h1,h2,h3,p{margin:0}h1{font-size:24px;font-weight:650}h2{font-size:20px}h3{font-size:14px}.muted,small{font-size:12px;opacity:.7}small{display:block}
-.grid{display:grid;grid-template-columns:minmax(270px,32%) minmax(0,1fr);gap:18px;margin-top:12px}.card,.item{border:1px solid var(--line);border-radius:11px;background:var(--wash)}.card{padding:16px}.item{display:grid;grid-template-columns:1fr auto;gap:2px 7px;width:100%;align-items:center;text-align:left;margin-top:6px;padding:9px 12px}.item span{text-align:right}#list{max-height:690px;overflow:auto}.tag{border-radius:6px;font-size:12px;padding:3px 8px;font-weight:600}.risk{background:#e4755720;color:#d76747}.hot{background:#dc98221c;color:#bb831c}.up{background:#10b09417;color:var(--brand)}.soft{background:#8795a219}
-.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;border-block:1px solid var(--line);margin:12px 0;padding:12px 0}.metrics b{font-size:18px;font-variant-numeric:tabular-nums}.row{justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line)}.leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px}.note{padding:11px 13px;background:#11ad9410;border-left:3px solid #11a68d;margin:12px 0;font-size:13px}
+:host{
+  display:block;min-width:0;color:inherit;font:14px/1.6 system-ui,"PingFang SC","Microsoft Yahei",sans-serif;
+  font-variant-numeric:tabular-nums;
+  --line:light-dark(#dce3ea,#2b3036);--wash:light-dark(#ffffff,#181b1f);
+  --subtle:light-dark(#f2f6fa,#20252b);--muted:light-dark(#556677,#a1adba);
+  --brand:light-dark(#1262b6,#62b0ff);--tint:light-dark(#eaf4ff,#1c3043);
+  --action:light-dark(#1369bc,#58a6ff);--on-action:light-dark(white,#091a2b);
+  --caution:light-dark(#895106,#e9ae50);--warm:light-dark(#fff5df,#35291f);
+  --gain:light-dark(#b72732,#ff8082);--loss:light-dark(#007451,#43c998);
+  color:light-dark(#192532,#f1f3f5)
+}
+*{box-sizing:border-box}
+button,input,select{font:inherit;background:transparent;color:inherit;border:1px solid var(--line);padding:6px 11px;border-radius:8px;min-width:0;accent-color:var(--brand)}
+button,summary,select{cursor:pointer}
+button{transition:background-color .14s,border-color .14s,color .14s}
+button:enabled:hover,button.on{background:var(--tint);border-color:var(--brand);color:var(--brand)}
+button:disabled{opacity:.52;cursor:default}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+summary{padding:7px 0;font-weight:500}summary:hover,summary::marker{color:var(--brand)}
+details>p{color:var(--muted);font-size:13px;line-height:1.85;margin:6px 0}
+[hidden]{display:none!important}select{max-width:180px}option{background:Canvas;color:CanvasText}
+.wrap{max-width:1400px;margin:auto;padding:18px 26px 36px;container-type:inline-size}
+.head,.bar,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.head{justify-content:space-between;margin-bottom:16px}
+.kicker{letter-spacing:2px;font-size:11px;color:var(--brand);font-weight:700}h1,h2,h3,p{margin:0}h1{font-size:22px;font-weight:650}h2{font-size:19px}h3{font-size:15px}
+.muted,small{font-size:12.5px;color:var(--muted)}small{display:block}
+.gain{color:var(--gain)}.loss{color:var(--loss)}
+.wrap .primary,.wrap button.primary:hover{color:var(--on-action);background:var(--action);border-color:transparent;font-weight:600}
+.wrap button.primary:hover{filter:brightness(1.08)}
+.grid{display:grid;grid-template-columns:minmax(270px,32%) minmax(0,1fr);gap:18px;margin-top:12px}.card,.item{border:1px solid var(--line);border-radius:11px;background:var(--wash)}.card{padding:16px}.item{display:grid;grid-template-columns:1fr auto;gap:2px 7px;width:100%;align-items:center;text-align:left;margin-top:6px;padding:9px 12px}.item span{text-align:right}#list{max-height:690px;overflow:auto}.tag{border-radius:6px;font-size:12px;padding:3px 8px;font-weight:600}.risk,.hot{background:var(--warm);color:var(--caution)}.up{background:var(--tint);color:var(--brand)}.soft{background:#8795a219}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;border-block:1px solid var(--line);margin:12px 0;padding:12px 0}.metrics b{font-size:18px;font-variant-numeric:tabular-nums}.row{justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line)}.leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px}.note{padding:11px 13px;background:var(--subtle);border-left:3px solid var(--brand);margin:12px 0;font-size:13px}
 #info{margin:12px 0 4px}#find{width:150px}input[type=range]{width:100%;padding:0;accent-color:var(--brand)}.compact{padding:4px;overflow:auto;max-height:100%}.compact .card{border:0;padding:6px}
 @container(max-width:760px){.grid{grid-template-columns:1fr}#list{max-height:194px}.metrics{grid-template-columns:repeat(2,1fr)}.card{padding:10px}.tag{font-size:11px}}
-@media(max-width:650px){.wrap{padding:9px}}
+@media(max-width:650px){.wrap{padding:12px 14px 24px}}
 `
 function detail(row,compact=false) {
   if(!row)return '<div class="card">请选择左侧股票查看周线。</div>'
@@ -190,7 +216,7 @@ async function watchPhases(getSnapshot,date,rows) {
 }
 function mount(el,ctx,tools){
   const {root,box,wrap}=container(el)
-  wrap.innerHTML=`<div class="head"><div><div class="kicker">周末复盘　/　01</div><h1>周线观察台</h1></div>
+  wrap.innerHTML=`<div class="head"><div>${tools?'<h2>逐只看周线</h2>':'<h1>周线观察台</h1>'}</div>
     <div class="bar"><button id="sample">研究样本</button><button id="mine">我的自选</button><select id="groups" aria-label="自选分组" hidden><option value="">所有分组</option></select><button id="refresh">刷新</button></div></div>
     <div class="bar"><label>回看至 <input type="date" id="date"></label><input id="find" placeholder="本页名称或代码" aria-label="搜索股票"><button id="all" class="on">全部</button><button id="change">本周变化</button><button id="risk">转弱</button><button id="alarm">近期加速</button><button id="again">反转 / 收复四周收盘高点</button></div>
     <div id="info" class="muted"></div><div class="grid"><div><div id="list"></div><div class="bar" id="pages"></div></div><article id="panel" class="card"></article></div>

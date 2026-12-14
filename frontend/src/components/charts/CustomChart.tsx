@@ -4,17 +4,26 @@ import { Loader2, SlidersHorizontal } from 'lucide-react'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { CHART_LAYOUT } from '@/lib/chart-layout'
+import { MA_OUTPUTS } from '@/lib/chartLayout'
 import type { DailyChartProps } from '@/lib/chart-types'
 import { loadChartIndicatorLibrary } from '@/lib/chart-indicator-library'
 import {
   indicatorBars, indicatorSourceIdentity, resolveChartIndicators,
-  type IndicatorEvaluationRequest, type IndicatorLibraryResponse, type IndicatorView,
+  type ChartIndicatorDefinition, type IndicatorEvaluationRequest, type IndicatorLibraryResponse, type IndicatorView,
 } from '@/lib/custom-chart-indicators'
 import { LightweightDaily } from './LightweightDaily'
 import { LightweightIntraday, type LightweightIntradayProps } from './LightweightIntraday'
 
 const IndicatorManager = lazy(() => import('./IndicatorManager').then(m => ({ default: m.IndicatorManager })))
 const EMPTY_ROWS: object[] = []
+const MENU_MA = MA_OUTPUTS.map(({ key, label, color }) => ({
+  key: label, label, color, style: 'line' as const, formula: `MA(C,${key.slice(2)})`,
+}))
+
+function isStandardMA(d: ChartIndicatorDefinition) {
+  return d.id === 'builtin_ma' && d.pane === 'main' && d.syntax !== 'tdx'
+    && d.outputs.every(o => MENU_MA.some(m => m.key === o.key && m.formula === o.formula.replace(/\s/g, '').toUpperCase()))
+}
 
 function useIndicators(
   symbol: string,
@@ -23,10 +32,18 @@ function useIndicators(
   revision?: string | number,
   evalTimeframe: IndicatorView = libraryView,
   periodCode?: number,
+  includeMenuMA = false,
 ) {
   const queryClient = useQueryClient()
   const library = useQuery({ queryKey: QK.chartIndicatorLibrary, queryFn: loadChartIndicatorLibrary, staleTime: 10_000, retry: 1 })
-  const definitions = useMemo(() => resolveChartIndicators(library.data?.library, libraryView), [library.data?.library, libraryView])
+  const definitions = useMemo(() => {
+    const resolved = resolveChartIndicators(library.data?.library, libraryView)
+    if (!includeMenuMA) return resolved
+    // 只补齐计算请求中的标准 MA，复用历史预热和缓存。保留原配色、已编辑的公式和保存的方案。
+    return resolved.map(d => isStandardMA(d) ? {
+      ...d, outputs: MENU_MA.map(m => d.outputs.find(o => o.key === m.key) ?? m),
+    } : d)
+  }, [library.data?.library, libraryView, includeMenuMA])
   const visibleIds = useMemo(() => new Set(library.data?.library.views[libraryView].filter(s => s.visible !== false).map(s => s.id)), [library.data?.library, libraryView])
   const expectedSubplots = useMemo(
     () => definitions.filter(d => visibleIds.has(d.id) && d.pane === 'sub').length,
@@ -72,7 +89,7 @@ function useIndicators(
 }
 
 type State = ReturnType<typeof useIndicators>
-function IndicatorControls({ state, symbol, view, rows, notice, evalTimeframe, periodCode }: { state: State; symbol: string; view: IndicatorView; rows: readonly object[]; notice?: ReactNode; evalTimeframe?: IndicatorView; periodCode?: number }) {
+function IndicatorControls({ state, symbol, view, rows, notice, evalTimeframe, periodCode, label }: { label?: string; state: State; symbol: string; view: IndicatorView; rows: readonly object[]; notice?: ReactNode; evalTimeframe?: IndicatorView; periodCode?: number }) {
   const [editor, setEditor] = useState<{ id?: string } | null>(null)
   const queryClient = useQueryClient()
   const savingVisibility = useIsMutating({ mutationKey: QK.chartIndicatorLibrary }) > 0
@@ -104,11 +121,11 @@ function IndicatorControls({ state, symbol, view, rows, notice, evalTimeframe, p
   const messages = [...(state.result?.errors.map(e => `${e.name}：${e.message}`) ?? []), ...(state.result?.warnings ?? [])]
   return <>
     <div className="flex min-h-10 min-w-0 flex-wrap content-center items-center gap-1 border-b border-border/50 px-2 py-1 text-xs sm:text-[11px]">
-      <button type="button" aria-label={`${view === 'daily' ? '日K' : '分时'}自定义指标`}
-        title={`${view === 'daily' ? '日K' : '分时'}自定义指标`}
+      <button type="button" aria-label={label ?? `${view === 'daily' ? '日K' : '分时'}自定义指标`}
+        title={label ?? `${view === 'daily' ? '日K' : '分时'}自定义指标`}
         disabled={!state.library.data || savingVisibility} onClick={() => setEditor({})}
-        className="inline-flex min-h-8 w-8 shrink-0 items-center justify-center rounded text-secondary transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-50 sm:min-h-6 sm:w-6">
-        <SlidersHorizontal className="h-3.5 w-3.5 sm:h-3 sm:w-3" aria-hidden="true" />
+        className={`inline-flex min-h-8 ${label ? 'gap-1 px-2 text-sm' : 'w-8 sm:w-6'} shrink-0 items-center justify-center rounded text-secondary transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-50 sm:min-h-6`}>
+        <SlidersHorizontal className="h-3.5 w-3.5 sm:h-3 sm:w-3" aria-hidden="true" />{label}
       </button>
       {state.definitions.map(d => <button type="button" key={d.id} onClick={() => toggle(d.id)} disabled={savingVisibility}
         aria-pressed={state.visibleIds.has(d.id)} title={`${state.visibleIds.has(d.id) ? '隐藏' : '显示'}${d.name}`}
@@ -136,18 +153,36 @@ function IndicatorControls({ state, symbol, view, rows, notice, evalTimeframe, p
 export function CustomDaily(props: DailyChartProps) {
   const source = props.indicatorRows ?? EMPTY_ROWS
   const evalTimeframe: IndicatorView = props.timeMode === 'minute' ? 'minute' : 'daily'
-  const state = useIndicators(props.symbol ?? '', 'daily', source, props.indicatorRevision, evalTimeframe, props.periodCode)
+  const { maLines, showMA } = props
+  const includeMenuMA = maLines != null && showMA != null
+  const state = useIndicators(props.symbol ?? '', 'daily', source, props.indicatorRevision, evalTimeframe, props.periodCode, includeMenuMA)
+  const preset = includeMenuMA ? state.definitions.find(isStandardMA) : undefined
+  const values = useMemo(() => {
+    if (!preset || !state.result) return state.result
+    const selected = new Set(showMA ? maLines?.map(key => key.toUpperCase()) : [])
+    return {
+      ...state.result,
+      results: state.result.results.map(r => r.id === preset.id
+        ? { ...r, outputs: r.outputs.filter(o => selected.has(o.key)) } : r),
+    }
+  }, [preset, maLines, showMA, state.result])
   const volumeCompare = useMemo(() => Object.fromEntries((state.library.data?.library.views.daily ?? [])
     .flatMap(selection => selection.volume_compare ? [[selection.id, selection.volume_compare]] : [])), [state.library.data?.library])
   // 画布 height 严格按已到位副图计算，保证主图蜡烛高度不拉伸；未到位副图通过底部留白占位，防止外框/滚动高度跳变。
   const subplots = state.result?.results.filter(r => r.pane === 'sub').length ?? 0
   const reservedBottomSpace = Math.max(0, state.expectedSubplots - subplots) * CHART_LAYOUT.subPaneSlot
+  const baseHeight = props.height ?? 480
+  const plotBudget = props.fitHeight
+    ? Math.max(CHART_LAYOUT.readout + 160 + subplots * CHART_LAYOUT.subPaneSlot,
+      baseHeight - CHART_LAYOUT.toolbar - reservedBottomSpace)
+    : baseHeight + subplots * CHART_LAYOUT.subPaneSlot
   return <>
-    <IndicatorControls state={state} symbol={props.symbol ?? ''} view="daily" rows={source} evalTimeframe={evalTimeframe} periodCode={props.periodCode} />
+    <IndicatorControls label={props.fitHeight ? '指标设置' : undefined} state={state} symbol={props.symbol ?? ''} view="daily" rows={source} evalTimeframe={evalTimeframe} periodCode={props.periodCode}
+      notice={preset && !state.visibleIds.has(preset.id) && showMA && !!maLines?.length && <span className="text-secondary">均线已隐藏，点击「{preset.name}」显示主图勾选的均线。</span>} />
     {props.data.length > 0 && <LightweightDaily {...props} mainTimeAxis showMA={false} activeIndicators={[]}
-      height={(props.height ?? 480) + subplots * CHART_LAYOUT.subPaneSlot}
+      height={plotBudget}
       reservedBottomSpace={reservedBottomSpace}
-      customVolumeCompare={volumeCompare} customIndicatorValues={state.result} />}
+      customVolumeCompare={volumeCompare} customIndicatorValues={values} />}
   </>
 }
 

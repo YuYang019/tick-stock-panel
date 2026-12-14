@@ -21,11 +21,16 @@ def page():
             "holdings",
             "watch-research",
             "hub",
+            "candles",
+            "help",
+            "research",
+            "desk-style",
+            "desk",
         )
     ]
     main = (BASE / "weekly_desk.js").read_text(encoding="utf-8")
     # Extend the standalone watchlist page without rewriting its source.
-    return "\n".join([main, *parts, "weeklyDeskPack.routes[0].mount = mountHub"])
+    return "\n".join([main, *parts])
 
 
 def build(dest):

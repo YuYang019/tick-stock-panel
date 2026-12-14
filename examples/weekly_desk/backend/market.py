@@ -110,4 +110,8 @@ def market_state(root, weeks):
         return4=return4,
         volume_ratio=ratio,
         reason=reason,
+        weekly=[
+            [week[-1][0].isoformat(), value]
+            for week, value in zip(weeks, closes, strict=True)
+        ],
     )

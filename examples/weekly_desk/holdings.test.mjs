@@ -114,6 +114,8 @@ async function mounted(stock=quote,options={}) {
   }
   const node = key => querySelector('[data-'+key+']')
   node('scope').value='all'
+  const bars = [5,10,20].map(n=>({dataset:{scenario:String(n)},classList:{toggle(_,on){if(on)node('review').highlight=n}}}))
+  node('review').querySelectorAll=key=>key==='[data-scenario]'?bars:[]
   const buttons = [0,1].map(i => ({
     dataset:{i},getAttribute:()=> 'wd-review-'+i,
     setAttribute(k,v){this[k]=v},
@@ -160,6 +162,8 @@ test('budget is separate from open reviews and stress tests; lots of one stock u
   const lots=[100,300].map(qty=>({symbol:'A',qty,buy_date:day,cost_price:8}))
   const {node,click,events,unmount}=await mounted(quote,{lots,swing:board})
   assert.match(node('budget-status').innerHTML,/暂停新增/)
+  assert.equal(node('review').highlight,10)
+  assert.match(node('review').innerHTML,/跌 20%/)
   const impact=node('impact').textContent
   click(0)
   const html=confirmBudget(node,16000,20000)

@@ -11,11 +11,34 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.5.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v4.1.1.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 4.1.1 行业与个股研究
+
+默认入口 `/weekly-desk`。将鼠标停在标题旁的问号上，或用 Tab 聚焦、点按问号，查看当前板块的用途、筛选依据与操作。按 Esc 或点空白处关闭。
+
+行业机会由同一截止周的 `changes` 独立加载。同行原名单、精选八股与往期列表各自提供详情切股范围。按方向键切换，Esc 恢复原列表和筛选。
+
+大图、小图都通过路由提供的 `ctx.ui.mountStockChart` 渲染。部署时需同步更新支持该能力的宿主前端，旧宿主仍可通过完整行情弹窗查看当前行情。小图按可见范围通过 `klinePeriod` 获取周 K，并发最多四个，按股票、日期和版本复用。详情通过主程序查询并共享主图、指标设置和交互，在所选截止日截断行情。主图标记入选或触发点，报价栏显示相应日期和价格。
+
+旧版入口 `/weekly-desk-classic` 不占侧栏，按需打开。原研究工具、判断记录和旧文件导入导出继续在该页使用。升级请先导出尚未保存到文件的个人记录，重启并刷新。需要回退时在已安装扩展中恢复 4.1.0，再重启。以下版本说明描述旧版界面。
+
+## 3.0.1 本周新发现与往期追踪
+
+进入观察台即可看最多八只股票。点击一行或用上下方向键切股。点「往期追踪」可查找以前入选的股票，点「更多工具」进入行业、全市场筛选、自选、持仓和决策页面。页面按打开、刷新或切换日期时的已完成交易周复核，不发后台通知。
+
+- `/swing` 新增 `focus_picks`、候选的 `focus_reason` 和 `tracking`。独立回放八个名额，旧 `picks`、`cap_picks` 和 `shortlist` 仍保留。追踪按代码返回历次入选日期、当周前复权收盘和固定前高，以及最近 26 周的收盘、十周线和变化。首次计算批量读取价格，切股不再请求历史。详见[复核条件](../../docs/research/weekly-swing.md)。
+- 私人决策按八只原名单记录，仍须导出。旧文件沿用原始名单。公开研究任务增加 `focus_picks` 和 `focus_reason`，不带私人决策。升级后需重启宿主并刷新观察台。可从已安装扩展回退 2.5.1 后重启，无需更改行情或自选。
+
+## 2.5.1 周线观察台
+
+「本周重点」「行业变化」「全市场榜单」共享一次行情扫描。顶部日期为回看上限，左右箭头切换到相邻周五，「最新」恢复到最新可用的日线截止日。选中持续强度原名单里的股票后，点「记录判断」可直接定位对应名额，仍需手动保存和导出。
+
+市场环境新增可选的 `market.weekly`，取自原有 24 周指数计算中的交易日期和收盘价。它参与当周数据摘要，不新增读盘或缓存。旧数据缺少完整序列时不绘图。筛选规则、持仓权限和决策文件格式不变。
 
 ## 2.5 发现、决策与复核
 

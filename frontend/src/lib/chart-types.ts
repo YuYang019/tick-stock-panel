@@ -1,4 +1,5 @@
 import type { IndicatorEvaluation, VolumeCompareSettings } from './custom-chart-indicators'
+import type { MaKey } from './chartLayout'
 
 export interface OHLC {
   date: string
@@ -96,7 +97,10 @@ export interface DailyChartProps {
   height?: number
   /** 等待自定义副图评估期间在画布下方预留的像素高度（不拉伸主图） */
   reservedBottomSpace?: number
+  fitHeight?: boolean
+  rightOffsetPixels?: number
   showMA?: boolean
+  maLines?: readonly MaKey[]
   showInfoBar?: boolean
   invertPriceScale?: boolean
   showMarkers?: boolean

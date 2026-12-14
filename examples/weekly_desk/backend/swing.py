@@ -122,8 +122,8 @@ def _block(weeks, objects, members, stamp):
     cap = np.full(shape, np.nan)
     cap[i, j] = keys["total_mv"].to_numpy()
     syms = axis["ts_code"].to_list()
-    c, h, v, _ = extension.price_arrays(
-        weeks, axis.select(pl.col("ts_code").alias("symbol"))
+    c, h, v, _, highs = extension.price_arrays(
+        weeks, axis.select(pl.col("ts_code").alias("symbol")), barrier=True
     )
     rank = np.zeros(shape, bool)
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -154,12 +154,14 @@ def _block(weeks, objects, members, stamp):
                 syms[rows[k]],
             ),
         )
+        levels = highs[w - 4 : w, rows].max(axis=0)
         items = {
             syms[rows[k]]: (
                 int(scores[rows[k]]),
                 float(data["close"][k]),
                 bool(trend[k]),
                 bool(reversal[k]),
+                float(levels[k]) if np.isfinite(levels[k]) else None,
             )
             for k in order
         }
@@ -170,7 +172,7 @@ def _block(weeks, objects, members, stamp):
         {s for _, items in out for s in items},
     )
     return [
-        (day, {s: (*item, groups[day, s]) for s, item in items.items()})
+        (day, {s: (*item[:4], groups[day, s], item[4]) for s, item in items.items()})
         for day, items in out
     ]
 
@@ -211,7 +213,8 @@ def _select(ranked, items, last, i, size):
 
 def replay(history):
     """Each display budget has its own reminder history. No portfolio filters here."""
-    last3, last30, seen = {}, {}, {}
+    last3, last8, last30, seen = {}, {}, {}, {}
+    entries = defaultdict(list)
     since = None
     for i, (stamp, items) in enumerate(history):
         day = date.fromisoformat(stamp).isoformat()
@@ -227,6 +230,12 @@ def replay(history):
                 row.setdefault("first_" + route + "_close", close)
                 row["last_" + route] = day
         picks = _select(ranked, items, last3, i, 3)
+        focus = _select(ranked, items, last8, i, 8)
+        for symbol in focus:
+            item = items[symbol]
+            entries[symbol].append(
+                dict(day=day, close=item[1], h4=item[5] if len(item) > 5 else None)
+            )
         shortlist = _select(ranked, items, last30, i, 30)
     if not since:
         raise ValueError("insufficient history")
@@ -239,7 +248,7 @@ def replay(history):
         {s: j for j, s in enumerate(names, 1)} for names in (ranked, cap, reversal)
     ]
     for s in dict.fromkeys(ranked + reversal):
-        strength, _, trend, _, sector = items[s]
+        strength, _, trend, _, sector = items[s][:5]
         if s in picks:
             why = "入选本周三只"
         elif not trend:
@@ -250,9 +259,20 @@ def replay(history):
             why = "同一三级行业已有代表"
         else:
             why = "本周顺位在三只之后"
+        if s in focus:
+            focus_reason = "本周新发现"
+        elif not trend:
+            focus_reason = why
+        elif i - last8.get(s, -5) <= 4:
+            focus_reason = "近四周已入选，见往期追踪"
+        elif sector and any(items[p][4] == sector for p in focus):
+            focus_reason = "同一三级行业已有代表"
+        else:
+            focus_reason = "本周顺位在八只之后"
         rows.append(
             dict(
                 **seen[s],
+                focus_reason=focus_reason,
                 strong_weeks=strength,
                 trend_rank=ranks[0].get(s),
                 cap_rank=ranks[1].get(s),
@@ -266,10 +286,104 @@ def replay(history):
         candidates=rows,
         groups=groups,
         picks=picks,
+        focus_picks=focus,
+        entries=dict(entries),
         cap_picks=cap[:3],
         shortlist=shortlist,
         reversal=reversal,
     )
+
+
+def _events(prices, highs, lows, ma, i, start, level):
+    """Evaluate only information known at the close of week i."""
+    from .extension import above
+
+    c = prices[i]
+    if not np.isfinite(c):
+        return ["missing"]
+    if i == start:
+        return ["entry"]
+    flags = []
+    if not np.isfinite(ma[i]):
+        flags.append("missing")
+    elif above(ma[i], c):
+        flags.append(
+            "confirmed" if i > start + 1 and above(ma[i - 1], prices[i - 1]) else "weak"
+        )
+    if level is not None:
+        if not above(c, level):
+            flags.append("lost")
+        elif np.isfinite(lows[i]) and not above(lows[i], level):
+            flags.append("held")
+    if above(c, highs[i - 4 : i].max()):
+        flags.append("breakout")
+    if (
+        i >= start + 2
+        and above(c, prices[i - 1])
+        and above(prices[i - 1], prices[i - 2])
+        and above(c, ma[i])
+    ):
+        flags.append("strong")
+    return flags
+
+
+def tracking(weeks, entries, rows):
+    """One batch of weekly paths, including names no longer in the trend pool."""
+    from . import extension, risk
+
+    if not entries:
+        return []
+    # 26 visible observations plus MA10 and the prior-week comparison.
+    window = weeks[-40:]
+    days = [w[-1][0].isoformat() for w in window]
+    universe = {r["symbol"]: r for r in rows}
+    symbols = sorted(entries)
+    closes, _, _, _, lows, highs = extension.price_arrays(
+        window, pl.DataFrame({"symbol": symbols}), include_low=True
+    )
+    result = []
+    for j, symbol in enumerate(symbols):
+        history = entries[symbol]
+        anchor = history[-1]
+        start = days.index(anchor["day"]) if anchor["day"] in days else -1
+        c = closes[:, j]
+        ma = risk.aligned_mean(c, 10)
+        row = universe.get(symbol)
+        last = len(days) - 1
+
+        def flags(i):
+            if not row and i == last:
+                return ["missing"]
+            return _events(c, highs[:, j], lows[:, j], ma, i, start, anchor["h4"])
+
+        now = flags(last)
+        if last - start > 13 and not (
+            ("strong" in now or "breakout" in now)
+            and c[-1] > anchor["close"]
+            and c[-1] > ma[-1]
+            and "lost" not in now
+        ):
+            continue
+        path = []
+        for i in range(len(days) - 26, len(days)):
+            missing = not row and i == last
+            path.append(
+                dict(
+                    day=days[i],
+                    close=float(c[i]) if not missing and np.isfinite(c[i]) else None,
+                    ma10=float(ma[i]) if not missing and np.isfinite(ma[i]) else None,
+                    events=flags(i) if i >= start else [],
+                )
+            )
+        result.append(
+            dict(
+                symbol=symbol,
+                entries=history,
+                path=path,
+                changed=now != path[-2]["events"],
+            )
+        )
+    return result
 
 
 def _capacity(weeks, symbols):
@@ -365,9 +479,11 @@ def _build(root, cut, paths, context, snapshot):
     base = snapshot["swing"]
     failed = dict(
         **base,
-        reason="历史股票池或市值不完整，精选暂停。请使用原榜单。",
+        reason="历史股票池或市值不完整，精选暂停。请查看全市场榜单。",
         candidates=[],
         picks=[],
+        focus_picks=[],
+        tracking=[],
         cap_picks=[],
         shortlist=[],
         groups=[],
@@ -386,6 +502,8 @@ def _build(root, cut, paths, context, snapshot):
         ):
             raise ValueError("weekly inputs disagree")
         board["groups"] = _groups(board, rows)
+        entries = board.pop("entries")
+        board["tracking"] = tracking(weeks, entries, rows)
         amounts = _capacity(weeks, [v["symbol"] for v in board["candidates"]])
         for record in board["candidates"]:
             record["adv20"] = amounts.get(record["symbol"])

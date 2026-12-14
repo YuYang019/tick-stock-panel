@@ -98,6 +98,18 @@ function mountChanges(el,ctx,tools,onCycle,onLead) {
   const tag=(s)=>s.outside?'已出池':s.suspended?'停牌':s.missing?'缺数据':s.lost?'已失守':s.above?(s.repaired?'已收回':'线上'):'待确认'
   let stopLead,token=0,report,mode,selected,expand,showAll,tab,code,task
   const meter=(label,value,hint)=>`<div><small>${label}</small><b>${value}</b><small>${hint}</small></div>`
+  function comparison(x){
+    if(x.age)return `<div class="track"><i style="width:${percent(x.above/x.stocks.length)}"></i></div>
+      <small>原名单站上均线 · ${x.lost} 失守 · ${x.missing} 缺数</small>`
+    const line=(name,n,total)=>{
+      const known=Number.isFinite(n)&&total>0
+      return `<small class="weekly-compare">${name}
+        <span class="track"><i style="width:${known?percent(n/total):'0%'}"></i></span>
+        <span>${known?n+' / '+total:'未知'}</span></small>`
+    }
+    return line('上周',x.before?.[x.route],x.before?.n)+line('本周',x.stocks.length,x.then.n)+
+      (x.then.n<10?'<small>小样本</small>':'')
+  }
   function render(){
     if(!report)return
     stopLead?.();stopLead=null
@@ -122,16 +134,16 @@ function mountChanges(el,ctx,tools,onCycle,onLead) {
     <button data-list="lead" aria-pressed="${mode==='lead'}" class="${mode==='lead'?'on':''}">突破前观察</button>
     ${Object.entries(parts).map(([id,[label,data]])=>`<button data-list="${id}" class="${mode===id?'on':''}" aria-pressed="${mode===id}">${label} <b>${data.length}</b></button>`).join('')}</div></div>
     ${mode==='lead'?'<section id="leadBoard"></section>':`
-    <small>申万三级 · 近 ${report.window.length} 个交易周 · 同行业同路线间隔四周无集中后重新计入。下方筛选只作用于全市场榜单。</small>
+    <small>点行业查看触发的股票，加入研究清单后可在「检查我的自选」跟踪。申万三级 · 近 ${report.window.length} 个交易周。</small>
     ${!report.archived?'<p class="note">本地存档不可写，展示本次计算。请下载需要保留的证据。</p>':''}
     <div class="change-grid">${shown.map((x,i)=>`<button class="direction ${x===e?'on':''}" data-event="${i}" aria-pressed="${x===e}">
       <small>${x.day}　${discoveryRules[x.route][0]}</small>
       <div class="heading"><b>${esc(x.industry)}</b><strong>${x.age?x.above:x.stocks.length} / ${x.age?x.stocks.length:x.then.n}</strong></div>
-      <div class="track"><i style="width:${percent(x.age?x.above/x.stocks.length:x.stocks.length/x.then.n)}"></i></div>
-      <small>${x.age?'原名单站上均线 · '+x.lost+' 失守 · '+x.missing+' 缺数':'集中触发 · 上周 '+(x.before?x.before[x.route]+' / '+x.before.n:'未知')+(x.then.n<10?' · 小样本':'')}</small></button>`).join('')}</div>
+      ${comparison(x)}</button>`).join('')}</div>
     ${shown.length<list.length||expand?`<button id="moreEvents">${expand?'收起至三个方向':'查看全部 '+list.length+' 个事件'}</button>`:''}
     <div id="eventPanel" class="card">${e?'':mode==='fresh'?'本周没有首次集中触发。可以切换到跟踪中，复核此前的名单。':'该范围内暂无事件。'}</div>
     <details><summary>判断条件与数据版本</summary>
+      <p>同一行业、同一路线连续四周没有集中触发后，再次满足才记为新方向。</p>
       <p>每组至少 3 只且达到 25%。反转观察剔除重复触发。首屏按比例、家数排序，每个行业只展开一条，其余可查看全部。新高新低按周收与此前 26 周周收比较，有效 ${m.highs_valid} 只。本周归类 ${m.classified}/${m.total} 只，成交额有效 ${m.amount_valid} 只。成交额占比按当周股票池可得数据计算，不能推断净流入。RPS 为全市场 13 周涨幅百分位。</p>
       <p>反转收盘跌破 24 周线，趋势连续两周收盘跌破 10 周线，标记失守。重新站上才记录修复。缺数据、退出股票池不判失败。确认时间下限 ${esc(report.available_at)}，复权 ${esc(report.price_basis)} · ${esc(report.rule)} · ${esc(report.revision)}</p></details>`}`
     for(const b of el.querySelectorAll('[data-list]'))b.onclick=()=>{
@@ -235,7 +247,7 @@ function mountChanges(el,ctx,tools,onCycle,onLead) {
         const stocks=data.lead?.stocks
         onLead?.(day,stocks?.day===day&&Array.isArray(stocks.items)?stocks.items.map(({symbol,name},i)=>({symbol,name,rank:i+1})):null)
       }catch(err){
-        if(token===here){onLead?.(day,null);report=null;el.textContent='跟踪暂不可用。'+err.message+' 可继续查看下方榜单。'}
+        if(token===here){onLead?.(day,null);report=null;el.textContent='跟踪暂不可用。'+err.message+' 可继续查看全市场榜单。'}
       }
     },
     dispose(){stopLead?.();token++;off();report=task=null}

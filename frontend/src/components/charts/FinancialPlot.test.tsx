@@ -23,11 +23,12 @@ const native = vi.hoisted(() => {
   const stretch = vi.fn()
   const mainPriceScale = { applyOptions: vi.fn() }
   const axisPane = { attachPrimitive: vi.fn(), detachPrimitive: vi.fn(), paneIndex: () => 1 }
-  const timeScale = { width: () => 500, applyOptions: vi.fn(), getVisibleLogicalRange: vi.fn(() => ({ from: 0, to: 10 })),
+  const timeScale = { width: () => 0, applyOptions: vi.fn(), getVisibleLogicalRange: vi.fn(() => ({ from: 0, to: 10 })),
     setVisibleLogicalRange: vi.fn(), fitContent: vi.fn(),
     subscribeSizeChange: vi.fn((cb: any) => { handlers.resize = cb }), unsubscribeSizeChange: vi.fn(),
     subscribeVisibleLogicalRangeChange: vi.fn((cb: any) => { handlers.zoom = cb }), unsubscribeVisibleLogicalRangeChange: vi.fn() }
   const chart = {
+    paneSize: () => ({ width: 500, height: 300 }),
     applyOptions: vi.fn(), remove: vi.fn(), removeSeries: vi.fn(), addCustomSeries: vi.fn(), timeScale: () => timeScale,
     priceScale: vi.fn(() => mainPriceScale),
     addPane: vi.fn(() => axisPane), removePane: vi.fn(),
@@ -72,6 +73,90 @@ afterEach(async () => {
 })
 const data = [{ time: '2026-11-04', value: 10 }, { time: '2026-11-05', value: 11 }]
 const model: PlotSeries[] = [{ id: 'price', type: 'Line', pane: 0, data }]
+const zoomSeries: PlotSeries[] = [{ id: 'price', type: 'Line', pane: 0, data: Array.from({ length: 730 }, (_, i) => ({
+  time: new Date(Date.UTC(2023, 0, i + 1)).toISOString().slice(0, 10), value: 10,
+})) }]
+
+it('zooms around the pointer on trackpad pinch and fine scrolling, leaving horizontal pan, mouse notches and intraday alone', async () => {
+  const render = (intraday = false) => act(async () => root.render(
+    <FinancialPlot scope="test" series={zoomSeries} height={300} paneHeights={[300]} intraday={intraday} />))
+  await render()
+  const plot = host.querySelector<HTMLElement>('[data-chart-engine]')!
+  const wheel = (init: WheelEventInit) => plot.dispatchEvent(new WheelEvent('wheel', {
+    bubbles: true, cancelable: true, clientX: 125, deltaY: -10, ...init,
+  }))
+  const setRange = native.timeScale.setVisibleLogicalRange.mockClear()
+  expect(wheel({ ctrlKey: true })).toBe(false)
+  const pinch = setRange.mock.lastCall![0]
+  expect(pinch.to - pinch.from).toBeLessThan(9)
+  expect(pinch.from + (pinch.to - pinch.from) / 4).toBeCloseTo(2.5)
+  native.timeScale.getVisibleLogicalRange.mockReturnValueOnce(pinch)
+  wheel({ ctrlKey: true, deltaY: 10 })
+  expect(setRange.mock.lastCall![0].from).toBeCloseTo(0)
+  expect(setRange.mock.lastCall![0].to).toBeCloseTo(10)
+  wheel({})
+  const scroll = setRange.mock.lastCall![0]
+  expect(scroll.to - scroll.from).toBeLessThan(9.8)
+  expect(scroll.to - scroll.from).toBeGreaterThan(pinch.to - pinch.from)
+  expect(wheel({ deltaX: 20 })).toBe(true)
+  expect(wheel({ deltaY: -100 })).toBe(true)
+  expect(wheel({ deltaMode: 1 })).toBe(true)
+  expect(setRange).toHaveBeenCalledTimes(3)
+  await render(true)
+  expect(wheel({ ctrlKey: true })).toBe(true)
+})
+
+it.for([
+  { gesture: 'pinch', ctrlKey: true, deltaY: 5 },
+  { gesture: 'vertical swipe', ctrlKey: false, deltaY: 15 },
+])('expands 60 bars to roughly a trading year in one trackpad $gesture', async ({ ctrlKey, deltaY }, { onTestFinished }) => {
+  const paneSize = vi.spyOn(native.chart, 'paneSize').mockReturnValue({ width: 332, height: 300 })
+  onTestFinished(() => { paneSize.mockRestore() })
+  await act(async () => root.render(<FinancialPlot scope="daily" mainTimeAxis series={zoomSeries} height={300} paneHeights={[300]} />))
+  const plot = host.querySelector<HTMLElement>('[data-chart-engine]')!
+  const setRange = native.timeScale.setVisibleLogicalRange.mockClear()
+  native.timeScale.getVisibleLogicalRange.mockReturnValueOnce({ from: 0, to: 59 })
+  // 高频手势可能在图表下一帧绘制之前连续到达。
+  vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+  const swipe = (delta: number) => {
+    for (let i = 0; i < 12; i++) {
+      plot.dispatchEvent(new WheelEvent('wheel', { ctrlKey, deltaY: delta, clientX: 250, cancelable: true }))
+    }
+    const { from, to } = setRange.mock.lastCall![0]
+    return to - from + 1
+  }
+  const bars = swipe(deltaY)
+  expect(bars).toBeGreaterThanOrEqual(210)
+  expect(bars).toBeLessThan(240)
+  expect(swipe(-deltaY)).toBeCloseTo(60)
+  swipe(deltaY)
+  expect(swipe(deltaY)).toBeCloseTo(730)
+})
+
+it('uses the two-finger midpoint for touch zoom and releases it on touch end', async () => {
+  await act(async () => root.render(<FinancialPlot scope="chart" series={zoomSeries} height={300} paneHeights={[300]} />))
+  const plot = host.querySelector<HTMLElement>('[data-chart-engine]')!
+  const touch = (type: string, xs: number[]) => plot.dispatchEvent(Object.assign(new Event(type, { cancelable: true, bubbles: true }),
+    { touches: xs.map(clientX => ({ clientX, clientY: 100 })) }))
+  const setRange = native.timeScale.setVisibleLogicalRange.mockClear()
+  touch('touchstart', [200, 300])
+  expect(touch('touchmove', [190, 310])).toBe(false)
+  const { from, to } = setRange.mock.lastCall![0]
+  expect((from + to) / 2).toBeCloseTo(5)
+  expect(to - from).toBeLessThan(8.5)
+  touch('touchend', [190])
+  expect(touch('touchmove', [170])).toBe(true)
+  expect(setRange).toHaveBeenCalledTimes(1)
+
+  native.timeScale.getVisibleLogicalRange.mockReturnValueOnce({ from: 0, to: 59 })
+  touch('touchstart', [150, 350])
+  touch('touchmove', [200, 300])
+  const zoomed = setRange.mock.lastCall![0]
+  expect(Math.round(zoomed.to - zoomed.from + 1)).toBe(209)
+  native.timeScale.getVisibleLogicalRange.mockReturnValueOnce(zoomed)
+  touch('touchmove', [150, 350])
+  expect(setRange.mock.lastCall![0].to).toBeCloseTo(59)
+})
 
 it('inverts only the main price scale without rewriting candles or resetting zoom', async () => {
   const rows = [12, 10, 8].map((close, index) => ({ date: `2026-11-0${index + 3}`, open: close + 1,
@@ -193,6 +278,21 @@ it('updates the main chart and readout when individual moving averages are toggl
   await render(['ma20'])
   expect(host.textContent).toContain('MA20 10.30')
   expect(native.series[7].setData).toHaveBeenCalledWith([{ time: '2026-11-05', value: 10.3 }])
+})
+
+it('derives MA30 and MA120 from the displayed weekly bars, with no values before each full window', async () => {
+  const rows = Array.from({ length: 121 }, (_, i) => ({
+    date: new Date(Date.UTC(2024, 0, 5 + i * 7)).toISOString().slice(0, 10),
+    open: i + 1, high: i + 2, low: i + 1, close: i + 1,
+  }))
+  await act(async () => root.render(<LightweightDaily data={rows} deriveMovingAverages maLines={['ma30', 'ma120']} />))
+  expect(host.textContent).toContain('MA30 106.50')
+  expect(host.textContent).toContain('MA120 61.50')
+  for (const [slot, n] of [[1, 30], [2, 120]]) {
+    const points = native.series[slot].setData.mock.calls[0][0]
+    expect(points[n - 2]).toEqual({ time: rows[n - 2].date })
+    expect(points[n - 1]).toEqual({ time: rows[n - 1].date, value: (n + 1) / 2 })
+  }
 })
 
 it('plots a selected Zhixing main line by date and removes it when unchecked', async () => {
@@ -1105,6 +1205,7 @@ it('keeps the requested candle count visible while reserving the right label ban
     height={400} paneHeights={[300]} visibleBars={120} rightOffsetPixels={140} />))
   expect(native.createChart.mock.calls[0][1]).toMatchObject({ timeScale: { fixRightEdge: false, rightOffsetPixels: 140 } })
   expect(native.timeScale.applyOptions).toHaveBeenLastCalledWith({ rightOffsetPixels: 140 })
+  expect(native.timeScale.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 80, to: 199 + 140 * 120 / (500 - 140) })
 })
 
 it('支持容器原生 dblclick 命中主图价格区（含左侧百分比轴偏移）并避开坐标轴和副图', async () => {

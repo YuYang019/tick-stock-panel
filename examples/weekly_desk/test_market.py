@@ -70,6 +70,9 @@ def test_holiday_week_alias_priority_and_equal_week_weights(tmp_path, calendar):
     assert result["day"] == str(calendar[-1][-1][0])
     assert result["state"] == "up"
     assert result["close"] == 123
+    assert result["weekly"] == [
+        [str(week[-1][0]), 100 + i] for i, week in enumerate(calendar[-24:])
+    ]
     assert result["ma10"] == 118.5
     assert result["ma20"] == 113.5
     assert result["ma20_prev"] == 109.5

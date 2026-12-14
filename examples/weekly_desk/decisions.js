@@ -117,13 +117,13 @@ const wdDecisionMarkup=`
   .wd-journal textarea{resize:vertical;min-height:76px;background:var(--wash);color:inherit;border:1px solid var(--line);border-radius:7px;padding:8px}
   .wd-journal button{min-height:36px}
   .wd-journal button:disabled{cursor:default}
-  .wd-journal [aria-pressed=true]{border-color:var(--brand);color:var(--brand);background:#10b09417}
+  .wd-journal [aria-pressed=true]{border-color:var(--brand);color:var(--brand);background:var(--tint)}
   .wd-journal [role=status]{font-size:13px;font-weight:500}
   .wd-journal article{padding-block:8px;border-bottom:1px solid var(--line);white-space:pre-wrap}
-  .wd-journal [data-wdj-save]{font-weight:600;color:var(--brand);border-color:var(--brand)}
+  .wd-journal [data-wdj-save]{font-weight:600;color:var(--on-action);background:var(--action);border-color:transparent}
 </style>
 <details class="wd-journal" data-wdj-panel>
-  <summary>我的决策<span data-wdj-count></span></summary>
+  <summary>我的决策<span data-wdj-count></span>　<small style="display:inline">仅本页保留，离开前请导出</small></summary>
   <section>
     <small>仅在本页保留，刷新或离开前请导出。文字随文件保存，请勿填写持仓或账户信息。不会写入公开研究任务。</small>
     <div class="wd-journal-bar">
@@ -153,7 +153,7 @@ const wdDecisionMarkup=`
         <label><span data-wdj-condition></span><textarea maxlength="500" autocomplete="off" rows="2" data-wdj-until placeholder="出现什么变化时要重新判断？"></textarea></label>
       </div>
       <div class="wd-journal-bar">
-        <button type="button" data-wdj-save>保存决策</button>
+        <button type="button" class="primary" data-wdj-save>保存决策</button>
         <small>修改会追加一条记录，保留当周原始名单。</small>
       </div>
     </div>
@@ -332,7 +332,7 @@ function wdDecisionMount(el,snapshot,journal,session){
     }finally{if(!closed)button.disabled=false}
   }
   render()
-  return ()=>{
+  function release(){
     if(closed)return
     closed=true
     session.open=panel.open
@@ -345,28 +345,40 @@ function wdDecisionMount(el,snapshot,journal,session){
     week=original=draft=choices=null
     el.replaceChildren()
   }
+  function select(symbol){
+    if(closed||!week?.board.picks.some(p=>p.symbol===symbol))return false
+    panel.open=true
+    original=symbol
+    notice.textContent=''
+    edit()
+    slot.focus({preventScroll:true})
+    panel.scrollIntoView({block:'start'})
+    return true
+  }
+  return {release,select}
 }
 
 export function createDecisionJournal(){
   const journal=new Map(),sessions=new Map()
   let active,disposed=false
   function mountDecisions(container,input){
-    active?.()
+    active?.release()
     if(disposed)return ()=>{}
     let board
     try{board=wdDecisionBoard(input)}catch{board=null}
     const key=board?.day
     if(!sessions.has(key))sessions.set(key,{open:false,active:null,drafts:new Map()})
-    const release=wdDecisionMount(container,board,journal,sessions.get(key))
-    active=release
+    const editor=wdDecisionMount(container,board,journal,sessions.get(key))
+    active=editor
     return ()=>{
-      if(active===release)active=null
-      release()
+      if(active===editor)active=null
+      editor.release()
     }
   }
+  mountDecisions.select=symbol=>active?.select(symbol)??false
   mountDecisions.dispose=()=>{
     disposed=true
-    active?.()
+    active?.release()
     active=null
     for(const session of sessions.values())session.drafts.clear()
     for(const week of journal.values()){

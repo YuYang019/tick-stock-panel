@@ -14,7 +14,18 @@ export interface OpenStockPreviewOptions {
   navList?: readonly { symbol: string; name?: string | null }[]
 }
 
-type Bridge = {
+type Bar = { date: string; open: number; high: number; low: number; close: number; volume?: number; ma10?: number | null }
+export type StockChartOptions = {
+  symbol: string
+  asOf: string
+  level?: number
+  marker?: { date: string; label: string }
+} & (
+  | { mode: 'mini'; rows: (Bar | null)[]; compact?: boolean; labelLevel?: boolean }
+  | { mode: 'detail'; period?: 'daily' | 'weekly' | 'monthly'; visibleBars?: number; expectedClose?: number }
+)
+
+export type Bridge = {
   api: any
   QK: any
   cn: (...inputs: any[]) => string
@@ -23,6 +34,11 @@ type Bridge = {
   ui?: {
     openStockPreview: (options: OpenStockPreviewOptions) => boolean
     closeStockPreview: () => void
+    /** 仅由页面 mount(el, ctx) 的参数提供，不在全局对象上。 */
+    mountStockChart?: (target: HTMLElement, options: StockChartOptions) => {
+      update: (options: StockChartOptions) => void
+      unmount: () => void
+    }
   }
 }
 

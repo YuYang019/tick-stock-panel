@@ -9,6 +9,7 @@ import { intradayTimeLabel, timeKey, type PlotSeries, type PlotData } from '@/li
 import { axisLabelCoordinate, ChartAnnotations, type AnnotationData } from './ChartAnnotations'
 import { DailyVolumeSeries } from './DailyVolumeSeries'
 import { ChartTimeAxis } from './ChartTimeAxis'
+import { bindChartZoom } from './chartZoom'
 import type { PlotDrawing } from '@/lib/custom-chart-indicators'
 
 const PRICE_MARGINS = { daily: { top: 0.08, bottom: 0.06 }, intraday: { top: 0, bottom: 0 } }
@@ -66,6 +67,7 @@ export function FinancialPlot(props: Props) {
   const seriesRef = useRef(new Map<string, { api: ISeriesApi<SeriesType>; data: PlotData[]; pane: number; type: PlotSeries['type']; scale?: string }>())
   const propsRef = useRef(props); propsRef.current = props
   const minBarSpacing = props.intraday || props.minimumInitialBars ? 0.01 : 0.5
+  const barCount = Math.max(...props.series.map(s => s.data.length), 0)
   const scopeRef = useRef<string | null>(null)
   const focusRef = useRef<string | null>(null)
   const initialRange = useRef({ pending: false, frame: 0 })
@@ -160,7 +162,7 @@ export function FinancialPlot(props: Props) {
       }
     }
     const doubleClick = (event: MouseEventParams<Time>) => {
-      if (event.paneIndex !== 0 || !event.point || event.point.x > chart.timeScale().width()) return
+      if (event.paneIndex !== 0 || !event.point || event.point.x > chart.paneSize().width) return
       triggerPriceDoubleClick(event.point.y)
     }
     // TradingView lightweight-charts 桌面端按 mousedown/mouseup 间隔与 <5px 位移手算双击，
@@ -172,7 +174,7 @@ export function FinancialPlot(props: Props) {
       const primary = primarySpec && seriesRef.current.get(primarySpec.id)
       if (!primary) return
       const rect = containerEl.getBoundingClientRect()
-      const plotWidth = chart.timeScale().width()
+      const plotWidth = chart.paneSize().width
       const paneHeight = primary.api.getPane().getHeight()
       if (rect.width <= 0 || rect.height <= 0 || plotWidth <= 0 || paneHeight <= 0) return
       const leftWidth = typeof chart.priceScale === 'function' ? (chart.priceScale('left', 0)?.width?.() ?? 0) : 0
@@ -223,6 +225,11 @@ export function FinancialPlot(props: Props) {
       grid: { horzLines: { color: ct.grid, visible: !propsRef.current.annotations?.gridTicks } }, timeScale: { borderColor: ct.border },
       crosshair: { vertLine: { color: ct.crosshair, labelBackgroundColor: ct.crosshairLabelBg }, horzLine: { color: ct.crosshair, labelBackgroundColor: ct.crosshairLabelBg } } })
   }, [ct])
+
+  useEffect(() => {
+    if (props.intraday || !host.current || !chartRef.current) return
+    return bindChartZoom(host.current, chartRef.current, props.rightOffsetPixels ? undefined : barCount)
+  }, [props.intraday, props.scope, props.rightOffsetPixels, barCount])
 
   useEffect(() => {
     const intraday = !!props.intraday
@@ -356,21 +363,19 @@ export function FinancialPlot(props: Props) {
     heights.forEach((value, i) => chart.panes()[i]?.setStretchFactor(value))
     if (props.intraday) chart.timeScale().fitContent()
     else if (initializeView) {
-      const count = Math.max(...props.series.map(s => s.data.length), 0)
       if (props.visibleBars === 'all') chart.timeScale().fitContent()
-      else if (count > 0) {
+      else if (barCount > 0) {
         // 默认每格约 12 px；宽窗不画粗柱，窄窗也保留可读的实体和间隔。
-        const preferredBars = props.visibleBars ?? Math.max(32, Math.min(90, Math.round(chart.timeScale().width() / 12)))
+        const width = chart.paneSize().width
+        const preferredBars = props.visibleBars ?? Math.max(32, Math.min(90, Math.round(width / 12)))
         const bars = Math.max(preferredBars, props.minimumInitialBars ?? 0)
-        const offsetPixels = props.rightOffsetPixels
-        if (offsetPixels && chart.timeScale().width() > offsetPixels) {
-          // 右侧像素留白按比例换算成额外的空白 bar，保证标签带出现后可见蜡烛数不变。
-          const extra = offsetPixels * bars / (chart.timeScale().width() - offsetPixels)
-          chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - bars - extra), to: count - 1 })
-          chart.timeScale().applyOptions({ rightOffsetPixels: offsetPixels })
-        } else {
-          chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - bars), to: count - 1 })
-        }
+        const scale = chart.timeScale()
+        const offset = props.rightOffsetPixels ?? 0
+        const visible = Math.min(barCount, bars)
+        // 原生逻辑范围会覆盖默认偏移量，需把标记留白计入右端点。
+        const extra = offset > 0 && width > offset ? offset * visible / (width - offset) : 0
+        if (extra) scale.applyOptions({ rightOffsetPixels: offset })
+        scale.setVisibleLogicalRange({ from: barCount - visible, to: barCount - 1 + extra })
         if (typeof props.visibleBars === 'number') {
           // 原生图表在下一帧应用范围。期间更新指标时继续使用初始范围。
           const initial = initialRange.current

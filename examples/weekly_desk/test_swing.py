@@ -178,3 +178,69 @@ def test_flat_average_does_not_break_out_from_roundoff():
     # One exactly flat close in the preceding twelve weeks breaks the condition.
     close[-13] = np.nextafter(20.0, 0.0)
     assert not extension.reclaim_signal(close, volume)[0]
+
+
+def test_focus_has_its_own_four_week_history_and_reentry():
+    quotes = {str(i): (13, 10.0, True, False, str(i), 9.0) for i in range(18)}
+    quotes["1"] = (13, 10.0, True, False, "0", 9.0)
+    weeks = [((END + timedelta(weeks=i)).strftime("%Y%m%d"), quotes) for i in range(6)]
+    first = swing.replay(weeks[:1])
+    assert first["focus_picks"] == ["0", "2", "3", "4", "5", "6", "7", "8"]
+    second = swing.replay(weeks[:2])
+    assert len(second["focus_picks"]) == 8
+    assert not set(first["focus_picks"]) & set(second["focus_picks"])
+    assert second["focus_picks"] != second["shortlist"][:8]
+    assert swing.replay(weeks[:4])["focus_picks"] == []
+    again = swing.replay(weeks)
+    assert again["focus_picks"] == first["focus_picks"]
+    assert [r["day"] for r in again["entries"]["0"]] == [
+        END.isoformat(),
+        (END + timedelta(weeks=5)).isoformat(),
+    ]
+
+
+def test_follow_up_uses_fixed_level_and_only_completed_nonmissing_weeks():
+    price = np.array([10.0] * 10 + [11.68, 12.20, 13.36, 9.0, 8.0, np.nan, 12.0])
+    high = price.copy()
+    low = price - 0.1
+    low[11] = 10.0
+    ma = np.full_like(price, 10.0)
+
+    def tags(i):
+        return swing._events(price, high, low, ma, i, 10, 11.0)
+
+    assert tags(10) == ["entry"]
+    assert tags(11) == ["held", "breakout"]
+    assert tags(12) == ["breakout", "strong"]
+    assert tags(13) == ["weak", "lost"]
+    assert tags(14) == ["confirmed", "lost"]
+    assert tags(15) == ["missing"]
+    assert tags(16) == []
+    high[10] = np.nan
+    assert tags(12) == ["strong"]
+
+
+def test_tracking_keeps_recent_and_older_strength_without_inventing_quotes(monkeypatch):
+    weeks = [[(END - timedelta(weeks=i), None)] for i in reversed(range(40))]
+    entries = {
+        symbol: [dict(day=(END - timedelta(weeks=age)).isoformat(), close=10, h4=9)]
+        for symbol, age in (("flat", 14), ("recent", 13), ("absent", 1), ("strong", 41))
+    }
+
+    def prices(window, stocks, include_low):
+        assert window == weeks and include_low
+        symbols = stocks["symbol"].to_list()
+        data = np.full((40, len(symbols)), 10.0)
+        for symbol in ("strong", "absent"):
+            data[-2:, symbols.index(symbol)] = [11, 12]
+        return data, None, None, None, data, data
+
+    monkeypatch.setattr(extension, "price_arrays", prices)
+    rows = [{"symbol": symbol} for symbol in entries if symbol != "absent"]
+    tracks = {t["symbol"]: t["path"] for t in swing.tracking(weeks, entries, rows)}
+    assert set(tracks) == {"recent", "absent", "strong"}
+    assert len(tracks["strong"]) == 26
+    assert tracks["strong"][-1]["events"] == ["breakout", "strong"]
+    assert tracks["recent"][-14]["events"] == ["entry"]
+    assert tracks["absent"][-1]["events"] == ["missing"]
+    assert tracks["absent"][-1]["close"] is None

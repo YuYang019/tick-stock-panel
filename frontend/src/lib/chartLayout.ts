@@ -140,6 +140,15 @@ export function loadChartLayout(validSub: readonly string[]): ChartLayout {
   return sanitizeChartLayout(storage.stockChartLayout.get(DEFAULT_CHART_LAYOUT), validSub)
 }
 
+// 同页的主图和侧栏共用一份布局，localStorage 的 storage 事件不会通知当前页面。
+const layoutListeners = new Set<(layout: ChartLayout) => void>()
+
+export function subscribeChartLayout(listener: (layout: ChartLayout) => void) {
+  layoutListeners.add(listener)
+  return () => { layoutListeners.delete(listener) }
+}
+
 export function saveChartLayout(layout: ChartLayout): void {
   storage.stockChartLayout.set(layout)
+  layoutListeners.forEach(listener => listener(layout))
 }

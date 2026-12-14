@@ -38,53 +38,87 @@ function mountHub(el,ctx){
     return ()=>{closeEvents();closeWatch?.()}
   }
   const views=[
-    ['discover','行业与标的',mountDiscovery],
-    ['watch','自选复盘',mountWatch],
-    ['book','持仓复盘',mountHoldings]
+    ...(ctx.demo?[]:[['events','找行业机会']]),['board','筛选更多股票'],
+    ['watch','检查我的自选'],['book','检查我的持仓'],['journal','我的复盘记录']
   ]
   wrap.innerHTML=`<style>
-    nav{display:flex;gap:4px;flex-wrap:wrap}nav button{font-size:15px;font-weight:600;border-color:transparent}
-    .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:12px}
-    .portal{flex-wrap:wrap;display:flex;gap:12px;align-items:center}a{color:inherit;text-decoration:none;font-size:13px;opacity:.85}a:hover{color:var(--brand)}
-    /* The stock drawer floats over the upper-left corner on small screens. */
-    @media(max-width:767px){nav{padding-inline-start:calc(52px + env(safe-area-inset-left, 0px))}}
-    @container(max-width:500px){nav button{font-size:13px;padding:6px}}
-  </style><div class="topbar">
-    <nav aria-label="周线功能">${views.map(([id,title])=>'<button data-view="'+id+'">'+title+'</button>').join('')}</nav>
-    ${ctx.demo?'<small>离线回看 · 三个历史截面</small>':'<div class="portal"><a href="/industry-analysis">行业板块</a><a href="/factors">因子库</a><a href="/signals">信号库</a><a href="/screener">策略选股</a><a href="/backtest">回测</a></div>'}
-  </div><div id="surface"></div>`
+    .wrap{padding-top:0}
+    .topbar,.title,.tools{display:flex;align-items:center;gap:10px}
+    .topbar{position:sticky;top:0;z-index:4;padding:12px 0;background:light-dark(#fafafa,#101214);justify-content:space-between;border-bottom:1px solid var(--line)}
+    .title{font-size:20px;line-height:32px}
+    .title svg{color:var(--brand)}
+    .tools{position:relative}
+    .tools button{font-size:13px}
+    .back{color:var(--brand);border:none}
+    nav{position:absolute;right:0;top:calc(100% + 6px);padding:6px;background:var(--wash);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px #0002;width:185px}
+    nav button{width:100%;border:0;text-align:left;padding:9px 12px}
+    @media(max-width:767px){.title{padding-left:calc(40px + env(safe-area-inset-left, 0px));font-size:16px}.tools,.topbar{gap:2px}.title svg{display:none}.tools button{padding:6px}}
+  </style>
+  <header class="topbar">
+    <h1 class="title"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none">
+      <path d="M2 17l6-7 5 4 8-10m-6 0h6v6"/></svg>周线观察台</h1>
+    <div class="tools">
+      <button class="back" data-view="focus" hidden>← 返回本周</button>
+      <button id="toolsToggle" aria-controls="toolMenu" aria-expanded="false">更多工具 ⌄</button>
+      <nav aria-label="周线功能" id="toolMenu" hidden>${views.map(([id,title])=>'<button data-view="'+id+'">'+title+'</button>').join('')}</nav>
+    </div>
+  </header>
+  <div id="surface"><div id="discovery"></div></div>`
   const surface=root.getElementById('surface')
-  // Keep a user's historical filters while inspecting another tab. Account
-  // data lives only in the active holdings tab, never in browser storage.
-  const mounted=new Map()
-  function open(id){
-    for(const [key,tab] of mounted){
-      tab.panel.hidden=key!==id
-      if(key==='book'&&key!==id){
-        tab.dispose?.()
-        tab.panel.remove()
-        mounted.delete(key)
-      }
+  const menu=root.getElementById('toolMenu'),toggle=root.getElementById('toolsToggle')
+  const back=root.querySelector('.back')
+  function showTools(show){
+    menu.hidden=!show
+    toggle.setAttribute('aria-expanded',String(show))
+  }
+  toggle.onclick=()=>showTools(menu.hidden)
+  const outside=e=>{if(!e.composedPath().includes(toggle.parentNode))showTools(false)}
+  el.ownerDocument.addEventListener('pointerdown',outside)
+  toggle.parentNode.onfocusout=e=>{if(!toggle.parentNode.contains(e.relatedTarget))showTools(false)}
+  toggle.parentNode.onkeydown=e=>{if(e.key==='Escape'){showTools(false);toggle.focus()}}
+  const discovery=root.getElementById('discovery')
+  const main=mountDiscovery(discovery,ctx,{...tools,open})
+  // Keep dates, private drafts and filters across views. Release account data on exit.
+  let watch,book
+  function open(id,initial=false){
+    const journal=id==='journal'
+    if(journal)id='focus'
+    back.hidden=id==='focus'
+    const personal=id==='watch'||id==='book'
+    discovery.hidden=personal
+    if(!personal)main.show(id)
+    if(book&&id!=='book'){
+      book.dispose()
+      book.panel.remove()
+      book=null
     }
+    if(watch)watch.panel.hidden=id!=='watch'
+    function start(mountView){
+      const panel=document.createElement('div')
+      surface.append(panel)
+      return {panel,dispose:mountView(panel,ctx,tools)}
+    }
+    if(id==='watch'){
+      if(watch)research.refresh()
+      else watch=start(mountWatch)
+    }
+    if(id==='book'&&!book)book=start(mountHoldings)
+    showTools(false)
+    if(!initial) (id==='focus'?toggle:back).focus({preventScroll:true})
+    if(journal)main.journal()
+    else if(!initial)wrap.scrollIntoView({block:'start'})
     for(const b of root.querySelectorAll('[data-view]')){
       b.classList.toggle('on',b.dataset.view===id)
       b.setAttribute('aria-pressed',String(b.dataset.view===id))
     }
-    if(mounted.has(id)){
-      if(id==='watch')research.refresh()
-      return
-    }
-    const view=views.find(v=>v[0]===id)
-    const panel=document.createElement('div')
-    surface.append(panel)
-    const dispose=view[2](panel,ctx,tools)
-    mounted.set(id,{panel,dispose})
   }
   for(const b of root.querySelectorAll('[data-view]'))b.onclick=()=>open(b.dataset.view)
-  open('discover')
+  open('focus',true)
   return ()=>{
-    for(const tab of mounted.values())tab.dispose?.()
-    mounted.clear()
+    el.ownerDocument.removeEventListener('pointerdown',outside)
+    book?.dispose()
+    watch?.dispose()
+    main.dispose()
     research.dispose()
     box.remove()
   }

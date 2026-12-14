@@ -59,13 +59,13 @@ const eventTextColor = (event: EventMarker, row: OHLC, theme: Theme) => event.ev
   ? EVENT_COLORS.limit_down_recovery[row.close > row.open ? 'bullLabel' : 'label'][theme]
   : event.event === 'limit_down' ? EVENT_COLORS.limit_down.label[theme] : eventBodyColor(event.event, row, theme)
 
-type Props = DailyChartProps & { maLines?: readonly MaKey[]; overlays?: readonly IndicatorOverlay[] }
+type Props = DailyChartProps & { overlays?: readonly IndicatorOverlay[] }
 const EMPTY_MARKERS: ChartMarker[] = []
 
 export function LightweightDaily({ data, assetType, symbol = '', height = 480, activeIndicators = [], showMA = true, showInfoBar = true, invertPriceScale,
   markers = EMPTY_MARKERS, ranges, priceLines, showMarkers = true, markerStyle = 'label', showGaps = false, volumeCompare = { enabled: true, days: 1 }, addedDate, strategyDate,
   linkedPrice, onPriceHover, focusDate, deriveMovingAverages = false, onDateClick, onPriceDoubleClick, visibleBars, stockInfo,
-  customIndicatorValues, customVolumeCompare, alignedLayout = false, mainTimeAxis = false, reservedBottomSpace, timeMode = 'daily', periodCode, overlays, maLines = DEFAULT_MA_LINES }: Props) {
+  customIndicatorValues, customVolumeCompare, alignedLayout = false, mainTimeAxis = false, reservedBottomSpace, rightOffsetPixels, timeMode = 'daily', periodCode, overlays, maLines = DEFAULT_MA_LINES }: Props) {
   const rows = useMemo(() => {
     const valid = validChartRows(data, timeMode)
     if (!deriveMovingAverages) return valid
@@ -300,7 +300,7 @@ export function LightweightDaily({ data, assetType, symbol = '', height = 480, a
     </div>}
     <FinancialPlot scope={scope} series={model} height={plotHeight} reservedBottomSpace={reservedBottomSpace} paneHeights={paneHeights} pricePrecision={precision} invertPriceScale={invertPriceScale} lockPaneHeights={alignedLayout} mainTimeAxis={mainTimeAxis}
       markers={chartMarkers} annotations={annotations} volumeLabels={volumeLabels} paneLabels={paneLabels} paneTitles={paneTitles} paneReadouts={paneReadouts} paneDrawings={paneDrawings}
-      linkedPrice={linkedPrice} visibleBars={visibleBars} minimumInitialBars={minimumInitialBars} currentPrice={rows.at(-1)?.close}
+      linkedPrice={linkedPrice} rightOffsetPixels={rightOffsetPixels} visibleBars={visibleBars} minimumInitialBars={minimumInitialBars} currentPrice={rows.at(-1)?.close}
       focusTime={focusedBar ? chartBarTime(focusedBar, timeMode) : undefined}
       onHover={time => {
         setHover(time ? { scope, time } : null)

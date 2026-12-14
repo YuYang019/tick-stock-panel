@@ -28,6 +28,7 @@ import type {
   FrontendSlotRegistration,
 } from './types'
 import type { StockPreviewUi } from './stockPreview'
+import { useStockChartPortals, type MountStockChart } from './stockChart'
 
 /** 运行时 Page Pack 允许挂载的受控插槽白名单 (与 FrontendSlotContextMap 同源) */
 const ALLOWED_SLOT_NAMES: ReadonlySet<FrontendSlotName> = new Set<FrontendSlotName>([
@@ -51,7 +52,7 @@ export interface PagePackCtx {
   cn: (...inputs: ClassValue[]) => string
   format: unknown
   /** 可选新增能力；旧版页面包仍只使用 api/QK/cn/format。 */
-  ui?: StockPreviewUi
+  ui?: StockPreviewUi & { mountStockChart?: MountStockChart }
 }
 
 export interface PagePackRoute {
@@ -123,15 +124,16 @@ function resolvePackIcon(name: string | undefined): LucideIcon {
 /** mount 包装为宿主 React 组件: 容器 div + 生命周期桥接 */
 function createMountComponent(mount: PagePackRoute['mount']): ComponentType {
   function RuntimePackPage() {
+    const { mountStockChart, portals } = useStockChartPortals()
     const ref = useRef<HTMLDivElement>(null)
     useEffect(() => {
       const el = ref.current
       if (!el) return
       const bridge = (window as unknown as { __TSP_EXT__?: PagePackCtx }).__TSP_EXT__
       if (!bridge) return
-      return mount(el, bridge)
-    }, [])
-    return <div ref={ref} className="min-h-full" />
+      return mount(el, bridge.ui ? { ...bridge, ui: { ...bridge.ui, mountStockChart } } : bridge)
+    }, [mountStockChart])
+    return <><div ref={ref} className="min-h-full" />{portals}</>
   }
   return RuntimePackPage
 }

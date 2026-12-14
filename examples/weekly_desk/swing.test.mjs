@@ -95,12 +95,34 @@ test('mounted panel merges only its own week, leaves the journal on original pic
   const pane=mountSwing(host,{ui:{openStockPreview:x=>{details=x.symbol}}},{openHoldings:()=>opened++})
   pane.load(report)
   assert.equal(get('export').disabled,true)
+  const pick=i=>get('cards').querySelectorAll('button')[i]
+  pick(1).click()
+  assert.equal(get('decide').disabled,true)
   pane.lead('2026-12-04',lead)
   assert.equal(slot(),null)
   await Promise.resolve()
   pane.lead(day,lead)
   assert.equal(slot().options.length,3)
+  get('decide').click()
+  assert.equal(slot().value,b)
+  assert.equal(host.querySelector('[data-wdj-panel]').open,true)
+  assert.equal(host.querySelector('[data-wdj-export]').disabled,true)
+  const reason=host.querySelector('[data-wdj-why]')
+  reason.value='手动选择的理由'
+  reason.dispatchEvent(new dom.window.Event('input'))
+  pick(0).click()
+  get('decide').click()
+  assert.equal(slot().value,a)
+  assert.equal(reason.value,'')
+  pick(1).click()
+  get('decide').click()
+  assert.equal(reason.value,'手动选择的理由')
+  get('close').dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+  assert.equal(get('evidence').hidden,true)
+  assert.equal(pick(1).getAttribute('aria-expanded'),'false')
+  pick(2).click()
   get('order="cap_picks"').click()
+  assert.equal(get('evidence').hidden,true)
   assert.equal(get('cards').querySelector('button').dataset.swStock,c)
   assert.match(slot().options[0].textContent,/迈瑞医疗/)
   get('route="lead"').click()
@@ -109,6 +131,7 @@ test('mounted panel merges only its own week, leaves the journal on original pic
   get('query').dispatchEvent(new dom.window.Event('input'))
   assert.equal(get('results').querySelectorAll('button').length,1)
   get('results').querySelector('button').click()
+  assert.equal(get('decide'),null)
   get('chart').click()
   assert.equal(details,d)
   get('book').click()
@@ -136,4 +159,72 @@ test('entry check leaves the research list intact and applies the gain cap only 
   assert.match(check('up',.5),/空位/)
   assert.match(check('up',.501),/跳过/)
   assert.match(check('up',.12,null),/暂停新增/)
+})
+
+test('index chart only plots complete, ordered public weeks matching the current close',()=>{
+  const weekly=Array.from({length:24},(_,i)=>[
+    new Date(Date.parse(day)-(23-i)*7*86400000).toISOString().slice(0,10),market.close])
+  const html=swingMarket({...market,weekly})
+  assert.match(html,/近 24 周收盘/)
+  assert.doesNotMatch(html,/NaN|Infinity/)
+  for(const bad of [weekly.slice(1),[...weekly].reverse(),weekly.map((v,i)=>i===4?[day,0]:v),
+    [...weekly.slice(0,-1),[day,1]],[...weekly.slice(0,-1),['2026-12-18',market.close]]]){
+    assert.doesNotMatch(swingMarket({...market,weekly:bad}),/<svg/)
+  }
+  assert.doesNotMatch(JSON.stringify(swingTask({...model,market:{...market,weekly}})),/weekly":/)
+})
+
+test('eight independent slots, switching by keyboard, prior follow-ups and private decisions',async t=>{
+  const {createRequire}=await import('node:module')
+  const fromHost=createRequire(new URL('../../frontend/package.json',import.meta.url))
+  try{fromHost.resolve('jsdom')}catch{return t.skip('DOM test needs the frontend dev dependencies')}
+  const {JSDOM}=fromHost('jsdom')
+  const extras=await readFile(new URL('decisions.js',import.meta.url),'utf8')
+  const {mountSwing}=await import('data:text/javascript;base64,'+Buffer.from(source+'\n'+extras+'\nexport {mountSwing}').toString('base64'))
+  const dom=new JSDOM('<main></main>')
+  t.after(()=>dom.window.close())
+  dom.window.HTMLElement.prototype.scrollIntoView=()=>{}
+  const host=dom.window.document.querySelector('main')
+  const query=s=>host.querySelector(s)
+  const focus=Array.from({length:8},(_,i)=>'60000'+i+'.SH')
+  const prior='300787.SZ'
+  const syms=[...focus,prior]
+  const extended={day,stocks:syms.map(symbol=>({symbol,close:13.36,name:symbol===prior?'海能实业':symbol})),
+    swing:{...swing,picks:focus.slice(0,3),cap_picks:focus.slice(-3),focus_picks:focus,
+      candidates:focus.map((symbol,i)=>({...trend,symbol,trend_rank:i+1})),
+      tracking:syms.map(symbol=>({symbol,
+        entries:[{day:symbol===prior?'2026-11-27':day,close:symbol===prior?11.68:13.36,h4:11.66}],
+        path:Array.from({length:26},(_,i)=>({
+          day:new Date(Date.parse(day)-(25-i)*604800000).toISOString().slice(0,10),
+          close:i===25?13.36:i===24?12.2:i===23?11.68:i===15?null:10,
+          ma10:11,events:i===25?(symbol===prior?['strong','breakout']:['entry']):[]
+        }))}))}}
+  const m=swingModel(extended)
+  assert.deepEqual(swingTask(m).focus_picks,focus)
+  assert.deepEqual(swingTask(m).picks,focus.slice(0,3))
+  assert.equal(swingJournal(m).picks.length,8)
+  assert.equal(swingModel({...extended,swing:{...extended.swing,focus_picks:syms}}),null)
+  const pane=mountSwing(host,{},{})
+  pane.load(extended)
+  pane.lead(day,null)
+  const picks=host.querySelectorAll('.sw-pick')
+  assert.equal(picks.length,8)
+  assert.equal(picks[0].getAttribute('aria-expanded'),'true')
+  picks[0].dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}))
+  assert.equal(picks[7].getAttribute('aria-expanded'),'true')
+  query('[data-sw-decide]').click()
+  assert.equal(query('[data-wdj-slot]').value,focus[7])
+  query('.sw-highlights button').click()
+  assert.match(query('[data-sw-evidence]').textContent,/海能实业/)
+  assert.match(query('.sw-reading').textContent,/持续走强.*14.4%/)
+  assert.equal(query('[data-sw-decide]'),null)
+  assert.doesNotMatch(query('.sw-visual').innerHTML,/NaN|Infinity/)
+  query('[data-sw-track-state]').value='weak'
+  query('[data-sw-track-state]').dispatchEvent(new dom.window.Event('change'))
+  assert.equal(query('[data-sw-no-track]').hidden,false)
+  query('[data-sw-return]').click()
+  assert.equal(query('.sw-pick').getAttribute('aria-expanded'),'true')
+  pane.dispose()
+  extended.swing.tracking[0].path.at(-1).day='2026-12-18'
+  assert.equal(swingModel(extended).tracks.has(focus[0]),false)
 })

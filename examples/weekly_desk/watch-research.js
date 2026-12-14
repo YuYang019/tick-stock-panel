@@ -174,7 +174,7 @@ function mountResearchList(el,ctx,getSnapshot,research) {
       active=undefined
       latest=null
       asof.textContent=''
-      list.innerHTML='<small>在「行业与标的」收录事件，即可对照首次触发和最新周线。</small>'
+      list.innerHTML='<small>在「行业变化」收录事件，即可对照首次触发和最新周线。</small>'
       return
     }
     list.innerHTML=entries.map(e=>{

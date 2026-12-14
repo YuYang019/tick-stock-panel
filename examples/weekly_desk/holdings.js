@@ -99,6 +99,10 @@ function mountHoldings(el, ctx, tools) {
       .wd-line .wd-checks {grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; text-align:left}
       .wd-line > div {min-width:0}
       .wd-strip {height:6px; background:var(--line); border-radius:5px; margin:6px 0 0; overflow:hidden}
+      .wd-scenarios{display:grid;gap:6px;margin:10px 0}
+      .wd-scenarios>div{display:grid;grid-template-columns:50px 1fr minmax(118px,auto);align-items:center;gap:10px;font-size:13px;text-align:right;color:var(--muted)}
+      .wd-scenarios>div.on{color:var(--caution);font-weight:600}
+      .wd-scenarios .wd-strip{margin:0}.wd-scenarios .on i{background:var(--caution)}
       .wd-strip i {display:block; height:100%; background:var(--brand)}
       .wd-book .row {border:none; padding:4px 0}
       .wd-book .wd-sector {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 24px}
@@ -309,6 +313,8 @@ function mountHoldings(el, ctx, tools) {
         <div class="bar note"><label>若转弱持仓同时再跌 <select data-shock aria-label="转弱持仓跌幅">
           ${[5,10,20].map(x=>`<option value="${x}" ${x===shock?'selected':''}>${x}%</option>`).join('')}
         </select></label><b data-impact></b></div>
+        ${weakValue>0?`<div class="wd-scenarios" aria-label="转弱持仓压力测试 · 估计减少金额">${[5,10,20].map(n=>`<div data-scenario="${n}"><span>跌 ${n}%</span>
+          <div class="wd-strip"><i style="width:${n*5}%"></i></div><span>−${amount(weakValue*n/100)} 元</span></div>`).join('')}</div>`:''}
         <small>转弱指周收低于十周线或三十周线，或近四周加速后周收低于五周线。每只只计一次，其他资产价格不变。情景估算不代表预测。</small>
       </div>
       <div class="card">
@@ -321,6 +327,7 @@ function mountHoldings(el, ctx, tools) {
         <small>浮盈按估值与持有成本计算，批次成本按股数加权。退出复核按需读取行情，不计入上方压力测试。</small>
       </div>`
     const impact=()=>{
+      for(const bar of review.querySelectorAll('[data-scenario]'))bar.classList.toggle('on',Number(bar.dataset.scenario)===shock)
       const loss=weakValue*shock/100
       $('[data-impact]').textContent=weak.length ? `估计减少 ${amount(loss)} 元，约占${basis} ${share(weight(loss))}` : '暂无可估值的转弱持仓'
     }

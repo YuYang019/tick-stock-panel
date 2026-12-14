@@ -108,8 +108,28 @@ export default {
 | `ctx.format` | 数值/日期格式化工具集 |
 | `ctx.ui?.openStockPreview(options)` | 打开宿主个股详情，复用日K、分时、自选、监控等原有操作 |
 | `ctx.ui?.closeStockPreview()` | 关闭公共个股详情弹窗 |
+| `ctx.ui?.mountStockChart(target, options)` | 页面路由内嵌宿主行情图。需检测当前宿主是否提供此方法 |
 
 **禁止** import 宿主内部模块（`@/lib/...` 等别名在产物构建中不可解析）；数据请求一律经 `ctx.api`，不得自行拼后端 URL 绕过封装。
+
+### 在页面中嵌入行情图
+
+使用页面路由 `mount(el, ctx)` 收到的局部 `ctx`。全局对象和插槽不提供此方法。创建空容器并让宿主管理其子树。大图需要宿主样式，使用普通 DOM，或将它作为命名插槽投影到 Shadow DOM 中。
+
+```ts
+const chart = ctx.ui?.mountStockChart?.(target, {
+  mode: 'detail', symbol: '603939.SH', period: 'weekly', visibleBars: 52,
+  asOf: '2026-12-11', marker: {date: '2026-12-11', label: '入选'}, level: 27.07,
+})
+// 替换整组参数，保留用户已切换的周期
+chart?.update({mode: 'detail', symbol: '300760.SZ', asOf: '2026-12-11', period: 'weekly'})
+// 移除容器或离开路由时调用
+chart?.unmount()
+```
+
+- `detail` 共用宿主行情查询、指标库和主图设置。日、周、月分别为 `daily`、`weekly`、`monthly`，默认周线。图表和指标以 `asOf` 当天为上限。`expectedClose` 可核对截止日收盘价。
+- `mini` 接收按时间升序的 `rows`，包含日期、开高低收、可选成交量及 `ma10`。停牌或缺失用 `null` 占位。`compact` 关闭悬停提示，`labelLevel` 标注原突破位。容器需具有相对定位和明确尺寸。
+- 没有嵌入能力时可用 `openStockPreview` 打开当前行情，不能用当前行情代替历史数据。
 
 ### 调用个股详情
 

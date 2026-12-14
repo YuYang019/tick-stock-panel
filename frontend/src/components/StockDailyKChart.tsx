@@ -10,6 +10,7 @@ import {
   layoutIndicatorIds,
   loadChartLayout,
   saveChartLayout,
+  subscribeChartLayout,
   toggleMainOutput,
   toggleSub,
   visibleOutputs,
@@ -75,6 +76,9 @@ const COMPACT_VOLUME_COMPARE: VolumeCompareConfig = { enabled: false, days: 1 }
 interface Props {
   alignedLayout?: boolean
   customIndicators?: boolean
+  /** Include the indicator toolbar and subplots in the height budget for embedded panels. */
+  fitHeight?: boolean
+  rightOffsetPixels?: number
   symbol: string
   timeframe?: KlinePeriod
   renderer?: ChartRenderer
@@ -325,6 +329,8 @@ export function StockDailyKChart({
   showMarkerToggle = true,
   showMA = true,
   customIndicators = false,
+  fitHeight = false,
+  rightOffsetPixels,
   showInfoBar = true,
   visibleBars,
   linkedPrice,
@@ -346,13 +352,10 @@ export function StockDailyKChart({
 }: Props) {
   // 指标布局全局持久化 (localStorage): 下次打开任意个股仍按上次的主图/副图选择展示
   const [layout, setLayout] = useState<ChartLayout>(() => loadChartLayout(SUB_KEYS))
+  useEffect(() => subscribeChartLayout(setLayout), [])
   const updateLayout = useCallback((fn: (prev: ChartLayout) => ChartLayout) => {
-    setLayout(prev => {
-      const next = fn(prev)
-      saveChartLayout(next)
-      return next
-    })
-  }, [])
+    saveChartLayout(fn(layout))
+  }, [layout])
   const maLines = useMemo(
     () => visibleOutputs(layout, 'ma') as MaKey[],
     [layout],
@@ -523,7 +526,8 @@ export function StockDailyKChart({
   )
   const activeSubDefs = resolveSubChartDefs(activeIndicators, subPlaceholders)
   const subExtraH = activeSubDefs.length > 0 ? subChartsTotalHeight(activeSubDefs) + 14 : 0
-  const chartHeight = renderer === 'lightweight' ? dailyChartHeight(height, activeSubDefs.length) : height + subExtraH
+  const chartHeight = customChart && fitHeight ? height
+    : renderer === 'lightweight' ? dailyChartHeight(height, activeSubDefs.length) : height + subExtraH
   const Chart = customChart ? CustomDaily : renderer === 'lightweight' ? LightweightDaily : EChartsCandlestick
   const loadingState = externalRows ? !!externalState?.isLoading : kline.isLoading
   const errorState = externalRows ? !!externalState?.isError : kline.isError
@@ -698,16 +702,18 @@ export function StockDailyKChart({
           deriveMovingAverages={isSidePanel && !customChart}
           {...(customChart
             ? {
+                fitHeight, rightOffsetPixels,
                 indicatorRows: rawRows,
                 indicatorRevision: dataRevision,
                 periodLabel: toolbarTitle,
               }
-            : { activeIndicators, showMA, volumeCompare: isSidePanel ? COMPACT_VOLUME_COMPARE : volumeCompare })}
+            : { activeIndicators, volumeCompare: isSidePanel ? COMPACT_VOLUME_COMPARE : volumeCompare })}
           markers={visibleMarkers}
           strategyDate={mappedStrategyDate}
           ranges={ranges}
           priceLines={priceLines}
           height={chartHeight - (renderer === 'lightweight' ? CHART_LAYOUT.toolbar : 22)}
+          showMA={showMA}
           maLines={maLines}
           showInfoBar={showInfoBar}
           invertPriceScale={invertPriceScale}

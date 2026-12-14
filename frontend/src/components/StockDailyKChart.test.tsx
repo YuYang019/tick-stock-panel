@@ -90,6 +90,28 @@ it('moves volume comparison controls out of the custom daily toolbar while prese
   expect((host.querySelector('[aria-label="量能对比周期"]') as HTMLSelectElement).value).toBe('7')
 })
 
+it('shares the main MA selection across the stock preview, its week panel and subsequent symbols', async () => {
+  await act(async () => root.render(<>
+    <StockDailyKChart symbol="605365.SH" renderer="lightweight" customIndicators />
+    <StockDailyKChart symbol="605365.SH" renderer="lightweight" isSidePanel timeframe="1w" />
+  </>))
+  const menu = host.querySelector<HTMLButtonElement>('[title="选择主图叠加指标"]')!
+  await act(async () => menu.click())
+  const option = (text: string) => [...host.querySelectorAll('label')].find(label => label.textContent === text)!
+  await act(async () => option('MA20').click())
+  await act(async () => option('MA30').click())
+  expect(host.querySelectorAll('output')).toHaveLength(2)
+  for (const out of host.querySelectorAll('output')) {
+    expect(JSON.parse(out.textContent!)).toMatchObject({ showMA: true, maLines: ['ma5', 'ma10', 'ma60', 'ma30'] })
+  }
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  await render({ symbol: '600000.SH', customIndicators: true, timeframe: '1w' })
+  expect(props().maLines).toEqual(['ma5', 'ma10', 'ma60', 'ma30'])
+  await render({ customIndicators: true, showMA: false })
+  expect(props().showMA).toBe(false)
+})
+
 it('identifies limit events from existing signals, prioritizing a limit-down close over a broken limit-up', async () => {
   await render({ markers: [{ date: '2026-11-05', kind: 'buy', label: '策略买点' }] })
   expect((host.querySelector('[aria-label="异动显示方式"]') as HTMLSelectElement).value).toBe('label')

@@ -218,7 +218,7 @@ def _extreme(field):
     )
 
 
-def price_arrays(weeks, pool, *, include_amount=False, include_low=False):
+def price_arrays(weeks, pool, *, include_amount=False, include_low=False, barrier=False):
     # Use the actual last session of holiday-shortened weeks. Do not forward-fill.
     ends = [w[-1][0] for w in weeks]
     paths = [p for w in weeks for _, p in w]
@@ -231,6 +231,9 @@ def price_arrays(weeks, pool, *, include_amount=False, include_low=False):
         # incomplete high as a known barrier in the evidence panel.
         fields.extend(["low", "phase_high"])
         totals.extend([_extreme("low"), _extreme("high").alias("phase_high")])
+    elif barrier:
+        fields.append("phase_high")
+        totals.append(_extreme("high").alias("phase_high"))
     if include_amount:
         # Older partitions can lack turnover. A partial sum is not a weekly total.
         fields.append("amount")

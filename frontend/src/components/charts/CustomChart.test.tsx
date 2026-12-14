@@ -64,6 +64,68 @@ it('does no formula evaluation when the current view has no enabled indicators',
   expect(host.textContent).toContain('选择指标或新建公式')
 })
 
+function presetMA() {
+  const ma = { ...newChartIndicator(), id: 'builtin_ma', name: 'MA' }
+  ma.outputs = [5, 10, 20, 60].map(n => ({ ...ma.outputs[0], key: `MA${n}`, label: `MA${n}`, formula: `MA(C,${n})` }))
+  return ma
+}
+
+it('warms up all menu periods in one program and only filters the built-in MA readouts and lines on toggle', async () => {
+  const ma = presetMA()
+  const custom = { ...newChartIndicator(), id: 'user_ma', name: '独立公式', outputs: [ma.outputs[0]] }
+  library.definitions = [ma, custom]
+  library.views.daily = [ma, custom].map(({ id }) => ({ id, parameters: {} }))
+  const draw = async (maLines: ('ma5' | 'ma20' | 'ma30' | 'ma120')[]) =>
+    act(async () => root.render(<QueryClientProvider client={client}>
+      <CustomDaily symbol="600000.SH" data={rows} indicatorRows={rows} showMA maLines={maLines} />
+    </QueryClientProvider>))
+  const keys = (id: string) => props().customIndicatorValues.results.find((r: any) => r.id === id)?.outputs.map((o: any) => o.key)
+  await draw(['ma20', 'ma30', 'ma120'])
+  await settle(() => expect(props().customIndicatorValues?.results).toHaveLength(2))
+  expect(keys('builtin_ma')).toEqual(['MA20', 'MA30', 'MA120'])
+  expect(keys('user_ma')).toEqual(['MA5'])
+  expect(props().showMA).toBe(false)
+  const request: IndicatorEvaluationRequest = calls.evaluate.mock.calls[0][0]
+  expect(request.definitions[0].outputs.map(o => o.formula)).toEqual([5, 10, 20, 30, 60, 120].map(n => `MA(C,${n})`))
+  expect(request.definitions[0].outputs[2]).toEqual(ma.outputs[2])
+  expect(library.definitions[0].outputs).toHaveLength(4)
+  await draw([])
+  expect(keys('builtin_ma')).toEqual([])
+  expect(keys('user_ma')).toEqual(['MA5'])
+  await draw(['ma5'])
+  expect(keys('builtin_ma')).toEqual(['MA5'])
+  expect(calls.evaluate).toHaveBeenCalledTimes(1)
+  expect(calls.save).not.toHaveBeenCalled()
+})
+
+it('keeps the MA group switch authoritative for extra periods and explains how to restore them', async () => {
+  const ma = presetMA()
+  library.definitions = [ma]
+  library.views.daily = [{ id: ma.id, parameters: {}, visible: false }]
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <CustomDaily symbol="600000.SH" data={rows} indicatorRows={rows} showMA maLines={['ma120']} />
+  </QueryClientProvider>))
+  await settle(() => expect(host.textContent).toContain('均线已隐藏'))
+  expect(props().showMA).toBe(false)
+  expect(calls.evaluate).not.toHaveBeenCalled()
+  await act(async () => host.querySelector<HTMLButtonElement>('[title="显示MA"]')!.click())
+  await settle(() => expect(props().customIndicatorValues?.results[0]?.outputs.map((o: any) => o.key)).toEqual(['MA120']))
+  expect(host.textContent).not.toContain('均线已隐藏')
+})
+
+it('keeps an edited MA program independent from the standard menu', async () => {
+  const ma = presetMA()
+  ma.outputs[0].formula = 'EMA(C,5)'
+  library.definitions = [ma]
+  library.views.daily = [{ id: ma.id, parameters: {} }]
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <CustomDaily symbol="600000.SH" data={rows} indicatorRows={rows} showMA maLines={['ma120']} />
+  </QueryClientProvider>))
+  await settle(() => expect(props().customIndicatorValues?.results[0]?.outputs).toHaveLength(4))
+  expect(calls.evaluate.mock.calls[0][0].definitions[0]).toEqual(ma)
+  expect(props().showMA).toBe(false)
+})
+
 it('shares one library query and binds independent daily/minute parameters', async () => {
   const d = newChartIndicator()
   library.definitions = [d]
