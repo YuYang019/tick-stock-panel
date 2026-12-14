@@ -1,4 +1,4 @@
-"""Keep the watch board and the four-week review on different clocks."""
+"""Freeze each watch list before following its original constituents."""
 
 from statistics import median
 
@@ -9,7 +9,8 @@ from . import rotation
 
 HORIZON = 4
 QUARTER = 13
-WINDOW = rotation.WINDOW + QUARTER
+MATURE = HORIZON + QUARTER
+WINDOW = rotation.WINDOW + MATURE
 METHODS = ("strength", "both", "divergence", "rotation")
 
 
@@ -20,6 +21,7 @@ def _top(board, method):
 
 
 def _score(symbols, days, quotes, gap):
+    """Legacy values span the entire review period, even at 13 or 17 weeks."""
     base = quotes[3]
 
     def relative(mark):
@@ -54,6 +56,10 @@ def observe(frames, marks, benchmark=None):
     board["stocks"] = stock_board(frames, marks, benchmark)
     board["review"] = follow(frames, marks, benchmark, HORIZON)
     board["quarter"] = follow(frames, marks, benchmark, QUARTER)
+    if "phase_v1" in frames[-1].columns:
+        for key, age in (("prior", 1), ("second", 2), ("third", 3)):
+            board[key] = follow(frames, marks, benchmark, age)
+        board["mature"] = follow(frames, marks, benchmark, MATURE)
     return board
 
 
@@ -89,6 +95,9 @@ def follow(frames, marks, benchmark, horizon):
     if stocks is not None:
         for item in stocks["items"]:
             item.update(score([item["symbol"]], marks[-horizon - 4 :], item["gap"]))
+        if "comparison_v1" in stocks:
+            _track(stocks["items"], frames, marks, horizon)
+            stocks["comparison_v1"] = _comparison(stocks["items"])
     review["stocks"] = stocks
     scores = {}
     for method in METHODS:
@@ -184,10 +193,210 @@ def stock_board(frames, marks, benchmark):
                 prior_share4=sum(x["share"] for x in industry[:4]) / 4,
             )
         )
-    return dict(
+        if "phase_v1" in frame.columns:
+            from .phase import unranked
+
+            phase = unranked(stock.get("phase_v1"))
+            run = (phase or {}).get("prior_runup")
+            items[-1].update(
+                rank=row["rank"],
+                phase_v1=phase,
+                skip_run=bool(run >= 1 - rotation.EPS)
+                if run is not None and np.isfinite(run)
+                else None,
+            )
+    result = dict(
         day=days[-1],
         rule="stock-lead-1",
         benchmark="000985",
         counts=counts,
         items=items,
+    )
+
+    if "phase_v1" in frame.columns:
+        result["comparison_v1"] = _comparison(items)
+    return result
+
+
+LINES = ("fixed_c4", "fixed_h4", "rolling_c4", "rolling_h4")
+
+
+def _valid(x):
+    return x is not None and np.isfinite(x) and x > 0
+
+
+def _at_quarter(steps, start, offset=0):
+    """The first future observation has offset 1, the original close offset 0."""
+    if len(steps) < offset + QUARTER:
+        return None, None, "pending"
+    end = steps[offset + QUARTER - 1]
+    if not _valid(start) or not _valid(end["close"]):
+        return None, end["day"], "unknown"
+    return end["close"] / start - 1, end["day"], "ready"
+
+
+def _next_test(bar, subsequent, line):
+    low, close = subsequent.get("week_low"), subsequent["close"]
+    v0, v1 = bar.get("week_volume"), subsequent.get("week_volume")
+    ratio = v1 / v0 if _valid(v0) and _valid(v1) else None
+    level = line * (1 + rotation.EPS)
+    return dict(
+        day=subsequent["day"],
+        breakout_week=bar["day"],
+        h4=line,
+        low=low,
+        close=close,
+        held=bool(low <= level < close) if _valid(low) and _valid(close) else None,
+        volume_ratio=ratio,
+        shrinking=bool(ratio < 1) if ratio is not None else None,
+    )
+
+
+def _barrier(steps, field, anchor, rolling=False):
+    """Only a completed week's close can confirm. Freeze its line for four more weeks."""
+    state = "pending" if len(steps) < HORIZON else "miss"
+    result = dict(
+        line=anchor,
+        state=state,
+        hit=None,
+        hit_close=None,
+        lost=None,
+        lost_close=None,
+        next_test=None,
+        return13=None,
+        return13_day=None,
+        return13_state=state,
+    )
+    for k, bar in enumerate(steps[:HORIZON]):
+        line = bar.get(field) if rolling else anchor
+        result["line"] = line if _valid(line) else None
+        if not _valid(line) or not _valid(bar["close"]):
+            result.update(state="unknown", return13_state="unknown")
+            break
+        if bar["close"] <= line * (1 + rotation.EPS):
+            continue
+        value, day, status = _at_quarter(steps, bar["close"], k + 1)
+        result.update(
+            hit=bar["day"],
+            hit_close=bar["close"],
+            state="crossed",
+            return13=value,
+            return13_day=day,
+            return13_state=status,
+        )
+        following = steps[k + 1 : k + 1 + HORIZON]
+        if field == "h4" and following:
+            result["next_test"] = _next_test(bar, following[0], line)
+        for later in following:
+            if not _valid(later["close"]):
+                result["state"] = "unknown"
+                break
+            if later["close"] <= line * (1 + rotation.EPS):
+                result.update(
+                    state="lost", lost=later["day"], lost_close=later["close"]
+                )
+                break
+        else:
+            if len(following) == HORIZON:
+                result["state"] = "held"
+        break
+    return result
+
+
+def _track(items, frames, marks, horizon):
+    """Join by original symbol, including quotes for stocks no longer in the pool."""
+    if not items:
+        return
+    names = [r["symbol"] for r in items]
+    columns = ("symbol", "week_high", "week_low", "week_volume", "c4", "h4")
+    history = []
+    for frame, quotes in zip(
+        frames[-horizon - 4 :], marks[-horizon - 4 :], strict=True
+    ):
+        selected = frame.select([f for f in columns if f in frame.columns]).filter(
+            pl.col("symbol").is_in(names)
+        )
+        index = {r["symbol"]: r for r in selected.iter_rows(named=True)}
+        history.append(
+            {
+                s: dict(index.get(s, {}), day=frame["day"][0], close=quotes.get(s))
+                for s in names
+            }
+        )
+    for item in items:
+        bars = [h[item["symbol"]] for h in history]
+        steps = bars[4:]
+        for k, bar in enumerate(steps[:HORIZON]):
+            # Rolling prices can still be known immediately after an ST status change.
+            for field, price in (("c4", "close"), ("h4", "week_high")):
+                if field not in bar:
+                    values = [x.get(price) for x in bars[k : k + 4]]
+                    bar[field] = max(values) if all(map(_valid, values)) else None
+        value, day, status = _at_quarter(steps, item["close"])
+        track = dict(
+            origin=bars[3]["day"],
+            age=horizon,
+            hit_window=HORIZON,
+            hit_through=steps[min(HORIZON, horizon) - 1]["day"],
+            as_of=steps[-1]["day"],
+            close=steps[-1]["close"],
+            origin_return13=value,
+            origin_return13_day=day,
+            origin_return13_state=status,
+        )
+        phase = item.get("phase_v1") or {}
+        for name in LINES:
+            mode, field = name.split("_")
+            anchor = phase.get(field, bars[3].get(field))
+            if field == "c4" and anchor is None:
+                anchor = item["high"]
+            track[name] = _barrier(steps, field, anchor, mode == "rolling")
+        item["track_v1"] = track
+
+
+def _stats(items):
+    moves = [r["move"] for r in items if r.get("move") is not None]
+    worst = [r["worst"] for r in items if r.get("worst") is not None]
+    pending = sum("move" not in r for r in items)
+    stats = dict(
+        n=len(items),
+        valid=len(moves),
+        missing=len(items) - len(moves) - pending,
+        pending=pending,
+        mean=sum(moves) / len(moves) if moves else None,
+        median=median(moves) if moves else None,
+        winners=sum(x > 0 for x in moves),
+        worst_valid=len(worst),
+        worst=sum(worst) / len(worst) if worst else None,
+    )
+    for name in LINES:
+        rows = [r["track_v1"][name] for r in items if "track_v1" in r]
+        hits = [r for r in rows if r["hit"]]
+        observed = [r["return13"] for r in hits if r["return13"] is not None]
+        stats[name] = dict(
+            hits=len(hits),
+            known=len(hits) + sum(r["state"] == "miss" for r in rows),
+            lost=sum(r["state"] == "lost" for r in hits),
+            held=sum(r["state"] == "held" for r in hits),
+            pending=len(items) - len(rows) + sum(r["state"] == "pending" for r in rows),
+            unknown=sum(r["state"] == "unknown" and not r["hit"] for r in rows),
+            return13_n=len(observed),
+            return13_mean=sum(observed) / len(observed) if observed else None,
+            return13_pending=sum(r["return13_state"] == "pending" for r in hits),
+            return13_missing=sum(r["return13_state"] == "unknown" for r in hits),
+        )
+    return stats
+
+
+def _comparison(items):
+    """Filtering is a second view. The original slots never refill."""
+    kept = [r for r in items if r["skip_run"] is not True]
+    full = _stats(items)
+    filtered = _stats(kept)
+    return dict(
+        all=full,
+        skip_run=filtered,
+        omitted=len(items) - len(kept),
+        unknown=sum(r["skip_run"] is None for r in items),
+        missed_winners=full["winners"] - filtered["winners"],
     )

@@ -12,10 +12,11 @@ function lineCard(r,title){
   const {first,next,last,outcome,current,key}=r
   const state={unknown:'数据不足',below:'本周线下',twice:'连续线下',back:'已收回',above:'线上或持平'}
   const status={none:'未见失守',pending:'等下一完整周',unknown:'次周缺数',twice:'次周仍在线下',back:'次周收回'}
-  const move=current==='unknown'?'—':pct(last.close/last[key]-1)
-  return `<div><small>${title} · 最新 ${money(last?.[key])}</small>
-    <b style="font-size:15px">${state[current]}　${move}</b>
-    <small>${first?'首破 '+esc(first.day)+' · ':''}${next?esc(next.day)+' ':''}${status[outcome]}</small></div>`
+  const evidence=b=>esc(b.day)+' · 周收 '+money(b.close)+' / 线 '+money(b[key])
+  return `<div><small>${title} · ${last?evidence(last):'观察期内暂无完整周'}</small>
+    <b style="font-size:15px">${state[current]}　${weeklyLineMove(last?.close,last?.[key])}</b>
+    ${first?'<small>首次失守 '+evidence(first)+'</small>':''}
+    <small>${!first && current==='unknown'?'无法核对':status[outcome]}${next?' '+evidence(next):''}</small></div>`
 }
 // The request contains public market identifiers only. Lot dates stay in this view.
 function riskWindow(history, start) {
@@ -50,11 +51,14 @@ function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf}) {
     const from=h.weeks[26]?.day||h.sessions[0]
     const known=buyDate && buyDate>=from && buyDate<=h.last
     const value=known?buyDate:h.weeks.at(-26)?.day||from
+    const lastWeek=h.weeks.at(-1)
+    const phase=lastWeek?.day===h.week && weeklyPublicPhase(h.phase_v1,h.week,lastWeek?.close)
     el.innerHTML=`<div class="card" style="background:var(--wash);margin:6px 0 14px;overflow-wrap:anywhere">
       <div class="head"><h3>${esc(name||symbol)} · 退出复核</h3><label>观察起点 <input data-risk-date aria-label="观察起点" type="date" min="${esc(from)}" max="${esc(h.last)}" value="${esc(value)}"></label></div>
       <small>周线截至 ${esc(h.week)} · 日收截至 ${esc(h.last)} · 前复权，含起点前一交易日的周末加速信号</small>
       <div data-risk-body role="status"></div>
-      <details><summary>触发规则与限制</summary><small>加速要求周收创前 26 周新高，26 周涨幅至少 30%，4 周至少 25%，且复合周涨速高于此前 8 周。首次加速开启观察，之后创日收新高就上调峰值。日收回撤达到 20% 时提示复核，同日确认破位时以周线为先。重回观察需在此前 13 周出现过连续破位，现重新收于十周线和上行的三十周线上，并超过前四周最高周收。图形事件不代表实际成交，未核实是否卖出或回补。</small></details>
+      ${phase?'<h3 style="margin-top:12px">最新完整周 · 公开形态</h3>'+phaseSummary(phase)+phaseDetail(phase):''}
+      <details><summary>触发规则与限制</summary><small>加速要求周收创前 26 周新高，26 周涨幅至少 30%，4 周至少 25%，且复合周涨速高于此前 8 周。首次加速开启观察，之后创日收新高就上调峰值。日收回撤达到 20% 时提示复核，同日确认破位时以周线为先。“破位后收复 · 观察”要求此前 13 周出现过连续两周低于十周线的确认，现收于十周线和上行的三十周线上，并超过前四周最高周收。公开形态不代表本人已卖出或回补。</small></details>
       </div>`
     const input=el.querySelector('[data-risk-date]')
     const body=el.querySelector('[data-risk-body]')
@@ -67,15 +71,15 @@ function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf}) {
       const note=known && start===buyDate?'按最早登记批次复核':buyDate&&start===value&&!known?'批次日超出窗口，按近 26 周复核':'按所选日期复核，非持仓盈亏'
       const g=hot?.guard
       const prior=hot&&(!confirmation||hot.day<confirmation.day)
-      const state=confirmation?'曾连续两周破十周线':hit?'回撤曾触发':weak?'曾跌破十周线':hot?'曾进入加速观察':'未见十周破位或加速'
+      const state=confirmation?'曾连续两周破十周线':hit?'回撤曾触发':weak?'曾跌破十周线':v.cycle.first?'曾跌破二十四周线':hot?'曾进入加速观察':!v.trend.last?'观察期内暂无完整周':'未见十周破位或加速'
       const point=(label,val,detail)=>`<div><small>${label}</small><b style="font-size:15px">${esc(val||'—')}</b><small>${esc(detail)}</small></div>`
-      body.innerHTML=`<p><span class="tag ${confirmation||hit?'risk':hot?'hot':'soft'}">${state}</span>　${note}</p>
+      body.innerHTML=`<p><span class="tag ${confirmation||hit?'risk':weak||v.cycle.first||hot?'hot':'soft'}">${state}</span>　${note}</p>
         ${warm||!h.verified?'<small class="note">部分历史或交易日历不完整，以下仅列可核对的事件，空白不代表没有风险。</small>':''}
         <div class="metrics" style="grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))">
         ${lineCard(v.trend,'趋势 · 十周线')}
         ${lineCard(v.cycle,'周期反转 · 二十四周线')}
         </div>
-        <small>按观察期内首次周收失守看紧接的一周，收平也计收回。收回后仍要复核下行风险，不自动解除提醒。下列历史事件沿用十周线口径。</small>
+        <small>从周收算到本周均线的涨跌幅。首次失守后核对紧接的一周，收平也计收回。收回不取消此前的风险记录。下列历史事件沿用十周线口径。</small>
         <div class="metrics">
         ${point('首次周收破十周线',weak?.day,weak?'周收 '+money(weak.close)+' / 线 '+money(weak.ma10):'观察期内')}
         ${point('首次连续两周线下',confirmation?.day,confirmation?'周收 '+money(confirmation.close)+' / 线 '+money(confirmation.ma10):'按每周各自均线')}
@@ -83,7 +87,7 @@ function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf}) {
         ${point('先于连续破位的回撤提醒',hit?g.trigger:null,'按日收盘回撤 20%')}
         </div>
         ${g?`<small>假设继续持有，首次加速以来最高日收 ${money(g.peak)}（${esc(g.high)}），最新 ${money(h.price)}，距高点 ${g.drawdown==null?'—':pct(g.drawdown)}。</small>`:''}
-        ${setup?`<p><span class="tag up">重回观察</span>　${esc(setup.day)} 首次满足，需独立复核。</p>`:''}`
+        ${setup?`<p><span class="tag soft">破位后收复 · 观察</span>　${esc(setup.day)} 首次满足。仅记录公开形态，仍需复核此前的破位。</p>`:''}`
     }
     input.onchange=render
     render()

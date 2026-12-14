@@ -3,11 +3,99 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-const sources = await Promise.all(['weekly_desk', 'discovery'].map(
+const sources = await Promise.all(['weekly_desk', 'phase', 'discovery'].map(
   name => readFile(new URL('./' + name + '.js', import.meta.url), 'utf8')
 ))
-const code = sources.join('\n') + '\nexport {industries, weeks, reviewRows}'
-const { industries, weeks, reviewRows } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+const code = sources.join('\n') + '\nexport {industries, weeks, reviewRows, weeklyLineMove, watchPhases, detail}'
+const { industries, weeks, reviewRows, weeklyLineMove, watchPhases, detail } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+
+test('distance measures the actual move from the closing price, with no fictional line on missing data',()=>{
+  assert.equal(weeklyLineMove(100,80),'下跌20.00% 到线')
+  assert.equal(weeklyLineMove(100,120),'上涨20.00% 到线')
+  assert.equal(weeklyLineMove(100,100.00000000001),'周收在线上')
+  assert.equal(weeklyLineMove(100,99.999),'下跌不足 0.01% 到线')
+  for (const x of [undefined,null,NaN,0,-1]){
+    assert.equal(weeklyLineMove(x,100),'—')
+    assert.equal(weeklyLineMove(100,x),'—')
+  }
+})
+
+test('watchlist only joins completed quotes to the same date and adjustment, sending a date alone',async()=>{
+  const day='2026-09-18', prior='2026-09-11'
+  const rows=['A','B','C','D','E'].map(symbol=>({
+    symbol,a:Array(36).fill({date:symbol==='D'?prior:day,c:41.52})
+  }))
+  const stock=(symbol,date,close)=>({symbol,phase_v1:{day:date,close,privateField:42}})
+  const stocks=[stock('A',day,41.52),stock('B',prior,41.52),stock('C',day,40),stock('D',day,41.52),{symbol:'E'}]
+  const calls=[]
+  const result=await watchPhases(async(...args)=>{calls.push(args);return {day,stocks}},day,rows)
+  assert.deepEqual(calls,[[day]])
+  assert.deepEqual([...result.keys()],['A'])
+  assert.equal(result.get('A').privateField,undefined)
+  assert.equal((await watchPhases(async()=>({day,stocks}),prior,rows)).size,0)
+  assert.equal((await watchPhases(undefined,day,rows)).size,0)
+})
+
+test('standalone review keeps the original restart rule and does not depend on the phase module',async()=>{
+  const standalone=sources[0]+'\nexport {weeks,detail,watchPhases}'
+  const single=await import('data:text/javascript;base64,'+Buffer.from(standalone).toString('base64'))
+  const rows=Array.from({length:40},(_,i)=>({
+    date:new Date(Date.UTC(2025,0,3+7*i)).toISOString().slice(0,10),
+    close:i===38?90:i===39?112:100+i/4,volume:100
+  }))
+  const day=rows.at(-1).date,a=single.weeks(rows,day)
+  const r={a,symbol:'A'}
+  assert.equal(a.at(-1).state,'收复四周收盘高点')
+  assert.equal(single.detail(r,true),detail(r,true))
+  assert.doesNotMatch(single.detail(r,true),/再次突破|重回观察|wd-phase|watch-phase/)
+  assert.equal((await single.watchPhases(()=>assert.fail('unexpected request'),day,[r])).size,0)
+})
+
+test('watchlist remains usable while public data loads, fails, arrives late or arrives after unmount',async()=>{
+  const script=code+'\nlet document; export function openWatch(doc,ctx,tools){document=doc; return mount({append(){}},ctx,tools)}'
+  const {openWatch}=await import('data:text/javascript;base64,'+Buffer.from(script).toString('base64'))
+  const nodes=new Map()
+  function node(id) {
+    if (!nodes.has(id)) nodes.set(id,{value:'',options:[],replaceChildren(){},classList:{toggle(){}}})
+    return nodes.get(id)
+  }
+  const root={querySelector:node,getElementById:node}
+  const doc={createElement:()=>({attachShadow:()=>root,remove(){}})}
+  Object.defineProperty(node('panel'),'innerHTML',{
+    set(text){this.markup=text;node('watch-phase').innerHTML=''}
+  })
+  const rows=Array.from({length:40},(_,i)=>({
+    date:new Date(Date.UTC(2024,0,5+7*i)).toISOString().slice(0,10),close:10,volume:1
+  }))
+  const api={
+    watchlistList:async()=>({symbols:[{symbol:'A',name:'样本'}]}),
+    klineDailyBatch:async()=>({data:{A:rows}})
+  }
+  const queue=[]
+  const getSnapshot=()=>new Promise((resolve,reject)=>queue.push({resolve,reject}))
+  const tick=()=>new Promise(resolve=>setImmediate(resolve))
+  const unmount=openWatch(doc,{api},{getSnapshot})
+  await tick()
+  assert.match(node('panel').markup,/样本/)
+  assert.equal(node('watch-phase').innerHTML,'')
+  const day=rows.at(-1).date
+  const snapshot={day,stocks:[{symbol:'A',phase_v1:{day,close:10}}]}
+  await node('refresh').onclick()
+  queue[1].reject(new Error('offline'))
+  queue[0].resolve(snapshot)
+  await tick()
+  assert.match(node('panel').markup,/样本/)
+  assert.equal(node('watch-phase').innerHTML,'')
+  await node('refresh').onclick()
+  queue[2].resolve(snapshot)
+  await tick()
+  assert.match(node('watch-phase').innerHTML,/wd-phase-detail/)
+  await node('refresh').onclick()
+  unmount()
+  queue[3].resolve(snapshot)
+  await tick()
+  assert.equal(node('watch-phase').innerHTML,'')
+})
 
 test('concentration uses all members, including missing prices, but never unclassified stocks', () => {
   const stocks = Array.from({length: 12}, (_, i) => ({

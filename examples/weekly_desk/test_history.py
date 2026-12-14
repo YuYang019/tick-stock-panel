@@ -222,3 +222,57 @@ def test_changes_rejects_mid_scan_update(market, monkeypatch):
         changes.read(market, CUT)
     assert error.value.status_code == 409
     assert not (market / "research/weekly-desk").exists()
+
+
+def test_optional_evidence_preserves_legacy_table_and_handles_partial_high(
+    market, monkeypatch
+):
+    # Holiday week, low missing throughout, missing high on one of its two days.
+    prior = LAST - timedelta(days=1)
+    path = market / "kline_daily_enriched" / f"date={prior}" / "part.parquet"
+    pl.read_parquet(path).drop("high").write_parquet(path)
+    monkeypatch.setenv("WEEKLY_DESK_PHASE", "0")
+    old = json.loads(extension.snapshot(market, CUT))
+    assert "phase_v1" not in old
+    assert "phase_v1" not in history.frames(market, CUT)[-1].columns
+    monkeypatch.setenv("WEEKLY_DESK_PHASE", "1")
+    current = json.loads(extension.snapshot(market, CUT))
+    table = current.pop("phase_v1")
+    assert current == old
+    rows = [dict(zip(table["columns"], r, strict=True)) for r in table["rows"]]
+    assert [r["symbol"] for r in rows] == list("ABCDE")
+    assert rows[0]["day"] == LAST.isoformat()
+    assert rows[0]["week_high"] is rows[0]["week_low"] is None
+    assert rows[0]["h4_state"] is None and rows[0]["c4"] == 62
+    assert rows[3]["close"] is None
+    latest = history.frames(market, CUT)[-1]
+    assert latest["phase_v1"][0] == {k: v for k, v in rows[0].items() if k != "symbol"}
+
+
+def test_cycle_freezes_deduped_members_and_counts_only_complete_paths():
+    from examples.weekly_desk.backend.changes import _cycle_cohort
+
+    def phase(high):
+        return dict(sigma13=0.2, ranks={"reclaim": {"high_vol": high}})
+
+    frame = pl.DataFrame(
+        dict(
+            day=["2026-09-11"] * 5,
+            symbol=list("ABCDE"),
+            close=[10.0] * 5,
+            reclaim=[True] * 4 + [False],
+            repeated=[False] * 3 + [True, False],
+            phase_v1=[phase(True), phase(False), None, phase(True), None],
+        )
+    )
+    future = [dict(A=8.0, B=10.0)] * 12 + [dict(A=12.0, C=7.0)]
+    original = _cycle_cohort(frame, future[:-1])
+    assert [r["symbol"] for r in original["items"]] == list("ABC")
+    assert "all" not in original and "ret13" not in original["items"][0]
+    result = _cycle_cohort(frame, future)
+    assert result["all"]["valid"] == 2 and result["all"]["paths"] == 1
+    assert result["high"]["winners"] == result["high"]["downs"] == 1
+    assert result["kept"]["n"] == 2 and result["unknown"] == 1
+    assert result["kept"]["paths"] == 0 and result["kept"]["median"] == pytest.approx(
+        -0.3
+    )

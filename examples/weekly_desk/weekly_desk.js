@@ -8,6 +8,21 @@ const cases = [
 const esc = x => String(x ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const money = x => Number.isFinite(x) ? x.toFixed(2) : '—'
 const pct = x => Number.isFinite(x) ? (x>0?'+':'')+(100*x).toFixed(1)+'%' : '—'
+// Hold the last complete week's line fixed. This is a move from the close,
+// not the quote's premium over the average or a forecast of the next average.
+function weeklyLineMove(close,level) {
+  if (![close,level].every(x=>Number.isFinite(x)&&x>0)) return '—'
+  const change=level/close-1
+  if (Math.abs(change)<=1e-12) return '周收在线上'
+  const magnitude=Math.abs(change)*100
+  return (change<0?'下跌':'上涨')+(magnitude<.01?'不足 0.01':magnitude.toFixed(2))+'% 到线'
+}
+function weeklyPublicPhase(raw,day,close) {
+  if (!raw || !day || typeof phasePublic!=='function' || !Number.isFinite(close) || close<=0) return null
+  const p=phasePublic(raw,day)
+  // Historical prices can come from a different adjustment vintage.
+  return Number.isFinite(p?.close) && Math.abs(p.close-close)<=.005 ? p : null
+}
 const DAY=86400000
 function cutoff() {
   const now=Date.now()+8*3600000
@@ -24,7 +39,7 @@ const states=[
   ['加速后转弱',v=>v.danger],
   ['跌破十周线',v=>v.c<v.m10],
   ['加速预警',v=>v.alert],
-  ['再次突破',v=>v.restart],
+  ['收复四周收盘高点',v=>v.restart],
   ['回踩十周线',v=>v.trend&&v.c<=v.m10*1.05],
   ['趋势延续',v=>v.trend],
 ]
@@ -95,7 +110,7 @@ function detail(row,compact=false) {
   const title='<div class="head"><h2>'+esc(name||symbol)+' <small>'+esc(symbol)+'</small></h2>'
   if(error||a.length<36)return title+'</div><p>'+esc(error||'已完成交易周不足 36 周')+'</p>'
   const b=a.at(-1)
-  const warn=b.reclaim?'刚收复二十四周线，继续核对三十周线和同行表现。':b.c<b.m30?'长期趋势已失守，复查持有逻辑。':b.danger?'最近四周曾加速，本周收在五周线下方。':b.c<b.m10?'波段转弱，三十周线暂未失守。追踪后续能否重新突破。':b.alert?'涨速上升，留意回落。加速本身无法确认顶部。':b.restart?'近期曾跌破十周线，本周重新突破前四周收盘高点。':'观察十周线是否守住，以及三十周线方向。'
+  const warn=b.reclaim?'刚收复二十四周线，继续核对三十周线和同行表现。':b.c<b.m30?'周收低于三十周线，复查持有逻辑。':b.danger?'最近四周曾加速，本周收在五周线下方。':b.c<b.m10?'波段转弱，三十周线暂未失守。关注后续周收能否回到十周线上。':b.alert?'涨速上升，留意回落。加速本身无法确认顶部。':b.restart?'近期曾跌破十周线，本周收复四周收盘高点。还需核对前四周盘中最高价。':'观察十周线是否守住，以及三十周线方向。'
   const metric=(k,v)=>'<div><small>'+k+'</small><b>'+v+'</b></div>'
   const line=(k,v)=>'<div class="row"><span>'+k+'</span><b>'+v+'</b></div>'
   const history=a.slice(-13).filter(v=>v.alert||v.reclaim||v.danger||v.restart).slice(-3).reverse()
@@ -103,20 +118,22 @@ function detail(row,compact=false) {
    '<div class="metrics">'+metric('周收盘',money(b.c))+metric('近 4 周',pct(b.r4))+metric('近 13 周',pct(b.r13))+metric('近 26 周',pct(b.r26))+'</div>'+
    '<div class="leg"><span>周收盘</span><span style="color:#11a68d">十周线</span><span style="color:#c28a2e">三十周线</span><span style="color:#e96a46">● 加速</span></div>'+chart(a)+
    '<div class="note">'+(b.changed?'<b>'+b.previous+' → '+b.state+'</b><br>':'')+warn+'</div>'+
-   line('五周线 '+money(b.m5),b.c<b.m5?'周收在下方':'周收在上方')+
-   line('波段 · 十周线 '+money(b.m10),'距离 '+pct(b.c/b.m10-1))+
+   (!compact?'<div id="watch-phase"></div>':'')+
+   line('五周线 '+money(b.m5),b.c<b.m5?'周收在下方':b.c>b.m5?'周收在上方':'周收持平')+
+   line('趋势 · 十周线 '+money(b.m10),weeklyLineMove(b.c,b.m10))+
+   line('周期反转 · 二十四周线 '+money(b.m24),weeklyLineMove(b.c,b.m24))+
    line('长期 · 三十周线 '+money(b.m30),b.rising?'较四周前上升':'持平或下降')+
-   line('放量收复 24 周线',b.reclaim?'满足':!Number.isFinite(b.vol)?'量能不足以判断':'未满足')+
+   line('放量收复二十四周线',b.reclaim?'满足':!Number.isFinite(b.vol)?'量能不足以判断':'未满足')+
    line('最近四周内加速后跌破五周线',b.danger?'满足':'未满足')+
-   line('转弱后再次突破',b.restart?'满足':'未满足')+
-   (history.length?'<h3 style="margin-top:14px">近十三周事件</h3>'+history.map(v=>line(v.date,[v.alert?'加速':'',v.danger?'加速后转弱':'',v.restart?'再次突破':'',v.reclaim?'放量收复':''].filter(Boolean).join(' · '))).join(''):'')+
+   line('收复四周收盘高点',b.restart?'满足':'未满足')+
+   (history.length?'<h3 style="margin-top:14px">近十三周事件</h3>'+history.map(v=>line(v.date,[v.alert?'加速':'',v.danger?'加速后转弱':'',v.restart?'收复四周收盘高点':'',v.reclaim?'放量收复二十四周线':''].filter(Boolean).join(' · '))).join(''):'')+
    (!compact?'<button id="preview" style="margin-top:12px">打开个股详情 ↗</button>':'')
 }
 function container(el){
   const box=document.createElement('div')
   el.append(box)
   const root=box.attachShadow({mode:'open'})
-  root.innerHTML='<style>'+css+'</style><section class="wrap"></section>'
+  root.innerHTML='<style>'+css+(typeof phaseStyles==='function'?phaseStyles():'')+'</style><section class="wrap"></section>'
   return {root,box,wrap:root.querySelector('section')}
 }
 async function fetchRow(ctx,item,date,signal) {
@@ -155,17 +172,38 @@ async function reviewRows(ctx,items,date,signal){
   }
   return items.map(item=>({...item,a:weeks(series.get(item.symbol),date)}))
 }
-function mount(el,ctx){
+// The extension can add public evidence after the local watchlist is ready.
+// Ask for a market date only. Never send the watchlist to the extension.
+async function watchPhases(getSnapshot,date,rows) {
+  const phases=new Map()
+  if (!getSnapshot || typeof phasePublic!=='function' || !rows.some(r=>r.a.length>=36)) return phases
+  const snapshot=await getSnapshot(date)
+  if (!snapshot?.day || snapshot.day>date) return phases
+  const market=new Map(snapshot.stocks.map(q=>[q.symbol,q]))
+  for (const row of rows) {
+    const b=row.a.at(-1)
+    if (b?.date!==snapshot.day) continue
+    const p=weeklyPublicPhase(market.get(row.symbol)?.phase_v1,b.date,b.c)
+    if (p) phases.set(row.symbol,p)
+  }
+  return phases
+}
+function mount(el,ctx,tools){
   const {root,box,wrap}=container(el)
   wrap.innerHTML=`<div class="head"><div><div class="kicker">周末复盘　/　01</div><h1>周线观察台</h1></div>
     <div class="bar"><button id="sample">研究样本</button><button id="mine">我的自选</button><select id="groups" aria-label="自选分组" hidden><option value="">所有分组</option></select><button id="refresh">刷新</button></div></div>
-    <div class="bar"><label>回看至 <input type="date" id="date"></label><input id="find" placeholder="本页名称或代码" aria-label="搜索股票"><button id="all" class="on">全部</button><button id="change">本周变化</button><button id="risk">转弱</button><button id="alarm">近期加速</button><button id="again">反转 / 再突破</button></div>
+    <div class="bar"><label>回看至 <input type="date" id="date"></label><input id="find" placeholder="本页名称或代码" aria-label="搜索股票"><button id="all" class="on">全部</button><button id="change">本周变化</button><button id="risk">转弱</button><button id="alarm">近期加速</button><button id="again">反转 / 收复四周收盘高点</button></div>
     <div id="info" class="muted"></div><div class="grid"><div><div id="list"></div><div class="bar" id="pages"></div></div><article id="panel" class="card"></article></div>
-    <details style="margin-top:14px"><summary>查看计算方式与限制</summary><p>仅作复盘，未连接交易。按交易日聚合，周五北京时间 16 点后确认本周，节假日周同样等待至周五。十周线观察波段，三十周线观察长期。加速要求半年涨幅 ≥ 30%，创 26 周收盘新高，四周涨幅 ≥ 25% 且复合周涨速超过此前八周。反转要求此前十二周收于对应 24 周线下，本周放量收复，日均量为前十个交易周均值的 1.5 倍以上。再次突破要求近十三周曾失守十周线，本周站回十周线、突破前四周收盘高点且三十周线向上。该页不计算全市场 RPS、行业或财报。缺失交易周会跳过。筛选仅作用于当页。</p></details>`
+    <details style="margin-top:14px"><summary>查看计算方式与限制</summary><p>仅作复盘，未连接交易。按交易日聚合，周五北京时间 16 点后确认本周，节假日周同样等待至周五。到线幅度按周收为起点，均线固定为本周数值。加速要求半年涨幅 ≥ 30%，创 26 周收盘新高，四周涨幅 ≥ 25% 且复合周涨速超过此前八周。反转要求此前十二周收于各自二十四周线下，本周放量收复，日均量为前十个交易周均值的 1.5 倍以上。收复四周收盘高点要求此前十三周曾失守十周线，本周收盘高于十周线和前四周最高周收，三十周线高于四周前。前四周盘中最高价需另行核对。缺失交易周会跳过。筛选仅作用于当页。</p></details>`
   const $=id=>root.getElementById(id)
   $('date').max=$('date').value=cutoff()
   let mode=ctx.api.watchlistList?'mine':'sample',filter='all',selected=cases[0].symbol,batch=[],source=[],page=0,controller=null,epoch=0
+  let phases=new Map()
   const filters={all:()=>true,change:b=>b?.changed,risk:b=>b?.risk,alarm:b=>b?.recent,again:b=>b?.reclaim||b?.restart}
+  function drawPhase(){
+    const slot=$('watch-phase'),p=phases.get(selected)
+    if (slot && p) slot.innerHTML=phaseSummary(p)+phaseDetail(p)
+  }
   function draw(){
     const term=$('find').value.toLowerCase()
     const visible=batch.filter(r=>(r.symbol+(r.name||'')).toLowerCase().includes(term)&&filters[filter](r.a.at(-1)))
@@ -176,6 +214,7 @@ function mount(el,ctx){
       return '<button class="item '+(r===row?'on':'')+'" data-code="'+esc(r.symbol)+'"><b>'+esc(r.name||r.symbol)+'</b><span class="tag '+(b?.tone||'soft')+'">'+(b?.state||'数据不足')+'</span><small>'+esc(r.symbol)+(b?.changed?' · 有变化':'')+'</small><span class="muted">'+(b?.date||'—')+'</span></button>'
     }).join('')||'暂无匹配数据'
     $('panel').innerHTML=row?detail(row):'没有符合条件的股票。可重置筛选或切换到研究样本。'
+    drawPhase()
     if($('preview')){
       if(!ctx.ui?.openStockPreview)$('preview').hidden=true
       else $('preview').onclick=()=>ctx.ui.openStockPreview({symbol:row.symbol,name:row.name,navList:visible.map(({symbol,name})=>({symbol,name}))})
@@ -189,6 +228,7 @@ function mount(el,ctx){
     for(const id of ['sample','mine'])$(id).classList.toggle('on',mode===id)
     $('groups').hidden=mode!=='mine'||$('groups').options.length<=1
     batch=[]
+    phases.clear()
     $('info').textContent='正在读取已完成周线…'
     $('pages').replaceChildren()
     draw()
@@ -220,6 +260,11 @@ function mount(el,ctx){
         }
       }
       draw()
+      watchPhases(tools?.getSnapshot,date,ready).then(result=>{
+        if(token!==epoch || signal.aborted)return
+        phases=result
+        drawPhase()
+      }).catch(()=>{}) // Optional market data must not block the standalone review.
     }catch{if(token===epoch){draw();$('info').textContent='自选或行情读取失败，请检查宿主与本地日线。'}}
   }
   function switchPool(id){

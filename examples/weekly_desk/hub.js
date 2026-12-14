@@ -1,3 +1,20 @@
+// Preserve the public 2.3 stock table. Optional evidence is a separate
+// columnar table tied to that exact observation, symbol and row order.
+function decodeSnapshot(raw,key){
+  const {columns,rows,phase_v1:phase,...meta}=raw
+  if(key && meta.day>key)throw Error('截面晚于所选日期。')
+  const unpack=(names,row)=>Object.fromEntries(names.map((name,i)=>[name,row[i]]))
+  const linked=Array.isArray(phase?.columns)&&phase.rows?.length===rows.length
+  const stocks=rows.map((row,i)=>{
+    const stock=unpack(columns,row)
+    if(linked && Array.isArray(phase.rows[i]) && phase.rows[i].length===phase.columns.length){
+      const {symbol,...facts}=unpack(phase.columns,phase.rows[i])
+      if(symbol===stock.symbol && facts.day===meta.day)stock.phase_v1=facts
+    }
+    return stock
+  })
+  return {...meta,stocks}
+}
 // Keep host data access here. Views share in-flight reads, never a stale date.
 function mountHub(el,ctx){
   const {box,root,wrap}=container(el)
@@ -6,11 +23,7 @@ function mountHub(el,ctx){
     const key=asOf||''
     if(inflight.has(key))return inflight.get(key)
     const promise=ctx.api.extensionRequest('research.weekly-desk',
-      'discover'+(key?'?as_of='+encodeURIComponent(key):''),{timeoutMs:60000}).then(raw=>{
-      const {columns,rows,...meta}=raw
-      if(key && meta.day>key)throw Error('截面晚于所选日期。')
-      return {...meta,stocks:rows.map(row=>Object.fromEntries(columns.map((col,i)=>[col,row[i]])))}
-    })
+      'discover'+(key?'?as_of='+encodeURIComponent(key):''),{timeoutMs:60000}).then(raw=>decodeSnapshot(raw,key))
     inflight.set(key,promise)
     try{return await promise}finally{inflight.delete(key)}
   }

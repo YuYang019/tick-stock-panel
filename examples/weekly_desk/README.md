@@ -11,11 +11,20 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.3.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.4.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 2.4 阶段证据和原名单复核
+
+[使用与验收](../../docs/research/weekly-phase-validation.md) · [研究证据](../../docs/research/weekly-phase-evidence.md)
+
+- `backend/phase.py` 只接收截至观察周的价格与日均量矩阵，`phase.js` 统一展示、校验日期和导出字段。发现、事件、自选和退出复核共用这组事实。按交易周聚合，当前未完成周的日线只参与既有日线风险检查。
+- `/discover` 旧表保持原样，新增同序的 `phase_v1.{columns,rows}` 表。消费时核对行数、代码和交易日。`/risk` 只返回公开单股证据，不计算跨股分位。`/changes` 的 `lead` 新增 `prior/second/third/mature`，个股可含 `phase_v1`、`track_v1`，名单附 `comparison_v1`。顶层 `cycle_v1` 单独跟踪去重反转组。归档按内容摘要区分修订。
+- 日线聚合最多 78 周，预热 48 周，最多计算 30 个截面。历史不足时依次尝试 26 和 18 个截面。额外依赖的周低缺失时对应项为空。原集中事件仍取最后 18 个截面，三库无迁移。
+- 将宿主进程环境变量 `WEEKLY_DESK_PHASE=0` 并重启，可关闭新增证据及对照表，保留修正后的中文名称。开关参与缓存键。需要完整还原旧页面时用宿主回退到 2.3 并重启。无需重建行情、账户或自选。
 
 ## 2.3 突破前观察
 

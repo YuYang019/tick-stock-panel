@@ -15,6 +15,10 @@ function focusEvents(items,all){
   const seen=new Set()
   return items.filter(item=>!seen.has(item.code)&&seen.add(item.code)).slice(0,3)
 }
+function phaseFacts(s,day,route){
+  const evidence=s?.phase_v1&&phaseForRoute(s.phase_v1,day,route)
+  return evidence?{phase_v1:evidence}:{}
+}
 function taskData(data,e,stock){
   checkReport(data,data.day)
   const values='symbol name close m10 m24 rps vol r13 danger twice'
@@ -32,9 +36,10 @@ function taskData(data,e,stock){
     scope:stock?'stock':'industry',
     stocks:(stock?[stock]:e.stocks).map(s=>({
       ...pickFacts(s,values+' above ahead missing outside suspended changed_industry failed failed_line repaired lost rps_change rps_week'),
-      latest:pickFacts(s.latest,values)
+      ...phaseFacts(s,e.day,e.route),
+      latest:s.latest?{...pickFacts(s.latest,values),...phaseFacts(s.latest,data.day,e.route)}:null
     })),
-    added:stock?[]:e.added.map(s=>pickFacts(s,values+' rps_week')),
+    added:stock?[]:e.added.map(s=>({...pickFacts(s,values+' rps_week'),...phaseFacts(s,data.day,e.route)})),
     criteria:trigger[0]+'。'+trigger[1]+' 申万三级行业至少 3 只且占比不低于 25%，此前四周同路线未集中。',
     review:e.route==='reclaim'?'下个完整周检查是否重新收于 24 周线下。':'下个完整周核对是否连续两周收于 10 周线下。',
     definitions:'股票首层为触发周，latest 为观察周。收益、占比用小数，RPS 为 0–100。above 为原名单在跟踪均线上方家数，ahead 为高于信号周收盘家数。时间为规则确认下限。缺项未知。成交额占比不代表净流入。',
@@ -50,6 +55,7 @@ function taskText(t){
     `${e.day} 触发 ${e.count}/${e.then.n}。行业 13 周中位涨幅 ${pct(e.now?.median)}，同期市场 ${pct(t.market.median)}。`,
     e.age?`原名单中 ${e.above} 只在跟踪均线上方，${e.ahead} 只超过信号周收盘，${e.lost} 只失守，${e.missing} 只缺少复核依据。`:'首次集中，尚无后续周线验证。',
     ...t.stocks.map(s=>`- ${s.name||''} ${s.symbol}　前复权收盘 ${money(s.close)} → ${money(s.latest?.close)}，跟踪线 ${money(s.latest?.[line])}，RPS ${money(s.rps)} → ${money(s.latest?.rps)}，触发周量比 ${money(s.vol)}。${s.missing?'数据不全。':''}${s.failed?'失守 '+s.failed:''}${s.repaired?'，修复 '+s.repaired:''}`),
+    ...t.stocks.filter(s=>s.phase_v1).map(s=>`${s.symbol} 触发周 · 前期涨幅 ${pct(s.phase_v1.prior_runup)}，周波动 ${pct(s.phase_v1.sigma13)}，四周最高周收 ${money(s.phase_v1.c4)}，四周盘中高 ${money(s.phase_v1.h4)}。`),
     t.added.length?'原名单外本周另触发 '+t.added.map(s=>s.symbol).join('、'):'',
     '## 核查与反证',...t.questions,t.review,
     `记录摘要 SHA-256　${t.revision}`
@@ -86,7 +92,7 @@ function showHandoff(slot,task,text,title,file){
   }
   slot.scrollIntoView({block:'nearest'})
 }
-function mountChanges(el,ctx,tools) {
+function mountChanges(el,ctx,tools,onCycle) {
   const find=id=>el.querySelector('#'+id)
   const percent=(x,k=1)=>Number.isFinite(x)?(100*x).toFixed(k)+'%':'—'
   const tag=(s)=>s.outside?'已出池':s.suspended?'停牌':s.missing?'缺数据':s.lost?'已失守':s.above?(s.repaired?'已收回':'线上'):'待确认'
@@ -160,6 +166,8 @@ function mountChanges(el,ctx,tools) {
     const focus=visible.find(s=>s.symbol===code)||visible[0]
     code=focus?.symbol
     const current=focus&&quote(focus)
+    const originalPhase=tab!=='added'&&focus?.phase_v1?phaseForRoute(focus.phase_v1,e.day,route):null
+    const nowPhase=current?.phase_v1?phaseForRoute(current.phase_v1,report.day,route):null
     find('eventPanel').innerHTML=`<div class="heading"><b>${esc(e.industry)} · ${discoveryRules[route][0]}　${e.day} 首次集中</b><div class="fields">
       <button id="enroll"></button><button data-task="industry">研究行业</button></div></div>
       <div class="change-market compact-stats">
@@ -185,6 +193,8 @@ function mountChanges(el,ctx,tools) {
       ${tab==='added'?'':'<button data-task="stock">研究个股</button>'}</div></div>
       ${tab==='added'?'本周另触发，未计入原名单。':`${closePath(focus.closes)}信号周收盘 ${money(focus.close)} · 量比 ${money(focus.vol)} · RPS ${money(focus.rps)}${e.age?' → '+money(current?.rps):''}。
       ${focus.failed?'最近失守 '+focus.failed+'，当时均线 '+money(focus.failed_line)+'。':''}${focus.repaired?'已于 '+focus.repaired+' 修复。':''}${focus.changed_industry?'行业归属发生变化。':''}${current?.danger?'近期加速后转弱。':''}`}
+      ${originalPhase&&e.age?'<small>原信号周 · '+esc(e.day)+'</small>'+phaseSummary(originalPhase)+phaseDetail(originalPhase):''}
+      ${nowPhase?'<small>观察周 · '+esc(report.day)+'</small>'+phaseSummary(nowPhase)+phaseDetail(nowPhase):''}
       </div>`:''}
       <small>下次复核 · ${report.review_after} 收盘后，${route==='trend'?'检查是否连续两周收于十周线下。':'检查是否重新收于 24 周线下。'}休市则顺延。</small>
       <div id="handoff"></div>`
@@ -221,6 +231,7 @@ function mountChanges(el,ctx,tools) {
         if(token!==here)return
         checkReport(data,day)
         report=data;mode='fresh';expand=false;reset();render()
+        onCycle?.(data.cycle_v1?.quarter)
       }catch(err){
         if(token===here){report=null;el.textContent='跟踪暂不可用。'+err.message+' 可继续查看下方榜单。'}
       }

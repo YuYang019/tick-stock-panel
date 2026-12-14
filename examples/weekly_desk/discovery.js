@@ -1,11 +1,11 @@
 // Candidate conditions are independent. Keep each industry's original denominator
 // when a user adds a strategy or searches by stock name.
 const discoveryRules = {
-  trend: ['趋势突破','13 周 RPS ≥ 90，十周线高于上行的二十周线，周收高于十周线及前四周最高价。'],
+  trend: ['趋势突破','13 周 RPS ≥ 90，十周线高于上行的二十周线，周收高于十周线及前四周盘中最高价。'],
   reclaim: ['反转观察','此前十二周均收于当时的 24 周线下，本周日均量达到前十周均值 1.5 倍并收回该线。默认去掉十三周前已触发的重复形态。'],
   pull: ['强势回踩','13 周 RPS ≥ 95，十周线高于上行的二十周线，收在十周线上方 0–5%。可能同时有短期转弱风险。'],
-  return_watch: ['重回观察','此前十三周内曾连续两周跌破各自十周线。现站上十周及三十周线，三十周线高于四周前，突破前四周最高周收。只复核形态，未核实个人卖出记录。'],
-  retry: ['再次突破','此前十三周曾跌破十周线，现重回线上，超过前四周最高周收盘，三十周线高于四周前。'],
+  return_watch: ['破位后收复 · 观察','此前十三周内曾连续两周跌破各自十周线。现站上十周及三十周线，三十周线高于四周前，收复前四周最高周收，可能仍低于盘中高点。只复核形态，未核实个人卖出记录。'],
+  retry: ['收复四周收盘高点','此前十三周曾跌破十周线，现重回线上，超过前四周最高周收盘，三十周线高于四周前。'],
 }
 function median(values) {
   const v=values.filter(Number.isFinite).sort((a,b)=>a-b)
@@ -34,6 +34,26 @@ function industries(snapshot,level,route,allowRepeat=false,minCount=3,minRatio=.
   }
   return all
 }
+function phaseFilter(items,day,route,hideRun,hideVol){
+  if(!hideRun&&!hideVol)return items
+  return items.filter(item=>{
+    const p=phaseForRoute(item.phase_v1,day,route)
+    return !(hideRun&&p?.run===true || hideVol&&p?.high_vol===true)
+  })
+}
+
+function cycleReview(c,day){
+  if(!wdPhaseDay(day) || !wdPhaseDay(c?.day) || c.day>=day)return ''
+  const count=x=>Number.isSafeInteger(x)&&x>=0
+  if(!count(c.unknown)||![c.all,c.kept,c.high].every(r=>r&&[r.n,r.valid,r.downs,r.paths,r.winners].every(count)))return ''
+  const stats=(name,r)=>`<div><small>${name} · ${r.n} 只</small><b>${pct(r.median)}</b>
+    <small>期末有价 ${r.valid} 只 · 曾跌 ≥20% ${r.downs} / ${r.paths}</small></div>`
+  return `<details><summary>反转观察 · ${esc(c.day)} 原名单的 13 周表现</summary>
+    <p>按入选时的周波动分组，比较期末涨幅中位数和下行风险。</p>
+    <div class="wd-cycle">${stats('原名单',c.all)}${stats('当时高波动',c.high)}${stats('跳过高波动',c.kept)}</div>
+    <small>波动分位未知 ${c.unknown} 只保留。跳过高波动会漏掉 ${c.high.winners} 只期末涨幅至少 20% 的股票。
+    下行分母只计周收完整的路径。全市场反转观察去重后固定名单，不受当前搜索、筛选和行业影响。未模拟成交。</small></details>`
+}
 function mountDiscovery(el,ctx,tools) {
   const {root,box,wrap}=container(el)
   const $=id=>root.getElementById(id)
@@ -46,6 +66,13 @@ function mountDiscovery(el,ctx,tools) {
     .thresholds{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
     .thresholds select{font-size:13px;padding:7px 5px}
     .wrap{--brand:light-dark(#087565,#4ad2bd)}
+    .wd-cycle{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:8px;margin-block:10px}
+    .wd-cycle div{padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px}
+    .wd-cycle b{display:block;font-size:18px}
+    .wd-controls{margin-top:10px;font-size:13px}
+    .wd-controls input{vertical-align:middle}
+    #inspect{overflow-wrap:anywhere}
+    .stock .wd-cue{grid-column:1/-1;text-align:left;font-size:12px;color:var(--brand);white-space:normal}
     #jumpBoard{font-size:13px}
     .change-grid{max-height:360px;overflow:auto}
     .change-path{width:115px;height:34px;vertical-align:middle;margin-right:8px}
@@ -100,14 +127,23 @@ function mountDiscovery(el,ctx,tools) {
       <label id="dedup" hidden><input type="checkbox" id="repeat">包含重复反转</label>
       <input type="search" id="search" placeholder="行业、股票或代码" aria-label="查找行业或候选股">
     </div>
+    <div id="phaseFilter" hidden><div class="fields wd-controls">
+      <b>阶段筛选</b>
+      <label><input type="checkbox" id="skipRun"> 隐藏前期已翻倍</label>
+      <label id="volFilter"><input type="checkbox" id="skipVol"> 隐藏本组高波动</label>
+      <small id="phaseCount" role="status"></small>
+    </div></div>
+    <div id="cycleReview" hidden></div>
     <div class="native"><div class="fields"><b>策略交集</b>
       <select id="strategy" aria-label="选择策略"><option value="">不叠加策略</option></select>
       <button id="run" disabled>按同日运行</button><button id="clear" hidden>清除交集</button>
     </div><div id="notice" role="status"></div></div>
     <div class="body"><div><div id="counter" class="muted"></div><div id="bands"></div></div><section class="card" id="names"></section></div>
-    <details><summary>筛选口径与数据限制</summary><p>各行业以当日股票池内全部成分为分母，集中触发须同时满足所选家数和占比，默认至少 3 只且占比至少 25%。一级到三级为不同分组，未分类不参加集中判断。行业涨幅为有效成分的中位数，十周线上占比仅计有完整均线者。RPS 是全市场 13 周涨幅百分位，数值不代表上涨概率。搜索和策略交集只缩小候选名单，不重算行业比例。各路线可能重叠。日线运行使用宿主保存的参数及返回条数上限。周线信号仅供复盘。</p></details>
+    <details><summary>筛选口径与数据限制</summary><p>各行业以当日股票池内全部成分为分母，集中触发须同时满足所选家数和占比，默认至少 3 只且占比至少 25%。一级到三级为不同分组，未分类不参加集中判断。行业涨幅为有效成分的中位数，十周线上占比仅计有完整均线者。RPS 是全市场 13 周涨幅百分位，数值不代表上涨概率。搜索和策略交集只缩小候选名单，不重算行业比例。各路线可能重叠。前期涨幅从此前 26 周内最高盘中价之前的最低周收算起。高波动指当周同一信号池中近 13 周周收益标准差分位高于 75%，按前期位置可判者计算，至少 4 只。阶段筛选保留未知项，不改变行业分母和原始名单。日线运行使用宿主保存的参数及返回条数上限。周线信号仅供复盘。</p></details>
   </div>`
-  const changes=demo?null:mountChanges($('changes'),ctx,tools)
+  const changes=demo?null:mountChanges($('changes'),ctx,tools,c=>{
+    $('cycleReview').innerHTML=cycleReview(c,snapshot?.day)
+  })
   let generation=0,revision=0,snapshot=null,route='trend',chosen='',match=null,plans=[],stockOrder='rps'
   let releaseRisk=null,scanDay
   function passed(s) {return !match||match.has(s.symbol)}
@@ -116,6 +152,7 @@ function mountDiscovery(el,ctx,tools) {
     releaseRisk?.();releaseRisk=null
     const term=$('search').value.trim().toLowerCase()
     $('dedup').hidden=route!=='reclaim'
+    $('cycleReview').hidden=route!=='reclaim'
     const allow=$('repeat').checked
     $('routes').innerHTML=Object.entries(discoveryRules).filter(([k])=>k!=="return_watch"||snapshot.stocks.some(s=>k in s)).map(([k,[title]])=>{
       const n=snapshot.stocks.filter(s=>s[k]&&(k!=='reclaim'||allow||!s.repeated)).length
@@ -123,10 +160,20 @@ function mountDiscovery(el,ctx,tools) {
     }).join('')
     $('definition').textContent=discoveryRules[route][1]
     const list=industries(snapshot,$('level').value,route,allow,Number($('minimum').value),Number($('percentage').value)/100)
+    const hasPhase=snapshot.stocks.some(s=>s.phase_v1)
+    $('phaseFilter').hidden=!hasPhase
+    $('volFilter').hidden=route==='pull'
+    const hideRun=hasPhase&&$('skipRun').checked
+    const hideVol=hasPhase&&route!=='pull'&&$('skipVol').checked
+    let hidden=0,total=0
     const groups=list.filter(g=>g.active||!$('cluster').checked).map(g=>{
-      g.filtered=g.hits.filter(s=>passed(s)&&(g.key+(s.name||'')+s.symbol).toLowerCase().includes(term))
+      const matched=g.hits.filter(s=>passed(s)&&(g.key+(s.name||'')+s.symbol).toLowerCase().includes(term))
+      g.filtered=phaseFilter(matched,snapshot.day,route,hideRun,hideVol)
+      total+=matched.length
+      hidden+=matched.length-g.filtered.length
       return g
     }).filter(g=>g.filtered.length)
+    $('phaseCount').textContent='已隐藏 '+hidden+' / '+total+' 只 · 未知保留，行业统计不变'
     const order=$('order').value
     groups.sort((a,b)=>Number(a.key==='暂无分类')-Number(b.key==='暂无分类')||
       (order==='ratio'?Number(b.active)-Number(a.active):0)||
@@ -145,10 +192,11 @@ function mountDiscovery(el,ctx,tools) {
       render()
     }
     if(!group){
-      $('names').textContent=match?'本路线与策略结果没有交集，可切换路线或清除交集。':'没有匹配的候选，请更换路线或放宽筛选条件。'
+      $('names').textContent=hidden?'阶段筛选已隐藏全部匹配项，取消勾选即可查看。':match?'本路线与策略结果没有交集，可切换路线或清除交集。':'没有匹配的候选，请更换路线或放宽筛选条件。'
       return
     }
     const rows=group.filtered.sort((a,b)=>(b[stockOrder]??-Infinity)-(a[stockOrder]??-Infinity)||a.symbol.localeCompare(b.symbol))
+    const phases=rows.map(s=>s.phase_v1?phaseForRoute(s.phase_v1,snapshot.day,route):null)
     const relative=group.ret==null?'—':((group.ret-snapshot.median)*100).toFixed(1)+' 个百分点'
     const stat=(k,v)=>'<div><small>'+k+'</small><b>'+v+'</b></div>'
     $('names').innerHTML=`<div class="heading"><h2>${esc(group.key)}</h2><span class="tag ${group.active?'up':'soft'}">${group.active?'集中触发':'分散触发'} · ${group.hits.length} / ${group.n}</span></div>
@@ -157,8 +205,9 @@ function mountDiscovery(el,ctx,tools) {
       <div class="stock columns"><span>股票</span><span>RPS</span><span>4 周</span><span class="option">13 周</span><span class="option">周量比</span></div>
       <div id="matches">${rows.map((s,i)=>`<button class="stock" data-stock="${i}" title="查看 ${esc(s.name||s.symbol)}">
         <span><b>${esc(s.name||s.symbol)}</b><small>${esc(s.symbol)}</small>${s.danger?'<small class="tag risk">加速后转弱</small>':''}${route==='reclaim'&&s.repeated?'<small>重复反转</small>':''}</span>
-        <span>${money(s.rps)}</span><span>${pct(s.r4)}</span><span class="option">${pct(s.r13)}</span><span class="option">${money(s.vol)} ×</span></button>`).join('')}</div>
-      <div id="inspect" class="muted" aria-live="polite">点击候选查看收盘、均线和同业排名。</div>`
+        <span>${money(s.rps)}</span><span>${pct(s.r4)}</span><span class="option">${pct(s.r13)}</span><span class="option">${money(s.vol)} ×</span>
+        ${phases[i]?'<span class="wd-cue">'+phaseSummary(phases[i])+'</span>':''}</button>`).join('')}</div>
+      <div id="inspect" class="muted" aria-live="polite">点击候选查看价格位置、峰谷变化与同业排名。</div>`
     $('sortStock').value=stockOrder
     $('sortStock').onchange=()=>{stockOrder=$('sortStock').value;render()}
     $('matches').onclick=e=>{
@@ -169,6 +218,8 @@ function mountDiscovery(el,ctx,tools) {
       const pos=s.r13==null?'—':(1+peers.filter(p=>p.r13>s.r13).length)+' / '+peers.length
       for(const el of $('matches').children)el.classList.toggle('on',el===button)
       $('inspect').innerHTML=`<div class="note"><b>${esc(s.name||s.symbol)}</b>　周收 ${money(s.close)}　十周线 ${money(s.m10)}　三十周线 ${money(s.m30)}　同行 13 周排名 ${pos}　周量比 ${money(s.vol)}　13 周 ${pct(s.r13)}</div>`+(ctx.ui?.openStockPreview?'<button id="open">个股详情与自选 ↗</button><small>详情默认展示宿主当前行情，回看请核对主图日期。</small>':'')
+      const phase=phases[+button.dataset.stock]
+      if(phase)$('inspect').insertAdjacentHTML('beforeend',phaseDetail(phase))
       releaseRisk?.();releaseRisk=null
       if(!demo && 'twice' in s){
         $('inspect').insertAdjacentHTML('beforeend','<button id="openRisk" aria-expanded="false">退出复核</button><div id="riskPath"></div>')
@@ -195,6 +246,7 @@ function mountDiscovery(el,ctx,tools) {
     revision++
     snapshot=null
     changes?.clear()
+    $('cycleReview').replaceChildren()
     plans=[]
     $('strategy').replaceChildren(new Option('不叠加策略',''))
     chosen=''
@@ -261,7 +313,7 @@ function mountDiscovery(el,ctx,tools) {
     const b=e.target.closest('[data-route]')
     if(b){route=b.dataset.route;chosen='';render()}
   }
-  for(const key of ['level','order','repeat','cluster','minimum','percentage'])$(key).onchange=()=>{chosen='';render()}
+  for(const key of ['level','order','repeat','skipRun','skipVol','cluster','minimum','percentage'])$(key).onchange=()=>{chosen='';render()}
   $('search').oninput=()=>{chosen='';render()}
   load()
   return ()=>{generation++;revision++;changes?.dispose();releaseRisk?.();box.remove()}

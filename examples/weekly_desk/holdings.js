@@ -20,14 +20,16 @@ function holdingWeek(q) {
     const confirmed=wasBelow && q.twice===true
     const first=prior && !wasBelow && q.twice===false
     tags.push(['risk',confirmed?'连续两周低于十周线':first?'首次跌破十周线':'低于十周线'])
-  } else if (ten && wasBelow) tags.push(['up','收回十周线'])
+  }
   if (longBreak) tags.push(['risk','跌破三十周线'])
-  if (current && q.accelerated===true) tags.push(['hot','本周加速'])
   if (danger) tags.push(['risk','加速后转弱'])
-  if (current && q.return_watch===true) tags.push(['up','重回观察'])
+  if (ten && !below && wasBelow) tags.push(['up','收回十周线'])
+  if (current && q.accelerated===true) tags.push(['hot','本周加速'])
   if (!complete) tags.push(['soft',current?'周线依据不全':'周线缺失'])
-  if (!tags.length) tags.push(['soft','两线之上或持平'])
-  return {risk, known, complete, tags, gap:ten?q.close/q.m10-1:NaN}
+  if (current && q.return_watch===true) tags.push(['soft','破位后收复 · 观察'])
+  else if (current && q.retry===true) tags.push(['soft','收复四周收盘高点'])
+  if (!tags.length) tags.push(['soft','十周线和三十周线之上或持平'])
+  return {risk, known, complete, tags}
 }
 
 // One account at a time. Never persist holdings or send orders from this view.
@@ -194,7 +196,8 @@ function mountHoldings(el, ctx, tools) {
           <option value="all">全部持仓</option><option value="risk">仅看转弱</option><option value="unknown">数据不完整</option>
         </select></div>
         <div data-lines></div>
-        <small>周收与均线使用同一复权口径。首次跌破相对上周判断，连续两周按各周十周线确认。重回观察指近 13 周有连续破位，现站上十周线和上行的三十周线，周收超过前四周收盘高点。</small>
+        <small>到线幅度从本周复权收盘价算至当周均线。趋势看十周线，周期反转另看二十四周线。首次跌破相对上周判断，连续两周按各周十周线确认。</small>
+        <small>“破位后收复 · 观察”指此前 13 周有连续破位，现收于十周线和上行的三十周线上，周收高于前四周收盘高点。公开形态不取消持仓风险记录。</small>
         <small>浮盈按估值与持有成本计算，批次成本按股数加权。退出复核按需读取行情，不计入上方压力测试。</small>
       </div>`
     const impact=()=>{
@@ -203,18 +206,21 @@ function mountHoldings(el, ctx, tools) {
     }
     $('[data-shock]').onchange=e=>{shock=Number(e.target.value);impact()}
     impact()
-    const levels=({quote:q,gap})=>{
+    const levels=({quote:q})=>{
       if (!positive(q?.close)) return ''
       const price=value=>positive(value)?money(value):'—'
+      const line=value=>positive(value)?price(value)+'（'+weeklyLineMove(q.close,value)+'）':'—'
       const fields=[
         '周收 '+money(q.close),
-        '十周线 '+price(q.m10)+'（'+pct(gap)+'）',
+        '十周线 '+line(q.m10),
+        '二十四周线 '+line(q.m24),
         '三十周线 '+price(q.m30),
         '上周收盘 / 十周线 '+price(q.prev_close)+' / '+price(q.prev_m10)
       ]
       if (q.accelerated) fields.push('近 4 周 '+pct(q.r4)+' · 近 26 周 '+pct(q.r26))
       if (q.danger) fields.push('五周线 '+price(q.m5))
-      return '<small>'+fields.join(' · ')+'</small>'
+      const phase=weeklyPublicPhase(q.phase_v1,snapshot.day,q.close)
+      return '<small>'+fields.join(' · ')+'</small>'+(phase?phaseSummary(phase):'')
     }
     const list=()=>{
       closeReview()

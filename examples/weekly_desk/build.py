@@ -11,6 +11,7 @@ def page():
     parts = [
         (BASE / f"{name}.js").read_text(encoding="utf-8")
         for name in (
+            "phase",
             "discovery",
             "changes",
             "lead",
@@ -32,6 +33,7 @@ def build(dest):
             "extension.yaml",
             "backend/__init__.py",
             "backend/extension.py",
+            "backend/phase.py",
             "backend/risk.py",
             "backend/changes.py",
             "backend/history.py",

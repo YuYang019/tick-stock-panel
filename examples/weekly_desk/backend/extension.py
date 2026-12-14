@@ -1,6 +1,7 @@
 """Read-only weekly cross section. No orders or changes to the host's data."""
 
 import json
+import os
 from concurrent.futures import Future
 import re
 from collections import OrderedDict
@@ -12,7 +13,7 @@ import numpy as np
 import polars as pl
 from fastapi import APIRouter, HTTPException, Response
 
-from . import risk
+from . import phase, risk
 
 EXTENSION_ID = "research.weekly-desk"
 EXTENSION_API_VERSION = 1
@@ -178,18 +179,46 @@ def membership(paths, day, ths, latest):
     ), "同花顺 · 当前快照，按简称排除 ST"
 
 
-def price_arrays(weeks, pool, *, include_amount=False):
+def phase_enabled():
+    return os.environ.get("WEEKLY_DESK_PHASE", "1").lower() not in {"0", "false", "off"}
+
+
+def _quotes(paths, optional):
+    # Mixed generations of enriched partitions can omit low, high or turnover.
+    scan = pl.scan_parquet(paths)
+    if not optional:
+        return scan
+    schema = scan.collect_schema()
+    for field in optional:
+        schema.setdefault(field, pl.Float64)
+    return pl.scan_parquet(
+        paths, schema=schema, missing_columns="insert", extra_columns="ignore"
+    )
+
+
+def _extreme(field):
+    x = pl.col(field)
+    op = x.max() if field == "high" else x.min()
+    return (
+        pl.when((x.is_finite() & (x > 0)).fill_null(False).all()).then(op).alias(field)
+    )
+
+
+def price_arrays(weeks, pool, *, include_amount=False, include_low=False):
     # Use the actual last session of holiday-shortened weeks. Do not forward-fill.
     ends = [w[-1][0] for w in weeks]
     paths = [p for w in weeks for _, p in w]
     fields = ["close", "high", "volume", "raw_close"]
-    scan = pl.scan_parquet(paths)
+    optional = ["high", "low"] if include_low else ["high"]
+    scan = _quotes(paths, optional + (["amount"] if include_amount else []))
     totals = []
+    if include_low:
+        # Preserve the legacy max on partial data, but do not publish an
+        # incomplete high as a known barrier in the evidence panel.
+        fields.extend(["low", "phase_high"])
+        totals.extend([_extreme("low"), _extreme("high").alias("phase_high")])
     if include_amount:
         # Older partitions can lack turnover. A partial sum is not a weekly total.
-        schema = scan.collect_schema()
-        schema.setdefault("amount", pl.Float64)
-        scan = pl.scan_parquet(paths, schema=schema, missing_columns="insert")
         fields.append("amount")
         amount = pl.col("amount")
         totals.append(
@@ -203,7 +232,7 @@ def price_arrays(weeks, pool, *, include_amount=False):
         .with_columns(week=pl.col("end").dt.truncate("1w"))
     )
     aggregated = (
-        scan.select("date", "symbol", *fields)
+        scan.select("date", "symbol", *[f for f in fields if f != "phase_high"])
         .filter((pl.col("volume") > 0) & (pl.col("close") > 0))
         .group_by(pl.col("date").dt.truncate("1w").alias("week"), "symbol")
         .agg(
@@ -307,12 +336,36 @@ def indicators(close, high, volume, raw):
     )
 
 
-def rows_frame(pool, arrays):
+def rows_frame(pool, arrays, *, days=None, low=None, phase_high=None, full_phase=True):
+    arrays = tuple(arrays)
     with np.errstate(divide="ignore", invalid="ignore"):
         values = indicators(*arrays)
     for value in values.values():
         if value.dtype.kind == "f":
             value[~np.isfinite(value)] = np.nan
+    if days is not None:
+        close, high, volume, _ = arrays
+        routes = {key: values[key] for key in ("return_watch", "trend", "retry")}
+        routes["reclaim"] = values["reclaim"] & ~values["repeated"]
+        # Intermediate history only needs the candidates used by the event panel.
+        # Preserve the full same-route denominator before any industry filtering.
+        mask = (
+            np.ones(pool.height, bool)
+            if full_phase
+            else np.logical_or.reduce(list(routes.values()))
+        )
+        if mask.any():
+            records = phase.records(
+                days,
+                close[:, mask],
+                (high if phase_high is None else phase_high)[:, mask],
+                low[:, mask],
+                volume[:, mask],
+                {route: flags[mask] for route, flags in routes.items()},
+            )
+            subset = iter(records)
+            facts = [next(subset) if keep else None for keep in mask]
+            pool = pool.with_columns(phase_v1=pl.Series(facts, strict=False))
     rows = pool.with_columns(
         **{k: pl.Series(v, nan_to_null=True) for k, v in values.items()}
     ).sort("symbol")
@@ -321,10 +374,25 @@ def rows_frame(pool, arrays):
     return rows
 
 
-def assemble(pool, arrays, source, day):
-    rows = rows_frame(pool, arrays)
+def assemble(pool, arrays, source, day, *, days=None):
+    arrays = tuple(arrays)
+    rows = rows_frame(
+        pool,
+        arrays[:4],
+        days=days,
+        low=arrays[4] if days is not None else None,
+        phase_high=arrays[5] if len(arrays) > 5 else None,
+    )
+    # Preserve 2.3 columns and avoid repeating the same field names thousands
+    # of times. The extra symbol is a check against accidental row misalignment.
+    extra = {}
+    if days is not None:
+        facts = rows.select("symbol", "phase_v1").unnest("phase_v1")
+        extra["phase_v1"] = dict(columns=facts.columns, rows=facts.rows())
+        rows = rows.drop("phase_v1")
     valid = rows.filter(pl.col("r13").is_not_null())
     return dict(
+        **extra,
         day=day.isoformat(),
         source=source,
         total=len(rows),
@@ -429,24 +497,51 @@ def risk_history(data, symbol, as_of=None, now=None):
     check_dates(data, paths, weeks, cut)
     if extra and paths:
         check_dates(data, paths, weeks + [extra], extra[-1][0], daily=True)
+    enabled = phase_enabled()
+    optional = ["high", "low"] if enabled else []
     quotes = (
-        pl.scan_parquet(files)
+        _quotes(files, optional)
         .filter(
             (pl.col("symbol") == symbol)
             & (pl.col("volume") > 0)
             & (pl.col("close") > 0)
         )
-        .select("date", "close")
+        .select("date", "close", *(["volume", *optional] if enabled else []))
         .collect()
     )
     if quotes.is_empty():
         raise HTTPException(422, "该代码缺少可用日线。")
     if quotes["date"].n_unique() != len(quotes):
         raise HTTPException(422, "日期重复，请检查行情。")
-    prices = dict(quotes.iter_rows())
+    prices = dict(quotes.select("date", "close").iter_rows())
     close = np.asarray([prices.get(d, np.nan) for d in days], dtype=float)
     ends = np.cumsum([len(w) for w in weeks]) - 1
     result = risk.review_sessions(days, close, ends)
+    if enabled:
+        # Daily guard can include this week. Phase must stop at the last closed week.
+        by_day = {
+            d: (h, lo, v)
+            for d, v, h, lo in quotes.select(
+                "date", "volume", "high", "low"
+            ).iter_rows()
+        }
+        bars = np.full((len(weeks), 3), np.nan)
+        for i, w in enumerate(weeks):
+            if w[-1][0] not in by_day:
+                continue
+            h, lo, v = np.array([by_day[d] for d, _ in w if d in by_day], dtype=float).T
+            bars[i] = (
+                h.max() if (h > 0).all() else np.nan,
+                lo.min() if (lo > 0).all() else np.nan,
+                v.mean(),
+            )
+        result["phase_v1"] = phase.records(
+            [w[-1][0].isoformat() for w in weeks],
+            close[ends, None],
+            bars[:, 0:1],
+            bars[:, 1:2],
+            bars[:, 2:3],
+        )[0]
     if _stamp(refs) != stamp:
         raise HTTPException(409, "行情已更新，请重试。")
     return dict(symbol=symbol, week=end.isoformat(), verified=bool(paths), **result)
@@ -468,11 +563,18 @@ def snapshot(data, as_of=None):
         )
     refs = (paths or [ths]) + [p for w in weeks for _, p in w]
     stamps = _stamp(refs)
+    enabled = phase_enabled()
 
     def compute():
         check_dates(data, paths, weeks, cut)
         pool, source = membership(paths, day, ths, latest)
-        result = assemble(pool, price_arrays(weeks, pool), source, last)
+        result = assemble(
+            pool,
+            price_arrays(weeks, pool, include_low=enabled),
+            source,
+            last,
+            days=[w[-1][0].isoformat() for w in weeks] if enabled else None,
+        )
         result["weeks"] = len(weeks)
         result["lag"] = (cut - last).days
         if _stamp(refs) != stamps or manifest_stamp != (
@@ -483,4 +585,4 @@ def snapshot(data, as_of=None):
             result, ensure_ascii=False, allow_nan=False, separators=(",", ":")
         ).encode()
 
-    return _singleflight((data, cut, manifest_stamp, stamps), compute)
+    return _singleflight((data, cut, enabled, manifest_stamp, stamps), compute)

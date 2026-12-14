@@ -79,7 +79,13 @@ def frames(data: Path, cut: date, count: int = 18, *, marks=None) -> list[pl.Dat
         .unique()
         .with_row_index("j")
     )
-    *prices, amount = extension.price_arrays(weeks, symbols, include_amount=True)
+    enabled = extension.phase_enabled()
+    *prices, amount = extension.price_arrays(
+        weeks, symbols, include_amount=True, include_low=enabled
+    )
+    phase_high = prices.pop() if enabled else None
+    low = prices.pop() if enabled else None
+    days = [w[-1][0].isoformat() for w in weeks]
     if marks is not None:
         names = symbols["symbol"].to_list()
         # One more price than sector frames is needed for the 13-week return.
@@ -99,5 +105,33 @@ def frames(data: Path, cut: date, count: int = 18, *, marks=None) -> list[pl.Dat
             amount=pl.Series(amount[i, columns], nan_to_null=True),
             **_extremes(arrays[0]),
         )
-        result.append(extension.rows_frame(weekly, arrays))
+        age = len(weeks) - 1 - i
+        if enabled:
+            fields = dict(
+                week_high=phase_high[i, columns],
+                week_low=low[i, columns],
+                week_volume=arrays[2][-1],
+                c4=arrays[0][-5:-1].max(axis=0),
+                h4=phase_high[i - 4 : i, columns].max(axis=0),
+            )
+            weekly = weekly.with_columns(
+                **{
+                    key: pl.Series(value, nan_to_null=True)
+                    for key, value in fields.items()
+                }
+            )
+        full = age in (0, 1, 2, 3, 4, 13, 17)
+        needs_phase = enabled and (full or age < 14)
+        result.append(
+            extension.rows_frame(
+                weekly,
+                arrays,
+                days=days[max(0, i - 49) : i + 1] if needs_phase else None,
+                low=low[max(0, i - 49) : i + 1, columns] if needs_phase else None,
+                phase_high=phase_high[max(0, i - 49) : i + 1, columns]
+                if needs_phase
+                else None,
+                full_phase=full,
+            )
+        )
     return result

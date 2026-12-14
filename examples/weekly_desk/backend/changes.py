@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 from hashlib import sha256
+from statistics import median
 import json
 import os
 from tempfile import NamedTemporaryFile
@@ -93,7 +94,10 @@ def _groups(frame):
 
 
 def _facts(row):
-    return {key: row.get(key) for key in FIELDS}
+    facts = {key: row.get(key) for key in FIELDS}
+    if row.get("phase_v1"):
+        facts["phase_v1"] = row["phase_v1"]
+    return facts
 
 
 def _stock(start, price_rows, days, code, route):
@@ -129,6 +133,55 @@ def _stock(start, price_rows, days, code, route):
         lost=bool(failed and not repaired and not missing),
         rps_change=_difference(row.get("rps"), start["rps"]),
     )
+
+
+def _cycle_cohort(frame, future=()):
+    """Lock the all-market reversal list before inspecting any later quotes."""
+    rows = frame.filter(pl.col("reclaim") & ~pl.col("repeated"))
+    picks = []
+    for row in rows.select("symbol", "close", "phase_v1").iter_rows(named=True):
+        p = row["phase_v1"] or {}
+        rank = (p.get("ranks") or {}).get("reclaim") or {}
+        picks.append(
+            dict(
+                symbol=row["symbol"],
+                close=row["close"],
+                high_vol=rank.get("high_vol"),
+                sigma13=p.get("sigma13"),
+            )
+        )
+    result = dict(day=frame["day"][0], items=picks)
+    if len(future) != 13:
+        return result
+    for pick in picks:
+        prices = [week.get(pick["symbol"]) for week in future]
+        base = pick["close"]
+        pick.update(
+            ret13=prices[-1] / base - 1 if base and prices[-1] else None,
+            loss20=min(prices) <= base * (0.8 + 1e-12)
+            if base and all(prices)
+            else None,
+        )
+
+    def score(group):
+        priced = [p["ret13"] for p in group if p["ret13"] is not None]
+        paths = [p["loss20"] for p in group if p["loss20"] is not None]
+        return dict(
+            n=len(group),
+            valid=len(priced),
+            paths=len(paths),
+            downs=sum(paths),
+            median=median(priced) if priced else None,
+            winners=sum(r >= 0.2 - 1e-12 for r in priced),
+        )
+
+    result.update(
+        all=score(picks),
+        high=score([p for p in picks if p["high_vol"] is True]),
+        kept=score([p for p in picks if p["high_vol"] is not True]),
+        unknown=sum(p["high_vol"] is None for p in picks),
+    )
+    return result
 
 
 def report(frames, index=None, *, marks=(), benchmark=None):
@@ -243,6 +296,11 @@ def report(frames, index=None, *, marks=(), benchmark=None):
         events=events,
         lead=observations,
     )
+    if "phase_v1" in frames[-1].columns:
+        cycle = dict(current=_cycle_cohort(frames[-1]), quarter=None)
+        if len(frames) >= 14 and len(marks) >= 13 and "phase_v1" in frames[-14].columns:
+            cycle["quarter"] = _cycle_cohort(frames[-14], marks[-13:])
+        data["cycle_v1"] = cycle
     data["revision"] = sha256(_encode(data)).hexdigest()
     return data
 
@@ -333,7 +391,8 @@ def read(data, as_of=None):
     from . import history
 
     cut = extension.complete_friday(as_of)
-    count = lead.WINDOW
+    enabled = extension.phase_enabled()
+    count = lead.WINDOW if enabled else 26
 
     def inputs():
         weeks = extension.calendar(data, cut, count + history.WARMUP)
@@ -354,14 +413,15 @@ def read(data, as_of=None):
 
     def compute():
         marks = []
-        try:
-            frames = history.frames(data, cut, count=count, marks=marks)
-        except HTTPException as exc:
-            if exc.status_code != 422 or len(csi) <= WINDOW:
-                raise
-            # An unavailable older P0 month must not disable the original event window.
+        # Shorter P0 archives still support the original 13-week review or events.
+        for size in dict.fromkeys((count, 26, WINDOW)):
             marks.clear()
-            frames = history.frames(data, cut, count=WINDOW, marks=marks)
+            try:
+                frames = history.frames(data, cut, count=size, marks=marks)
+                break
+            except HTTPException as exc:
+                if exc.status_code != 422 or size == WINDOW:
+                    raise
         result = report(
             frames, _benchmark(*index), marks=marks, benchmark=lead.read_index(csi)
         )
@@ -374,4 +434,6 @@ def read(data, as_of=None):
             result["archived"] = False
         return _encode(result)
 
-    return extension._singleflight(("changes", VERSION, data, cut, stamp), compute)
+    return extension._singleflight(
+        ("changes", VERSION, enabled, data, cut, stamp), compute
+    )
