@@ -1,3 +1,34 @@
+// Preserve every applicable condition. A missing average cannot rule out a
+// separate, observable break, and a missing prior week cannot confirm one.
+function holdingWeek(q) {
+  const valid=x=>Number.isFinite(x) && x>0
+  const current=valid(q?.close)
+  const ten=current && valid(q.m10)
+  const thirty=current && valid(q.m30)
+  const prior=valid(q?.prev_close) && valid(q.prev_m10)
+  const below=ten && q.close<q.m10
+  const wasBelow=prior && q.prev_close<q.prev_m10
+  const longBreak=thirty && q.close<q.m30
+  const danger=current && q.danger===true
+  const risk=below || longBreak || danger
+  const known=ten && thirty && typeof q.danger==='boolean'
+  const complete=known && prior && q.twice===(below && wasBelow)
+    && typeof q.accelerated==='boolean' && typeof q.return_watch==='boolean'
+  const tags=[]
+  if (below) {
+    const confirmed=wasBelow && q.twice===true
+    const first=prior && !wasBelow && q.twice===false
+    tags.push(['risk',confirmed?'连续两周低于十周线':first?'首次跌破十周线':'低于十周线'])
+  } else if (ten && wasBelow) tags.push(['up','收回十周线'])
+  if (longBreak) tags.push(['risk','跌破三十周线'])
+  if (current && q.accelerated===true) tags.push(['hot','本周加速'])
+  if (danger) tags.push(['risk','加速后转弱'])
+  if (current && q.return_watch===true) tags.push(['up','重回观察'])
+  if (!complete) tags.push(['soft',current?'周线依据不全':'周线缺失'])
+  if (!tags.length) tags.push(['soft','两线之上或持平'])
+  return {risk, known, complete, tags, gap:ten?q.close/q.m10-1:NaN}
+}
+
 // One account at a time. Never persist holdings or send orders from this view.
 function mountHoldings(el, ctx, tools) {
   const demo = !!(ctx.demo || tools.demo)
@@ -10,10 +41,14 @@ function mountHoldings(el, ctx, tools) {
       .wd-book .metrics div {min-width:0}
       .wd-book .metrics b {display:block}
       .wd-book .metrics small {font-size:12px}
-      .wd-line {display:grid; grid-template-columns:1.4fr 1fr 1fr 1.25fr; gap:10px; align-items:center;
-        text-align:right; padding:11px 0; border-top:1px solid var(--line)}
-      .wd-line button {padding:0; border:none; text-align:left; justify-self:start; width:auto}
-      .wd-line button:disabled {cursor:default; opacity:1}
+      .wd-line {display:grid; grid-template-columns:1.4fr 1fr 1fr auto; gap:8px 16px; align-items:center;
+        text-align:right; padding:13px 0; border-top:1px solid var(--line)}
+      .wd-line [data-holding] {padding:0; border:none; text-align:left; justify-self:start}
+      .wd-line [data-holding]:disabled {cursor:default; opacity:1}
+      .wd-line [data-risk-symbol] {justify-self:end; font-size:13px; color:var(--brand)}
+      .wd-line [data-risk-symbol]::after {content:' ＋'}
+      .wd-line [aria-expanded=true]::after {content:' −'}
+      .wd-line .wd-checks {grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; text-align:left}
       .wd-line > div {min-width:0}
       .wd-strip {height:6px; background:var(--line); border-radius:5px; margin:6px 0 0; overflow:hidden}
       .wd-strip i {display:block; height:100%; background:var(--brand)}
@@ -47,7 +82,31 @@ function mountHoldings(el, ctx, tools) {
   const sum = rows => rows.reduce((v,r)=>v+r.value, 0)
   const metric = (label, value, note) => `<div><small>${label}</small><b>${value}</b><small>${note}</small></div>`
   const preview = ctx.ui?.openStockPreview
-  let generation = 0, disposed = false, shock = 10
+  let generation = 0, disposed = false, shock = 10, active = null
+
+  function closeReview() {
+    if (!active) return
+    const {button,panel,dispose}=active
+    active=null
+    button.setAttribute('aria-expanded','false')
+    panel.hidden=true
+    dispose?.()
+    panel.replaceChildren()
+  }
+  function toggleReview(button,{symbol,name,buyDate},weekDay) {
+    const collapse=active?.button===button
+    closeReview()
+    if (collapse) return
+    const panel=$('#'+button.getAttribute('aria-controls'))
+    active={button,panel}
+    panel.hidden=false
+    button.setAttribute('aria-expanded','true')
+    try {
+      active.dispose=mountRiskReview(panel,ctx,{symbol,name,buyDate,weekDay})
+    } catch {
+      panel.textContent='退出复核暂不可用。请核对扩展版本，或收起后重试。'
+    }
+  }
 
   function present(snapshot, payload, paper) {
     const data = paper ? payload.holdings ?? [] : payload.lots
@@ -55,11 +114,16 @@ function mountHoldings(el, ctx, tools) {
     const combined = new Map()
     let later=0, empty=0, undated=0
     for (const item of data) {
-      if (!paper && item.buy_date && item.buy_date > snapshot.day) {later++; continue}
-      if (!item.symbol || !positive(item.qty)) {empty++; continue}
-      if (!paper && !item.buy_date) undated++
+      const d=paper?'':item.buy_date
+      const date=/^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d))
+        && new Date(d).toISOString().slice(0,10)===d ? d : ''
+      if (date && date > snapshot.day) {later++; continue}
+      if (!item.symbol?.trim() || !positive(item.qty)) {empty++; continue}
+      if (!paper && !date) undated++
       const symbol=item.symbol.trim().toUpperCase()
-      const row=combined.get(symbol) || {symbol,qty:0,cost:0,value:0,count:0}
+      const row=combined.get(symbol) || {symbol,qty:0,cost:0,value:0,count:0,buyDate:date}
+      // The empty string sorts first. One undated lot makes the start unknown.
+      if (date<row.buyDate) row.buyDate=date
       const quote=paper && item.asset_type && item.asset_type!=='stock' ? undefined : market.get(symbol)
       const unit=paper ? item.avg_cost : item.cost_price
       row.qty+=item.qty
@@ -77,11 +141,7 @@ function mountHoldings(el, ctx, tools) {
       const q=r.quote
       r.name=q?.name || r.symbol
       r.sector=q?.l1_name
-      r.known=positive(q?.close) && positive(q.m10) && positive(q.m30)
-      r.gap=r.known ? q.close/q.m10-1 : NaN
-      r.risk=r.known && (q.close<q.m30 || q.close<q.m10 || !!q.danger)
-      r.label=!r.known ? '周线缺失' : q.close<q.m30 ? '跌破三十周线' :
-        q.danger ? '加速后转弱' : q.close<q.m10 ? '跌破十周线' : '两线之上或持平'
+      Object.assign(r,holdingWeek(q))
     }
     rows.sort((a,b)=>Number(b.risk)-Number(a.risk) || (b.value||0)-(a.value||0))
     const priced=rows.filter(r=>positive(r.value))
@@ -93,11 +153,12 @@ function mountHoldings(el, ctx, tools) {
     const weight=v=>positive(total) ? v/total : NaN
     const warnings=[]
     if (later) warnings.push(`晚于周线日的 ${later} 笔已排除`)
-    if (undated) warnings.push(`${undated} 笔未填买入日，按现有登记计算`)
+    if (undated) warnings.push(`${undated} 笔买入日缺失或无效，按现有登记计算，相关股票不推定建仓日`)
     if (empty) warnings.push(`${empty} 笔代码或数量无效，已排除`)
     if (priced.length<rows.length) warnings.push(`${rows.length-priced.length} 只缺市值，未计入汇总`)
     if (priced.some(r=>!r.sector)) warnings.push(`${share(weight(sum(priced.filter(r=>!r.sector))))} 未匹配一级行业`)
-    if (priced.some(r=>!r.known)) warnings.push(`${share(weight(sum(priced.filter(r=>!r.known))))} 缺少周线，未归入转弱组`)
+    const partial=priced.filter(r=>!r.complete)
+    if (partial.length) warnings.push(`${share(weight(sum(partial)))} 周线依据不全，仅统计已确认的转弱条件`)
     if (!rows.length) {
       review.innerHTML=`<div class="card">${paper?'该账户暂无持仓。':'暂无有效批次。可在持仓提醒中登记股票、数量和成本。'}<small>${warnings.join(' · ')}</small></div>`
       return
@@ -106,7 +167,7 @@ function mountHoldings(el, ctx, tools) {
     const note=paper ? `当前模拟盘${payload.estimating?'盘中估值':'估值'}，权重包含现金。行情缺失时宿主可能按成本计价。仅技术状态采用周线日期。`
                      : '按登记股数和当周未复权收盘价估算，不含现金。请在持仓提醒中核对卖出、分红和送转后的数量与成本。'
     const weakValue=sum(weak)
-    const weakLabel=priced.some(r=>r.known)?share(weight(weakValue)):'—'
+    const weakLabel=weak.length||priced.some(r=>r.known)?share(weight(weakValue)):'—'
     const max=priced.reduce((v,r)=>Math.max(v,r.value),0)
     review.innerHTML=`
       <div class="card">
@@ -125,14 +186,15 @@ function mountHoldings(el, ctx, tools) {
         <div class="bar note"><label>若转弱持仓同时再跌 <select data-shock aria-label="转弱持仓跌幅">
           ${[5,10,20].map(x=>`<option value="${x}" ${x===shock?'selected':''}>${x}%</option>`).join('')}
         </select></label><b data-impact></b></div>
-        <small>转弱指周收低于十周线或三十周线，或出现加速后转弱。每只只计一次，其他资产价格不变。情景估算不代表预测。</small>
+        <small>转弱指周收低于十周线或三十周线，或近四周加速后周收低于五周线。每只只计一次，其他资产价格不变。情景估算不代表预测。</small>
       </div>
       <div class="card">
         <div class="head"><h3>持仓逐只核对 · 转弱优先</h3><select data-scope aria-label="持仓范围">
           <option value="all">全部持仓</option><option value="risk">仅看转弱</option><option value="unknown">数据不完整</option>
         </select></div>
         <div data-lines></div>
-        <small>浮盈按当前市值与持有成本之差计算，批次成本按股数加权。距十周线用同一复权口径计算。</small>
+        <small>周收与均线使用同一复权口径。首次跌破相对上周判断，连续两周按各周十周线确认。重回观察指近 13 周有连续破位，现站上十周线和上行的三十周线，周收超过前四周收盘高点。</small>
+        <small>浮盈按估值与持有成本计算，批次成本按股数加权。退出复核按需读取行情，不计入上方压力测试。</small>
       </div>`
     const impact=()=>{
       const loss=weakValue*shock/100
@@ -140,9 +202,23 @@ function mountHoldings(el, ctx, tools) {
     }
     $('[data-shock]').onchange=e=>{shock=Number(e.target.value);impact()}
     impact()
+    const levels=({quote:q,gap})=>{
+      if (!positive(q?.close)) return ''
+      const price=value=>positive(value)?money(value):'—'
+      const fields=[
+        '周收 '+money(q.close),
+        '十周线 '+price(q.m10)+'（'+pct(gap)+'）',
+        '三十周线 '+price(q.m30),
+        '上周收盘 / 十周线 '+price(q.prev_close)+' / '+price(q.prev_m10)
+      ]
+      if (q.accelerated) fields.push('近 4 周 '+pct(q.r4)+' · 近 26 周 '+pct(q.r26))
+      if (q.danger) fields.push(positive(q.m5)?'五周线 '+money(q.m5):'周收低于五周线')
+      return '<small>'+fields.join(' · ')+'</small>'
+    }
     const list=()=>{
+      closeReview()
       const scope=$('[data-scope]').value
-      const selected=rows.filter(r=>scope==='all'||(scope==='risk'?r.risk:!r.known||!positive(r.value)||!r.sector))
+      const selected=rows.filter(r=>scope==='all'||(scope==='risk'?r.risk:!r.complete||!positive(r.value)||!r.sector))
       const navList=selected.map(({symbol,name})=>({symbol,name}))
       $('[data-lines]').innerHTML=selected.map((r,i)=>`
         <div class="wd-line">
@@ -152,9 +228,16 @@ function mountHoldings(el, ctx, tools) {
           </button>
           <div><b>${share(weight(r.value))}</b><small>市值 ${amount(r.value)} 元</small></div>
           <div>浮盈 ${pct(r.value/r.cost-1)}<small>${r.count>1?r.count+' 批 · ':''}均价 ${money(r.cost/r.qty)}</small></div>
-          <div><span class="tag ${r.risk?'risk':r.known?'up':'soft'}">${r.label}</span><small>距十周线 ${pct(r.gap)}</small></div>
-        </div>`).join('')||'<p>没有符合条件的持仓。</p>'
+          <button data-risk-symbol="${esc(r.symbol)}" data-i="${i}" aria-expanded="false"
+            aria-controls="wd-review-${i}" aria-label="${esc(r.name)} 退出复核">退出复核</button>
+          <div class="wd-checks">
+            ${r.tags.map(([tone,label])=>`<span class="tag ${tone}">${label}</span>`).join('')}
+            ${levels(r)}
+          </div>
+        </div><div id="wd-review-${i}" hidden></div>`).join('')||'<p>没有符合条件的持仓。</p>'
       $('[data-lines]').onclick=e=>{
+        const button=e.target.closest('[data-risk-symbol]')
+        if (button) return toggleReview(button,selected[Number(button.dataset.i)],snapshot.day)
         const target=e.target.closest('[data-holding]')
         if (target && preview) ctx.ui.openStockPreview({...navList[Number(target.dataset.i)],navList})
       }
@@ -167,6 +250,7 @@ function mountHoldings(el, ctx, tools) {
     const id=book.value
     const ticket=++generation
     status.textContent='正在读取持仓与周线…'
+    closeReview()
     review.replaceChildren()
     try {
       const weekly=Promise.resolve().then(()=>tools.getSnapshot()).catch(()=>null)
@@ -193,6 +277,8 @@ function mountHoldings(el, ctx, tools) {
     const id=book.value
     const ticket=++generation
     book.disabled=true
+    closeReview()
+    review.replaceChildren()
     status.textContent='读取账户列表…'
     let accounts
     try {accounts=(await ctx.api.paperAccounts()).accounts} catch {accounts=null}
@@ -213,5 +299,5 @@ function mountHoldings(el, ctx, tools) {
   $('[data-reload]').onclick=refresh
   book.onchange=load
   refresh()
-  return ()=>{disposed=true; generation++;el.replaceChildren()}
+  return ()=>{disposed=true; generation++;closeReview();el.replaceChildren()}
 }

@@ -11,10 +11,10 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v2.1.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
-node examples/weekly_desk/frontend.test.mjs
+node --test examples/weekly_desk/*.test.mjs
 ```
 
 ## 同步上游时检查什么
@@ -29,6 +29,8 @@ node examples/weekly_desk/frontend.test.mjs
 | `library/resources` | 宿主 DSL 因子、自定义信号、按历史窗口过滤的两条日线策略 | 从空目录预检导入，验证依赖、重复导入、冷缓存选股和个人修改冲突。重算后再比较选股结果 |
 
 周线接口为 `GET /api/extensions/research.weekly-desk/discover?as_of=YYYY-MM-DD`，日期可省略。按 `columns` 展开 `rows`，依赖列名而非列号。返回实际交易日、数据来源、样本数、13 周收益中位数、可用周数和滞后天数。增加行业来源时只需适配成员表，保留证券代码、名称和三级行业字段。增加形态时让 `indicators` 返回一列布尔值，并在 `discoveryRules` 增加说明。日线策略只要符合宿主已发布的股票日线契约就可加入下拉框，无需改观察台。
+
+2.1 增加[退出复核与重新入场观察](../../docs/research/weekly-risk.md)。风险函数位于 `backend/risk.py`，与独立账户回放共享。按需读取 `GET /api/extensions/research.weekly-desk/risk?symbol=001309.SZ`，可附加公开截面日期 `as_of`。接口最多取 156 个完整周和本周已收盘日，在每个加速日预计算后续路径至本次截面，供浏览器选择观察起点。该历史路径只用于展示，禁止将从未来收盘得到的日期或峰值写回加速周用于信号。触发日期和均线分别使用当时可见数据。批次日、成本、数量及模拟账户信息不传入该接口。持仓及行业视图共用 `risk.js`，一次只展开一只。
 
 缓存只保存市场截面。浏览器合并同一日期的进行中请求，后端按数据目录、确认周、P0 清单和行情文件版本合并并发计算，进程内最多保留四份序列化结果。文件大小或修改时间、清单变化会使旧键失效。计算期间源数据变化时拒绝发布该次结果。没有持久化副本、迁移脚本、增量调度或额外 OSS 上传。行情同步和恢复沿用宿主流程，恢复后重新扫描。保持 P0 按摘要寻址的对象不可变，更换版本时原子切换清单。
 

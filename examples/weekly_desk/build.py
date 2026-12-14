@@ -10,7 +10,7 @@ BASE = Path(__file__).parent
 def page():
     parts = [
         (BASE / f"{name}.js").read_text(encoding="utf-8")
-        for name in ("discovery", "holdings", "hub")
+        for name in ("discovery", "risk", "holdings", "hub")
     ]
     main = (BASE / "weekly_desk.js").read_text(encoding="utf-8")
     # Extend the standalone watchlist page without rewriting its source.
@@ -20,7 +20,12 @@ def page():
 def build(dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(dest, "w", ZIP_DEFLATED) as z:
-        for path in ("extension.yaml", "backend/__init__.py", "backend/extension.py"):
+        for path in (
+            "extension.yaml",
+            "backend/__init__.py",
+            "backend/extension.py",
+            "backend/risk.py",
+        ):
             z.write(BASE / path, path)
         z.writestr("frontend/extension.mjs", page())
 

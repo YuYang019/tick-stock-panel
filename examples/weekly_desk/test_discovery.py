@@ -140,7 +140,7 @@ def test_managed_package_scan_holidays_and_cache_invalidation(tmp_path):
     registry.freeze()
     app.state.extension_registry = registry
     start_managed_extensions(app, ExtensionContext(1, tmp_path, SimpleNamespace()))
-    assert app.state.managed_extension_versions == {"research.weekly-desk": "2.0.0"}
+    assert app.state.managed_extension_versions == {"research.weekly-desk": "2.1.0"}
     assert store.runtime_pages(app.state.managed_extension_versions)[0].enabled
     with TestClient(app) as client:
         assert client.get(API).status_code == 422
@@ -177,3 +177,61 @@ def test_managed_package_scan_holidays_and_cache_invalidation(tmp_path):
         assert client.get(API, params=query).json()["rows"][0][i] == 150
         fixture_archive(tmp_path, dates, extra=[END])
         assert client.get(API, params=query).status_code == 422
+
+
+def test_weekly_close_history_and_daily_guard():
+    from examples.weekly_desk.backend.risk import review_sessions
+
+    days = [END - timedelta(weeks=26 - i) for i in range(27)]
+    days.extend(END + timedelta(days=n) for n in (3, 4, 5))
+    close = np.array([100.0] * 26 + [150.0, 160.0, 128.0, 155.0])
+    before = review_sessions(days[:-2], close[:-2], np.arange(27))
+    after = review_sessions(days, close, np.arange(27))
+    assert before["weeks"][-1]["guard"]["trigger"] is None
+    g = after["weeks"][-1]["guard"]
+    assert g["trigger"] == "2025-07-01" and g["peak"] == 160
+    assert g["drawdown"] == pytest.approx(155 / 160 - 1)
+    assert before["weeks"][:-1] == after["weeks"][:-1]
+    close[10] = np.nan
+    assert "guard" not in review_sessions(days, close, np.arange(27))["weeks"][-1]
+
+
+def test_recovery_needs_two_closes_below_and_current_rising_average():
+    close = np.full((50, 3), 100.0)
+    close[21:] = 120
+    close[-3] = 90
+    close[-2] = [85, 135, np.nan]
+    close[-1] = 145
+    vol = np.ones_like(close)
+    v = indicators(close, close, vol, close)
+    assert v["return_watch"].tolist() == [True, False, False]
+    assert not v["twice"].any()
+    close[-1] = 80
+    v = indicators(close, close, vol, close)
+    assert v["twice"].tolist() == [True, False, False]
+
+
+def test_history_ignores_future_bars_and_does_not_close_midweek(tmp_path):
+    from examples.weekly_desk.backend.extension import risk_history
+
+    sym = "001309.SZ"
+    dates = [END - timedelta(weeks=i) for i in range(37, -1, -1)]
+    dates.extend([END + timedelta(days=x) for x in [3, 4, 7]])
+    for day in dates:
+        folder = tmp_path / "kline_daily_enriched" / ("date=" + day.isoformat())
+        folder.mkdir(parents=True)
+        price = 100.0 if day < END else (155.0 if day == END else 120.0)
+        pl.DataFrame(
+            dict(date=[day], symbol=[sym], volume=[2.0], close=[price])
+        ).write_parquet(folder / "part.parquet")
+    fixture_archive(tmp_path, dates)
+    now = datetime(2025, 7, 4, 12)
+    out = risk_history(tmp_path, sym, date(2025, 6, 30), now)
+    assert (out["last"], out["week"]) == ("2025-06-30", "2025-06-27")
+    assert out["weeks"][-1]["guard"]["trigger"] == "2025-06-30"
+    assert risk_history(tmp_path, sym, None, now)["last"] == "2025-07-01"
+    assert (
+        risk_history(tmp_path, sym, END, now)["weeks"][-1]["guard"]["trigger"] is None
+    )
+    with pytest.raises(HTTPException):
+        risk_history(tmp_path, "../bad", END, now)

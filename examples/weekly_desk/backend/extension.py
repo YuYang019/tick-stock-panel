@@ -12,6 +12,8 @@ import numpy as np
 import polars as pl
 from fastapi import APIRouter, HTTPException, Response
 
+from . import risk
+
 EXTENSION_ID = "research.weekly-desk"
 EXTENSION_API_VERSION = 1
 _context = None
@@ -45,6 +47,20 @@ def setup(registrar):
             headers={"Cache-Control": "no-store"},
         )
 
+    @router.get("/risk")
+    def review(symbol: str, as_of: date | None = None):
+        if _context is None:
+            raise HTTPException(503, "观察台尚未启动")
+        try:
+            result = risk_history(Path(_context.data_dir), symbol, as_of)
+        except (OSError, ValueError, KeyError, pl.exceptions.PolarsError) as exc:
+            raise HTTPException(422, "无法读取风险复核所需的日线及交易日历。") from exc
+        return Response(
+            json.dumps(result, allow_nan=False),
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
     registrar.include_router(router)
 
 
@@ -55,7 +71,7 @@ def complete_friday(as_of=None, now=None):
     return d - timedelta(days=(d.weekday() - 4) % 7)
 
 
-def calendar(data, cut):
+def calendar(data, cut, count=50):
     groups = {}
     for p in sorted((data / "kline_daily_enriched").glob("date=*/part.parquet")):
         d = date.fromisoformat(p.parent.name[5:])
@@ -64,7 +80,7 @@ def calendar(data, cut):
         groups.setdefault(d + timedelta(days=4 - d.weekday()), []).append((d, p))
     if len(groups) < 36:
         raise HTTPException(422, "发现功能需要至少 36 个已完成交易周的全市场日线。")
-    weeks = list(groups.values())[-50:]
+    weeks = list(groups.values())[-count:]
     return weeks
 
 
@@ -203,16 +219,11 @@ def indicators(close, high, volume, raw):
         if len(close) >= 49
         else np.zeros(len(c), bool)
     )
-    accel = np.zeros(len(c), bool)
-    for shift in range(4):
-        x = close[: len(close) - shift]
-        speed = x[-1] / x[-5]
-        accel |= (
-            (x[-1] / x[-27] - 1 >= 0.3)
-            & (x[-1] > x[-27:-1].max(axis=0))
-            & (speed - 1 >= 0.25)
-            & (speed**2 > x[-5] / x[-13])
-        )
+    accelerated = risk.acceleration(close)
+    accel = accelerated[-4:].any(axis=0)
+    aligned10 = risk.aligned_mean(close, 10)
+    twice = risk.below_twice(close, aligned10)
+    setup = risk.return_setup(close, aligned10, risk.aligned_mean(close, 30))
     danger = accel & (c < close[-5:].mean(axis=0))
     trend = (rps >= 90) & rising & (c > m10[-1]) & (c > high[-5:-1].max(axis=0))
     pull = (rps >= 95) & rising & (c >= m10[-1]) & (c <= m10[-1] * 1.05)
@@ -226,6 +237,11 @@ def indicators(close, high, volume, raw):
         close=c,
         raw_close=raw[-1],
         danger=danger,
+        accelerated=accelerated[-1],
+        twice=twice[-1],
+        prev_close=close[-2],
+        prev_m10=m10[-2],
+        return_watch=setup[-1] & twice[-14:-1].any(axis=0),
         repeated=repeated & reclaim,
         r4=r4,
         r13=r13,
@@ -233,6 +249,7 @@ def indicators(close, high, volume, raw):
         rps=rps,
         vol=vol,
         m10=m10[-1],
+        m5=close[-5:].mean(axis=0),
         m30=m30[-1],
         reclaim=reclaim,
         trend=trend,
@@ -292,10 +309,10 @@ def _stamp(paths):
     return tuple((p, st.st_mtime_ns, st.st_size) for p in paths for st in [p.stat()])
 
 
-def check_dates(data, paths, weeks, cut):
+def check_dates(data, paths, weeks, cut, *, daily=False):
     # Never infer a completed shortened week just from a missing Friday partition.
     last = weeks[-1][-1][0]
-    end = last + timedelta(days=4 - last.weekday())
+    end = last if daily else last + timedelta(days=4 - last.weekday())
     if not paths:
         if last != end:
             raise HTTPException(
@@ -324,6 +341,60 @@ def check_dates(data, paths, weeks, cut):
     )
     if expected != actual:
         raise HTTPException(422, "日线分区与 P0 交易日不一致，请补齐日线和历史状态。")
+
+
+def risk_history(data, symbol, as_of=None, now=None):
+    """Keep completed-week decisions separate from subsequent daily marks."""
+    if not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", symbol):
+        raise HTTPException(422, "需要有效的 A 股代码。")
+    now = now or datetime.now(timezone(timedelta(hours=8)))
+    last_close = now.date() - timedelta(days=int(now.hour < 16))
+    until = min(as_of or last_close, last_close)
+    cut = complete_friday(until, now)
+    weeks = calendar(data, cut, count=156)
+    end = weeks[-1][-1][0]
+    paths = archive_paths(data, end.strftime("%Y%m%d"))
+    extra = []
+    cursor = cut + timedelta(days=1)
+    while cursor <= until:
+        path = (
+            data
+            / "kline_daily_enriched"
+            / f"date={cursor.isoformat()}"
+            / "part.parquet"
+        )
+        if path.is_file():
+            extra.append((cursor, path))
+        cursor += timedelta(days=1)
+    sessions = [pair for week in weeks for pair in week] + extra
+    files = [p for _, p in sessions]
+    days = [d for d, _ in sessions]
+    refs = files + ([data / "research/p0/current.json"] if paths else [])
+    stamp = _stamp(refs)
+    check_dates(data, paths, weeks, cut)
+    if extra and paths:
+        check_dates(data, paths, weeks + [extra], extra[-1][0], daily=True)
+    quotes = (
+        pl.scan_parquet(files)
+        .filter(
+            (pl.col("symbol") == symbol)
+            & (pl.col("volume") > 0)
+            & (pl.col("close") > 0)
+        )
+        .select("date", "close")
+        .collect()
+    )
+    if quotes.is_empty():
+        raise HTTPException(422, "该代码缺少可用日线。")
+    if quotes["date"].n_unique() != len(quotes):
+        raise HTTPException(422, "日期重复，请检查行情。")
+    prices = dict(quotes.iter_rows())
+    close = np.asarray([prices.get(d, np.nan) for d in days], dtype=float)
+    ends = np.cumsum([len(w) for w in weeks]) - 1
+    result = risk.review_sessions(days, close, ends)
+    if _stamp(refs) != stamp:
+        raise HTTPException(409, "行情已更新，请重试。")
+    return dict(symbol=symbol, week=end.isoformat(), verified=bool(paths), **result)
 
 
 def snapshot(data, as_of=None):

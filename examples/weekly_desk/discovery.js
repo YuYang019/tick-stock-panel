@@ -4,6 +4,7 @@ const discoveryRules = {
   trend: ['趋势突破','13 周 RPS ≥ 90，十周线高于上行的二十周线，周收高于十周线及前四周最高价。'],
   reclaim: ['反转观察','此前十二周均收于当时的 24 周线下，本周日均量达到前十周均值 1.5 倍并收回该线。默认去掉十三周前已触发的重复形态。'],
   pull: ['强势回踩','13 周 RPS ≥ 95，十周线高于上行的二十周线，收在十周线上方 0–5%。可能同时有短期转弱风险。'],
+  return_watch: ['重回观察','此前十三周内曾连续两周跌破各自十周线。现站上十周及三十周线，三十周线高于四周前，突破前四周最高周收。只复核形态，未核实个人卖出记录。'],
   retry: ['再次突破','此前十三周曾跌破十周线，现重回线上，超过前四周最高周收盘，三十周线高于四周前。'],
 }
 function median(values) {
@@ -88,13 +89,15 @@ function mountDiscovery(el,ctx,tools) {
     <details><summary>筛选口径与数据限制</summary><p>各行业以当日股票池内全部成分为分母，集中触发须同时满足所选家数和占比，默认至少 3 只且占比至少 25%。一级到三级为不同分组，未分类不参加集中判断。行业涨幅为有效成分的中位数，十周线上占比仅计有完整均线者。RPS 是全市场 13 周涨幅百分位，数值不代表上涨概率。搜索和策略交集只缩小候选名单，不重算行业比例。各路线可能重叠。日线运行使用宿主保存的参数及返回条数上限。周线信号仅供复盘。</p></details>
   </div>`
   let generation=0,revision=0,snapshot=null,route='trend',chosen='',match=null,plans=[],stockOrder='rps'
+  let releaseRisk=null,scanDay
   function passed(s) {return !match||match.has(s.symbol)}
   function render() {
     if(!snapshot)return
+    releaseRisk?.();releaseRisk=null
     const term=$('search').value.trim().toLowerCase()
     $('dedup').hidden=route!=='reclaim'
     const allow=$('repeat').checked
-    $('routes').innerHTML=Object.entries(discoveryRules).map(([k,[title]])=>{
+    $('routes').innerHTML=Object.entries(discoveryRules).filter(([k])=>k!=="return_watch"||snapshot.stocks.some(s=>k in s)).map(([k,[title]])=>{
       const n=snapshot.stocks.filter(s=>s[k]&&(k!=='reclaim'||allow||!s.repeated)).length
       return '<button data-route="'+k+'" aria-pressed="'+(route===k)+'" class="'+(route===k?'on':'')+'">'+title+'<b>'+n+'</b></button>'
     }).join('')
@@ -146,6 +149,15 @@ function mountDiscovery(el,ctx,tools) {
       const pos=s.r13==null?'—':(1+peers.filter(p=>p.r13>s.r13).length)+' / '+peers.length
       for(const el of $('matches').children)el.classList.toggle('on',el===button)
       $('inspect').innerHTML=`<div class="note"><b>${esc(s.name||s.symbol)}</b>　周收 ${money(s.close)}　十周线 ${money(s.m10)}　三十周线 ${money(s.m30)}　同行 13 周排名 ${pos}　周量比 ${money(s.vol)}　13 周 ${pct(s.r13)}</div>`+(ctx.ui?.openStockPreview?'<button id="open">个股详情与自选 ↗</button><small>详情默认展示宿主当前行情，回看请核对主图日期。</small>':'')
+      releaseRisk?.();releaseRisk=null
+      if(!demo && 'twice' in s){
+        $('inspect').insertAdjacentHTML('beforeend','<button id="openRisk" aria-expanded="false">退出复核</button><div id="riskPath"></div>')
+        $('openRisk').onclick=()=>{
+          if(releaseRisk){releaseRisk();releaseRisk=null}
+          else releaseRisk=mountRiskReview($('riskPath'),ctx,{symbol:s.symbol,name:s.name,weekDay:snapshot.day,asOf:scanDay})
+          $('openRisk').setAttribute('aria-expanded',String(!!releaseRisk))
+        }
+      }
       if($('open'))$('open').onclick=()=>ctx.ui.openStockPreview({symbol:s.symbol,name:s.name,navList:rows.map(({symbol,name})=>({symbol,name}))})
     }
   }
@@ -169,8 +181,10 @@ function mountDiscovery(el,ctx,tools) {
     $('scan').disabled=true
     $('status').textContent='正在按交易周核对行业成分与行情…'
     try{
-      const data=await tools.getSnapshot($('when').value)
+      const requestDay=$('when').value
+      const data=await tools.getSnapshot(requestDay)
       if(token!==generation)return
+      scanDay=requestDay
       snapshot=data
       const ths=data.source.includes('同花顺')
       const level=$('level').value
@@ -225,5 +239,5 @@ function mountDiscovery(el,ctx,tools) {
   for(const key of ['level','order','repeat','cluster','minimum','percentage'])$(key).onchange=()=>{chosen='';render()}
   $('search').oninput=()=>{chosen='';render()}
   load()
-  return ()=>{generation++;revision++;box.remove()}
+  return ()=>{generation++;revision++;releaseRisk?.();box.remove()}
 }
