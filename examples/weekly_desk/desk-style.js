@@ -2315,4 +2315,71 @@ summary {
   .recap-row .spark {min-width:40px}
 }
 
+/* 5.6. Keep compact rows in the existing shadow root, stack by information group. */
+.wp-board,.wp-breakdown {--wp-color:var(--teal);min-width:0}
+.wp-board.wp-danger,.wp-breakdown.wp-danger{--wp-color:var(--amber)}
+.wp-breakdown {padding:12px 14px;background:color-mix(in srgb,var(--wp-color) 6%,var(--base));border:1px solid color-mix(in srgb,var(--wp-color) 28%,var(--bd));border-radius:9px;font-size:13px}
+.wp-breakdown b,.wp-score b,.wp-breakdown summary,.wp-score .bar{color:var(--wp-color)}
+.wp-breakdown details{margin-top:8px;color:var(--mut);font-size:12px}
+.wp-breakdown .select {padding:5px 7px;min-width:0;font-size:13px}
+#wp-size {width:64px}
+.wp-cats{display:grid;gap:6px;margin:14px 0}
+.wp-cats>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wp-cats small{margin-right:6px}
+.wp-cat{border:1px solid transparent;font-size:13px;color:var(--mut);padding:5px 7px;border-radius:6px}
+.wp-cat span{font-size:11px;color:var(--dim)}
+.wp-cat.on,.wp-cat:hover,.wp-score[aria-expanded=true]{color:var(--teal);background:var(--tint);border-color:var(--bd)}
+.wp-board .wp-more{display:none}
+.wp-factors{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:12px 0}
+.details .wp-factors{grid-template-columns:repeat(2,minmax(0,1fr))}
+.wp-row{display:grid;grid-template-columns:88px 1.2fr 1.15fr .8fr 1.1fr 1.5fr 1.4fr .9fr 27px;align-items:center;padding:13px 1px;gap:13px;border-bottom:1px solid var(--bd);cursor:pointer;font-size:13px}
+.wp-row:hover{background:var(--lift)}
+.wp-row>*{min-width:0;overflow-wrap:anywhere}
+.wp-row b{font-size:15px}
+.wp-row .spark{max-height:40px;width:100%}
+.wp-row small,.wp-event small,.wp-reason small,.wp-breakdown small{font-size:12px;color:var(--dim);display:block;margin-top:3px}
+.wp-score{text-align:left;padding:3px 7px 3px 2px;border-radius:6px}
+.wp-score b{font-size:18px}
+.wp-score small{font-size:11px}
+.wp-head{font-size:12px;color:var(--dim);cursor:default;padding-bottom:8px}
+.wp-reason{display:grid;align-content:start;gap:6px;padding:13px 15px;background:var(--base);border:1px solid var(--bd);border-radius:9px;text-align:left;color:var(--mut);font-size:13px}
+.wp-reason strong{font-size:15px;color:var(--ink)}
+.wp-exposure{margin-top:12px}.wp-exposure,.wp-feed{padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;border-radius:8px;background:var(--tint);font-size:13px}
+.wp-feed{margin-top:10px;background:var(--lift)}
+.wp-event{background:var(--lift);border-radius:7px;border-left:2px solid var(--blue);padding:11px;margin:9px 0}
+.wp-weights,.wd-weights{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;font-size:12px}
+.wp-protection{padding:12px 0;border-top:1px solid var(--bd);font-size:13px}
+.wp-protection summary,.wp-breakdown summary{cursor:pointer}
+.wp-chart{width:100%;display:block;margin:10px 0}
+.wp-chart text{fill:var(--mut);font-size:13px}
+.wp-charts{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px;margin-top:15px}
+.wp-steps input{flex:1;min-width:120px;accent-color:var(--teal)}
+.sheet.wp-wide{width:min(1200px,100%)}
+@media(max-width:1100px){
+ .wp-row{grid-template-columns:70px 1.1fr .94fr .8fr 1fr 1.18fr 1.26fr .8fr 20px;gap:7px}
+ .wp-row b{font-size:14px}.wp-factors{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .wp-breakdown .row{flex-wrap:wrap}
+ .wp-charts{grid-template-columns:1fr}
+}
+@media(max-width:840px){
+ .wp-row{grid-template-columns:66px minmax(0,1fr) minmax(0,1fr) 22px;gap:7px}
+ .wp-row>:nth-child(3){grid-area:2/1/3/3}
+ .wp-row>:nth-child(4){grid-area:1/3;text-align:right}
+ .wp-row>:nth-child(5){grid-area:3/1/4/3}
+ .wp-row>:nth-child(6){grid-area:3/3/4/5}
+ .wp-row>:nth-child(7){grid-area:4/1/5/5;display:flex;align-items:center;gap:8px}
+ .wp-row>:nth-child(8){grid-area:2/3/3/5}
+ .wp-row>:nth-child(9){grid-area:1/4}
+ .wp-head{display:none}
+ .wp-cats small{display:none}
+ .wp-cats:not(.wp-show) div:not(:first-child) .wp-cat:not(.on),.wp-cats:not(.wp-show) div:first-child .wp-cat:nth-child(n+7):not(.on){display:none}
+ .wp-board .wp-more{display:block;justify-self:start}
+ .wp-cats>div{gap:3px}.wp-cat{font-size:12px;padding:4px}
+ .wp-factors,.wd-weights{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .wp-exposure,.wp-feed,.wp-breakdown{font-size:12px;padding:9px}
+ .wp-board .search {max-width:100%}
+ .wp-board .select{max-width:100%}
+ .wp-chart text{font-size:19px}
+ .recap .g3{grid-template-columns:minmax(0,1fr)}
+}
 `

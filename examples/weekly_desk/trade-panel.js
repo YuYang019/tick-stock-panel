@@ -8,7 +8,7 @@ function wdTradePanel(el,plan,tools,onCycle){
   const weight=value=>value===0?'0%':Number.isFinite(value)?(value/ assets*100).toFixed(1)+'%':'—'
   const pctInt=x=>Math.round(100*x)+'%'
   const tone=i=>i.delta<0?'cutback':i.delta>0?'increase':i.action==='持有'?'keep':'defer'
-  const operation=i=>i.action==='待核对'?'核对资料':i.delta?
+  const operation=i=>i.delta<0&&i.sellable!=null&&i.sellable<-i.delta?'拟卖 '+fmt(-i.delta)+' 股 · 可卖 '+fmt(i.sellable)+' 股':i.action==='待核对'?'核对资料':i.delta?
     (i.delta>0?'买入 ':'卖出 ')+fmt(Math.abs(i.delta))+' 股':i.qty?'持有 '+fmt(i.qty)+' 股':'暂不开仓'
   const transition=(v,t)=>'<span>'+weight(v)+'</span>'+ic('arrow',15)+'<b>'+weight(t)+'</b>'
   const count=items.filter(i=>i.qty).length
@@ -34,6 +34,7 @@ function wdTradePanel(el,plan,tools,onCycle){
       <div><small>可用现金 / 元</small><b>${fmt(cash)}</b></div>
       <div><small>持仓 / 上限</small><b>${count} / ${rules.slots} 只</b></div>
     </div>
+    ${plan.exposure&&typeof wdExposure==='function'?wdExposure(plan,rules):''}
     ${items.length?`<section class="tp-table">
       <div class="tp-row tp-head"><span>标的</span><span>近 18 周</span><span>本周建议</span><span>当前仓位　→　参考仓位</span><span>参考操作</span><span>主要原因</span></div>
       ${items.map(row).join('')}</section><div class="tp-detail"></div>`:''}
@@ -89,6 +90,7 @@ function wdTradePanel(el,plan,tools,onCycle){
       <div class="row wrap"><h3>${esc(reason)}</h3>${ok?btn('edit:'+symbol,'备注','edit','link'):''}</div>
       ${i.action==='待核对'?'<p>行情或持仓有缺项，不推算买卖数量。</p>':
         section('stock','触发依据',trigger)+section('date','执行时点',when)+section('history','下次复核',next)}
+      ${i.pressure&&typeof wdTradeRisk==='function'?wdTradeRisk(i,plan,data):''}
       ${data.quality?.rows[symbol]?wdQualityNote(data.quality.rows[symbol],q):''}
       <div class="tp-math">
         <div class="row wrap"><small>未复权 ${money(price)} 元${amount?' · '+(delta?delta>0?'买入':'卖出':'持有')+'约 '+fmt(amount)+' 元':''}</small>

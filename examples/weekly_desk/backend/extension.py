@@ -30,6 +30,19 @@ def startup(context):
     _cache.clear()
 
 
+def register_scheduled_jobs(context):
+    from . import daily_watch
+    from functools import partial
+
+    if context.register_interval is not None:
+        context.register_interval(
+            "research.weekly-desk.close",
+            15,
+            partial(daily_watch.run, Path(context.data_dir)),
+        )
+        daily_watch.scheduled = True
+
+
 def setup(registrar):
     router = APIRouter(prefix=f"/api/extensions/{EXTENSION_ID}")
 
@@ -878,6 +891,7 @@ def snapshot(data, as_of=None):
         result["concepts"] = concept_snapshot(data, day) if paths else None
         result["name_history"] = periods is not None
         result["weeks"] = len(weeks)
+        result["evidence_version"] = "structure-1"
         result["lag"] = (cut - last).days
         if (
             index != index_stamp()

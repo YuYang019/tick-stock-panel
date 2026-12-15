@@ -347,7 +347,7 @@ def _prepare(app: FastAPI, context: ExtensionContext, store: ExtensionPackageSto
             raise ValueError("扩展 startup(context) 必须是同步函数")
         startup(context)
     registry.freeze()
-    return registrar, registry
+    return registrar, registry, getattr(module, "register_scheduled_jobs", None)
 
 
 def start_managed_extensions(app: FastAPI, context: ExtensionContext) -> None:
@@ -357,6 +357,7 @@ def start_managed_extensions(app: FastAPI, context: ExtensionContext) -> None:
     store = ExtensionPackageStore(context.data_dir)
     running: dict[str, str] = {}
     app.state.managed_extension_versions = running
+    app.state.managed_schedules = {}
     try:
         ids = store._ids()
     except ValueError:
@@ -388,7 +389,7 @@ def start_managed_extensions(app: FastAPI, context: ExtensionContext) -> None:
                 lifespan_before = app.router.lifespan_context
                 revision = store._revision(state)
                 try:
-                    registrar, registry = _prepare(app, context, store, extension_id, version, state)
+                    registrar, registry, schedule = _prepare(app, context, store, extension_id, version, state)
                     for router in registrar.routers:
                         app.include_router(router)
                     # Lifespan runs after the production SPA catch-all is mounted.
@@ -413,6 +414,8 @@ def start_managed_extensions(app: FastAPI, context: ExtensionContext) -> None:
                         store._write(extension_id, next_state)
                     app.state.extension_registry = registry
                     running[extension_id] = version
+                    if callable(schedule) and not inspect.iscoroutinefunction(schedule):
+                        app.state.managed_schedules[extension_id] = schedule
                     app.openapi_schema = None
                     break
                 except Exception as exc:  # noqa: BLE001 — optional code cannot leave partial routes or policies
@@ -431,3 +434,18 @@ def start_managed_extensions(app: FastAPI, context: ExtensionContext) -> None:
         except Exception:  # noqa: BLE001 — corrupt records must not stop unrelated extensions
             continue
     app.state.managed_extensions_started = True
+
+
+def schedule_managed_extensions(app: FastAPI, context: ExtensionContext) -> None:
+    """Only published versions can attach jobs, once the host scheduler exists."""
+    if context.register_interval is None:
+        return
+    pending = getattr(app.state, "managed_schedules", {})
+    for extension_id in list(pending):
+        hook = pending.pop(extension_id)
+        try:
+            hook(context)
+        except Exception:  # noqa: BLE001 — Optional jobs must not prevent the host from starting.
+            import logging
+
+            logging.getLogger(__name__).warning("extension schedule unavailable: %s", extension_id)

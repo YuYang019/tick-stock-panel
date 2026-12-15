@@ -245,6 +245,12 @@ async def _bootstrap_market_and_schedulers(
         log.warning("scheduler not started: %s", e)
         app.state.scheduler = None
 
+    from app.extensions.packages import schedule_managed_extensions
+
+    schedule_managed_extensions(
+        app, current_extension_context(data_dir=store.data_dir, repository=repo, scheduler=app.state.scheduler),
+    )
+
     # depth sealed: 启动补跑(当天文件不存在) + 盘中轮询(有能力时)
     try:
         depth_service.boot_check()

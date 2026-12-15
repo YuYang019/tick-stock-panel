@@ -31,19 +31,22 @@ function wdPlanSnapshot(base,reply,settings,source){
 // Only an explicitly reconciled portfolio reaches the same-origin service.
 // Keep personal records, broker identifiers and free-form notes out of the request.
 async function wdFetchAdvice(api,inputs,rows,cycles,tools){
-  const {day,swing,assets,cash,peak,locked,rules}=inputs
+  const {day,swing,assets,cash,peak,locked}=inputs
+  const {advanced,...rules}=inputs.rules
+  const pressure=advanced&&(tools.data.insights||advanced.pressure.enabled)?advanced.pressure:undefined
   const positions=rows.map(r=>({symbol:r.symbol,qty:r.qty,cycle:cycles.has(r.symbol),
-    cost:Number.isFinite(r.cost)&&r.cost>0?r.cost:null}))
+    ...(Number.isSafeInteger(r.sellable)?{sellable:r.sellable}:{}),cost:Number.isFinite(r.cost)&&r.cost>0?r.cost:null}))
   const watch=[...tools.watch]
   const result=await api.extensionRequest('research.weekly-desk','advice?as_of='+friday(day),{
     method:'POST',timeoutMs:120000,quiet:true,
     body:JSON.stringify({account_day:day,source_id:swing.source_id,verified:true,
-      positions,watch,assets,cash,peak,locked,rules})
+      positions,watch,assets,cash,peak,locked,rules,pressure})
   })
   const expected=[...new Set([...rows.map(r=>r.symbol),...watch])]
   if(!result?.ready||result.meta?.day!==day||result.meta.source_id!==swing.source_id||
       !Array.isArray(result.items)||result.items.length!==expected.length||
       result.assets!==assets||result.cash!==cash||
+      (pressure&&Object.keys(pressure).some(k=>result.pressure?.[k]!==pressure[k]))||
       Object.keys(rules).some(k=>result.rules?.[k]!==rules[k])){
     throw Error('同周账户或规则已变更')
   }

@@ -191,6 +191,8 @@ async def verify_mcp():
             assert listed.keys() == WEEKLY_TOOLS.keys()
             for name, (endpoint, params) in WEEKLY_TOOLS.items():
                 args = dict(params, as_of=day)
+                if endpoint in {"profile", "risk"}:
+                    args["include_evidence"] = True
                 result = await server.mcp.call_tool(name, args)
                 assert not result.is_error
                 data = json.loads(result.content[0].text)
@@ -199,7 +201,11 @@ async def verify_mcp():
                     data["params"].keys()
                     <= listed[name].input_schema["properties"].keys()
                 )
-                assert all(data["params"][k] == str(v) for k, v in args.items())
+                assert all(
+                    data["params"][k]
+                    == (str(v).lower() if isinstance(v, bool) else str(v))
+                    for k, v in args.items()
+                )
                 print(name, "GET", data["path"], "OK")
         server._client.close()
 

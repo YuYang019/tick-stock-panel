@@ -311,6 +311,28 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
             base_url="http://test" + BASE + "v1/",
         ) as http:
             assert (await http.get("candidates")).status_code == 401
+            for path in (
+                "../insights",
+                "../missed",
+                "../attribution",
+                "../after-close",
+            ):
+                assert (
+                    await http.post(path, headers=research, json={})
+                ).status_code == 403
+            for path in ("../timeline", "../after-close"):
+                assert (await http.get(path, headers=research)).status_code == 403
+            monkeypatch.setattr(agent.View, "risk", lambda *a, **kw: {})
+            monkeypatch.setattr(
+                agent.evidence, "public", lambda v, k: dict(day=v.day, symbol=k)
+            )
+            data = (await http.get("risk?symbol=" + A, headers=research)).json()
+            assert "evidence_v2" not in data
+            res = await http.get(
+                "risk?symbol=" + A + "&include_evidence=true", headers=research
+            )
+            assert res.json()["evidence_v2"] == {"day": DAY, "symbol": A}
+
             assert (await http.get("candidates", headers=private)).status_code == 403
             result = await http.get("candidates?route=quality&size=1", headers=research)
             assert result.status_code == 200

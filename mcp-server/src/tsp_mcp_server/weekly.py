@@ -9,6 +9,7 @@ class Holding(TypedDict, total=False):
     qty: Required[int]
     cost: float
     cycle: bool
+    sellable: int
 
 
 def register_weekly(mcp, has, call):
@@ -67,9 +68,10 @@ def register_weekly(mcp, has, call):
             as_of: str | None = None,
             weeks: int = 26,
             include_history: bool = True,
+            include_evidence: bool | None = None,
             include_context: bool | None = None,
         ) -> str:
-            """个股周线研究包。使用 001309.SZ 格式。读取 1 至 104 周量价、概念、趋势排名、轮动、风险和可选的近期历史信号。include_context 附当周趋势池内的观察依据。"""
+            """个股周线研究包。使用 001309.SZ 格式。读取 1 至 104 周量价、概念、趋势排名、轮动、风险和可选的近期历史信号。include_evidence 在 5.6 及以上版本附日周阶段、评分、反证和确认日。include_context 附当周趋势池内的观察依据。"""
             return read("profile", locals())
 
         @mcp.tool()
@@ -100,8 +102,9 @@ def register_weekly(mcp, has, call):
             as_of: str | None = None,
             weeks: int = 13,
             peak_drop: float = 0.2,
+            include_evidence: bool | None = None,
         ) -> str:
-            """个股已完成周的十周线破位、连续确认及加速后回撤保护。peak_drop 为小数，默认 0.2。"""
+            """个股已完成周的十周线破位、连续确认及加速后回撤保护。peak_drop 为小数，默认 0.2。5.6 起可传 include_evidence 查询量价与分歧区。"""
             return read("risk", locals())
 
     if has("read:advice"):
@@ -118,6 +121,7 @@ def register_weekly(mcp, has, call):
             as_of: str | None = None,
             locked: bool = False,
             rules: dict | None = None,
+            pressure: dict | None = None,
             source_id: str | None = None,
         ) -> str:
             """仅用用户已明确核对的账户或虚拟示例计算，无权读取真实账户或下单。account_day 是估值周末实际交易日，as_of 是查询截止日期。assets 含现金，peak 剔除出入金，单位元。持仓逐只提供 symbol、qty，可选 cost 为总成本、cycle 为周期仓。watch 按优先级列出关注代码。跨次调用需传回 budget.lock，未知不要猜测。"""
@@ -132,6 +136,8 @@ def register_weekly(mcp, has, call):
                 locked=locked,
                 source_id=source_id,
             )
+            if pressure is not None:
+                data["pressure"] = pressure
             if rules is not None:
                 data["rules"] = rules
             return call(

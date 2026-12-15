@@ -301,3 +301,26 @@ with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) a
            "AUTH_PASSWORD": "", "WATCHDOG_ENABLED": "false", "BACKTEST_MATRIX_CACHE_PREWARM": "false"}
     result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr[-3000:]
+
+
+def test_only_active_package_receives_scheduler_once(tmp_path):
+    from app.extensions.packages import schedule_managed_extensions
+
+    body = """from fastapi import APIRouter
+EXTENSION_ID = 'demo.research'
+EXTENSION_API_VERSION = 1
+def setup(registrar):
+    registrar.include_router(APIRouter())
+def register_scheduled_jobs(context):
+    context.register_interval('demo.research.watch', 15, lambda: None)
+"""
+    store = ExtensionPackageStore(tmp_path)
+    install(store, bundle(extra={"backend/extension.py": body}))
+    boot(tmp_path)
+    install(store, bundle("2.0.0", broken=True))
+    app, _ = boot(tmp_path)
+    jobs = []
+    context = ExtensionContext(1, tmp_path, SimpleNamespace(), lambda *args: jobs.append(args))
+    schedule_managed_extensions(app, context)
+    schedule_managed_extensions(app, context)
+    assert [job[:2] for job in jobs] == [("demo.research.watch", 15)]

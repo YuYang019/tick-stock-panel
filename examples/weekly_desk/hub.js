@@ -101,6 +101,7 @@ function deskPublicTask(data,keys,event){
   task.candidates=keys.map(symbol=>{
     const stock=data.stocks[symbol]
     const r=rows.get(symbol)||{...pickFacts(stock,'symbol name close m10 m24 vol r13 rps'),routes:[],industry:swingString(stock.l3_name)}
+    if(data.insights?.rows[symbol]&&typeof wdExportEvidence==='function')r.evidence_v2=wdExportEvidence(data,symbol)
     if(data.conceptDay&&stock.concepts?.length){
       r.concepts={source:'东财概念板块',day:data.conceptDay,names:[...stock.concepts]}
     }

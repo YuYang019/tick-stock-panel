@@ -62,7 +62,14 @@ class Rules(StrictInput):
         )
 
 
+class Pressure(StrictInput):
+    enabled: bool = False
+    budget: float = Field(default=0.01, gt=0, le=1)
+    gap: float = Field(default=0.05, ge=0, lt=1)
+
+
 class Position(StrictInput):
+    sellable: int | None = Field(default=None, ge=0, le=10**12)
     symbol: Symbol
     qty: int = Field(gt=0, le=10**12)
     cost: Money | None = Field(None, description="当前持仓总成本（元），缺失时不追加")
@@ -70,6 +77,7 @@ class Position(StrictInput):
 
 
 class Portfolio(StrictInput):
+    pressure: Pressure = Field(default_factory=Pressure)
     account_day: date = Field(
         strict=False, description="持仓估值交易日，须与响应 day 相等"
     )
@@ -100,6 +108,8 @@ class Portfolio(StrictInput):
             or self.cash > self.assets
         ):
             raise ValueError("请核对账户净值、现金和历史高点")
+        if any(p.sellable is not None and p.sellable > p.qty for p in self.positions):
+            raise ValueError("可卖数量超过持仓")
         if len({r.symbol for r in self.positions}) != len(self.positions) or len(
             set(self.watch)
         ) != len(self.watch):
@@ -109,6 +119,75 @@ class Portfolio(StrictInput):
 
 def positive(value):
     return isinstance(value, (float, int)) and math.isfinite(value) and value > 0
+
+
+def fee(value, sell=False):
+    return (
+        (max(5, value * 0.0002) + value * (0.00051 + (0.0005 if sell else 0)))
+        if value > 0
+        else 0
+    )
+
+
+def pressure_limit(account, item, lot):
+    """Unadjusted reference and loss including the residual position and modeled fees."""
+    price, line, close = item["price"], item["line"], item["close"]
+    if not all(positive(v) for v in (price, line, close)):
+        return None
+    spec = account.pressure
+    raw = price * line / close
+    target = raw * (1 - spec.gap)
+    limit = spec.budget * account.assets
+
+    def loss(buy):
+        n = item["qty"] + buy
+        return max(0, price - target) * n + fee(buy * price) + fee(target * n, True)
+
+    low, high = 0, int(account.assets / price / 100) if raw < price else 0
+    while low < high:
+        mid = (low + high + 1) // 2
+        if loss(mid * 100) <= limit:
+            low = mid
+        else:
+            high = mid - 1
+    n = low * 100 if low * 100 >= lot else 0
+    return dict(
+        raw_line=raw,
+        stress_price=target,
+        budget=limit,
+        shares=n,
+        existing_loss=loss(0),
+        loss=loss(n),
+    )
+
+
+def scenarios(account, p, price, lot):
+    """Shares are hypothetical until the caller can confirm sellable inventory."""
+    rows = []
+    for divisor, label in [(0, "不动"), (3, "减三分之一"), (2, "减半"), (1, "退出")]:
+        sell = (
+            p.qty if divisor == 1 else p.qty // (divisor * 100) * 100 if divisor else 0
+        )
+        n = p.qty - sell
+        allowed = not divisor or (
+            (divisor == 1 or min(sell, n) >= lot)
+            and (p.sellable is None or sell <= p.sellable)
+        )
+        rows.append(
+            dict(
+                label=label,
+                available=allowed,
+                verified=p.sellable is not None,
+                sell=sell if allowed else None,
+                remaining=n if allowed else None,
+                weight=n * price / account.assets if allowed else None,
+                loss=n * price * 0.10 if allowed else None,
+                after_cash=account.cash + sell * price - fee(sell * price, True)
+                if allowed
+                else None,
+            )
+        )
+    return rows
 
 
 def calculate(account, day, market, stocks, reversals):
@@ -177,6 +256,13 @@ def calculate(account, day, market, stocks, reversals):
     )
     available = account.cash
     room = account.assets * rules.totalCap - invested
+    exposure = dict(
+        sectors=[
+            dict(name=k or "行业未知", value=v, weight=v / account.assets)
+            for k, v in sorted(sectors.items(), key=lambda pair: -pair[1])
+        ],
+        shock=invested * 0.1,
+    )
     items = []
     for symbol in dict.fromkeys([*held, *account.watch]):
         p = held.get(symbol)
@@ -223,6 +309,10 @@ def calculate(account, day, market, stocks, reversals):
             target=qty,
             sector=sector,
         )
+        item["pressure"] = pressure_limit(account, item, lot)
+        if p:
+            item["scenarios"] = scenarios(account, p, price, lot)
+            item["sellable"] = p.sellable
         if not all(map(positive, (price, close, line))):
             item.update(action="待核对", reason="周线、股数或估值不完整")
         elif p and below:
@@ -319,10 +409,13 @@ def calculate(account, day, market, stocks, reversals):
                         "同行业上限",
                     )
                 )
+            if account.pressure.enabled:
+                available_shares = item["pressure"]["shares"] if item["pressure"] else 0
+                caps.append((price * available_shares, "压力上限"))
             limit, cap = min(caps, key=lambda pair: pair[0])
             shares = math.floor((limit + 1e-8) / price / 100) * 100
             if shares < lot or shares > 2**53 - 1:
-                item.update(reason=f"{cap}限制，额度不足 {lot} 股")
+                item.update(cap=cap, reason=f"{cap}限制，额度不足 {lot} 股")
             else:
                 amount = shares * price
                 available -= amount * 1.0005 + max(5, amount * 0.0002)
@@ -343,10 +436,19 @@ def calculate(account, day, market, stocks, reversals):
                 )
         item["delta"] = item["target"] - qty
         item["target_weight"] = item["target"] * (price or 0) / account.assets
+        if item["pressure"]:
+            target = item["pressure"]["stress_price"]
+            item["pressure"]["after_loss"] = (
+                max(0, price - target) * item["target"]
+                + fee(item["target"] * target, True)
+                + fee(abs(item["delta"]) * price, item["delta"] < 0)
+            )
         items.append(item)
     reference = invested + sum(i["delta"] * (i["price"] or 0) for i in items)
     return dict(
         items=items,
+        exposure=exposure,
+        pressure=account.pressure.model_dump(),
         budget=budget,
         ready=True,
         assets=account.assets,

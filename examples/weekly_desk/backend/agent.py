@@ -7,14 +7,15 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 import polars as pl
 
+from . import attribution, daily_watch, evidence, scores
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.5.0"
+VERSION = "5.6.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -332,6 +333,65 @@ def register(parent, context):
         tags=["Weekly Desk v1"],
     )
 
+    @internal.post("/insights", include_in_schema=False)
+    def insights(settings: scores.Settings, v: View = Depends(view)):
+        result = evidence.analysis(v, settings)
+        return Response(
+            json.dumps(
+                result, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ),
+            media_type="application/json",
+        )
+
+    @internal.get("/timeline", include_in_schema=False)
+    def timeline(symbol: advice.Symbol, v: View = Depends(view)):
+        return evidence.history_for(v, symbol)
+
+    @internal.get("/after-close", include_in_schema=False)
+    def after_close():
+        return daily_watch.status(Path(context().data_dir))
+
+    @internal.post("/after-close", include_in_schema=False)
+    def rerun():
+        root = Path(context().data_dir)
+        daily_watch.run(root)
+        return daily_watch.status(root)
+
+    @internal.post("/attribution", include_in_schema=False)
+    def summarize(ledger: attribution.Ledger, v: View = Depends(view)):
+        if str(ledger.trades[-1].day) > v.day:
+            raise HTTPException(422, "流水晚于所选周")
+        try:
+            result = attribution.calculate(ledger)
+            attribution.review_exits(v, result)
+        except ValueError as exc:
+            raise HTTPException(
+                422, "流水不完整，请从首次买入开始，核对数量和交割"
+            ) from exc
+        latest = {
+            r["symbol"]: r["exit"]
+            for r in result["cycles"]
+            if r["symbol"] not in result["open_symbols"]
+        }
+        weeks = extension.calendar(v.root, v.cut, 13)
+        closes = [str(w[-1][0]) for w in weeks]
+        result["watch"] = [
+            dict(
+                symbol=k,
+                exit=d,
+                left=13 - sum(t < closes[-1] and t >= d for t in closes),
+            )
+            for k, d in latest.items()
+            if d >= str(weeks[0][0][0])
+        ]
+        return v.reply(**result)
+
+    @internal.post("/missed", include_in_schema=False)
+    def missed(ledger: attribution.Ledger, v: View = Depends(view)):
+        if str(ledger.trades[-1].day) > v.day:
+            raise HTTPException(422, "流水晚于所选周")
+        return attribution.missed(v, ledger)
+
     @internal.get("/quality-review")
     def historical_quality(
         as_of: date, symbol: advice.Symbol | None = None, reveal: bool = False
@@ -493,16 +553,22 @@ def register(parent, context):
         symbol: advice.Symbol,
         weeks: Window = 13,
         peak_drop: Annotated[float, Query(ge=0.05, le=0.5)] = 0.2,
+        include_evidence: bool = False,
         v: View = Depends(view),
     ):
         """完成周的破位、连续确认和加速后回撤。"""
-        return v.reply(stock=v.stock(symbol), risk=v.risk(symbol, weeks, peak_drop))
+        return v.reply(
+            stock=v.stock(symbol),
+            risk=v.risk(symbol, weeks, peak_drop),
+            **({"evidence_v2": evidence.public(v, symbol)} if include_evidence else {}),
+        )
 
     @api.get("/profile")
     def profile(
         symbol: advice.Symbol,
         weeks: Window = 26,
         include_history: bool = True,
+        include_evidence: bool = False,
         include_context: bool = False,
         v: View = Depends(view),
     ):
@@ -530,6 +596,7 @@ def register(parent, context):
             sector=sector,
             history=past,
             risk=v.risk(symbol, weeks, bars=True),
+            **({"evidence_v2": evidence.public(v, symbol)} if include_evidence else {}),
         )
 
     @internal.post("/advice", include_in_schema=False)

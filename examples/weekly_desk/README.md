@@ -11,11 +11,22 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.5.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.6.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.6.0 评分与日周证据
+
+[功能和使用说明](../../docs/research/weekly-desk-56.md) · [Agent 与 MCP](../../docs/research/weekly-agent.md)
+
+1. 同步本 fork 的前端、后端和 MCP 客户端。在前端运行 `pnpm build`，保证 Page Pack SDK 支持 `extensionRequest`。用上方命令生成 5.6.0 ZIP，在设置中预览、升级并重启。扩展 ID 和四个主入口不变，沿用旧三库。旧宿主缺少安装包定时钩子时，盘后区域仅手动运行。
+2. 新增 `backend/motion.py` 和 `structure.py` 做逐日推进、严格三柱分型以及周线峰谷、区间、回试和力度。通过 `evidence.py` 的日周月证据与 `scores.py` 的六类权重提供只读观察。一次读取全池，单股日周图按需取数。复用原有截面、价格数组、质量、交易日和 P0。独立证据键包含市场来源、P0、行情分区时间和大小、算法与研究参数，计算前后核对输入。账户不进入共享缓存。
+3. 会话路由沿用 `/api/extensions/research.weekly-desk` 前缀。POST insights 仅传阈值与权重，GET timeline 传 symbol 和 as_of。周线以北京时间周五 16 点为界，短周用历史日历核对。GET after-close 查询状态，POST after-close 补跑。attribution 和 missed 只接收调用者主动核对的成交输入，禁止落盘或加入公共快照。缺指标时保留原榜，无法验证账户版本时暂停输出数量。
+4. `register_scheduled_jobs` 在宿主定时器就绪后注册 15 分钟检查。它读取已成功同步的日线、指数与 P0，不负责上游拉取。首轮约 30 秒后触发。按当日 16 点前后的可见交易日确定截止，行情未到、假期延迟或缺口时显示日期和状态。来源无变化复用归档，修订按摘要保留多版。公开文件位于数据目录下 `research/weekly-daily/<日期>/<版本>.json`，单写者校验后原子更新 status.json。旧版本仍可核查，失败不覆盖已成功记录。手动补跑与定时回调互斥。
+5. 规则使用本机浏览器存储，首次读取回退到 v1，保存到独立 v2 键并保留五版。旧文件可导入，含高级设置的导出为 v2。回退时停用新包并恢复旧宿主与 5.5.0 包，旧存储键不变。旧版不会识别新权重。公开证据文件不含持仓或成交。
+6. 验收从未打开观察台的状态开始，核对宿主启动、自动归档、版本和失败恢复，再看本周复盘和原榜。复核 5 只与 50% 首仓、涨幅超限、同分、缺数据、日线提前预警、首破优先、切周不读私有账户、重载、错误日期和分批交易。单包代码与前后端分片均在 build.py 显式列出。
 
 ## 5.5.0 本周复盘
 

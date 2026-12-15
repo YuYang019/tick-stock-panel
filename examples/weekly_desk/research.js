@@ -347,7 +347,9 @@ function weeklyScreens(ui, s) {
         (filter === 'watch' && watches.has(k)))
     )
   }
+  const scoring = mode===7&&s.priority ? wdRankView(ui,s,{spark,star,strategy}) : null
   function listed() {
+    if(scoring)return scoring.listed()
     if (mode === 6) return quality.keys()
     if (mode === 4 && ui.qSector) return quality.members()
     if (warning) {
@@ -369,6 +371,7 @@ function weeklyScreens(ui, s) {
     return keys
   }
   function results() {
+    if(scoring)return scoring.results()
     const keys = listed()
     // A direct lookup never enters the candidate array, sort order or bulk export.
     const symbol = keyword && Object.keys(s.stocks).find(k =>
@@ -469,6 +472,7 @@ function weeklyScreens(ui, s) {
     )
   }
   function find() {
+    if(scoring)return scoring.find()+'<div class="flex wrap gap">'+routes.map((t,i)=>btn('rt:'+i,t,'','ch')).join('')+'</div>'
     const filters = warning
       ? [['fresh', '四周内新出现']]
       : [...(mode === 3 ? [] : [['fresh', '首次出现']]), ['risk', '有风险']]
@@ -494,7 +498,7 @@ function weeklyScreens(ui, s) {
     ]
     return (
       '<div class="row intro"><div class="flex"><h2 class="pageTitle">机会发现</h2>' +
-      tag(marketNames[s.market.state][0], 'amber') +
+      tag(marketNames[s.market.state][0], 'amber') + (s.priority?btn('rt:7','评分榜','list','link'):'') +
       '</div>' +
       btn('export', '交给金融 Agent', 'agent', 'btn primary') +
       '</div>' +
@@ -780,8 +784,9 @@ function weeklyScreens(ui, s) {
       )
         .map(([l, v]) => '<div><small>' + l + '</small><h2 class="mt6">' + v + '</h2></div>')
         .join('') +
-      '</section></div>' +
+      '</section>' + (s.insights?'<div class="panel gap pad" id="wp-timeline">正在核对日周行情…</div>':'')+'</div>' +
       '<section class="panel">' +
+      (s.insights?wdEvidenceDetail(ui,s,k):'')+
       wdQualityDetail(s.quality?.rows[k],r) +
       block('本周证据', tag(day), 'cut') +
       notes() + '<div class="insight">' + btn('past:'+k,'查往期趋势','history','link') + '</div>' +

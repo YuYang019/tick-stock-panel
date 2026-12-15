@@ -41,7 +41,8 @@ async def check(client, options):
 
     symbol = options.symbol
     profile = await call(
-        "get_stock_weekly_profile", symbol=symbol, weeks=4, include_history=False
+        "get_stock_weekly_profile", symbol=symbol, weeks=4, include_history=False,
+        **({"include_evidence": True} if options.evidence else {}),
     )
     if profile["stock"]["symbol"] != symbol:
         raise RuntimeError("个股代码不一致")
@@ -49,7 +50,15 @@ async def check(client, options):
     await call("get_early_alerts", size=2)
     await call("get_sector_rotation", size=2)
     await call("get_signal_history", q=symbol, size=2)
-    await call("get_weekly_risk", symbol=symbol, weeks=4)
+    risk = await call("get_weekly_risk", symbol=symbol, weeks=4,
+                      **({"include_evidence": True} if options.evidence else {}))
+    if options.evidence:
+        context = profile["evidence_v2"]
+        if (context != risk.get("evidence_v2") or context["day"] != stamp[0]
+                or context["daily"]["as_of"] != stamp[0]
+                or any(x["confirmed_on"] > stamp[0] for x in context["events"])):
+            raise RuntimeError("个股和风险证据未对齐")
+        print("EVIDENCE", context["version"], context["daily"]["stage"], context["scores"]["general"]["total"])
     concepts = profile["stock"].get("concepts")
     concept = options.concept or (concepts[0] if concepts else None)
     if not concept:
@@ -76,6 +85,7 @@ async def check(client, options):
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence", action="store_true", help="核对 5.6 的结构证据、评分和确认时点")
     parser.add_argument("--as-of", help="YYYY-MM-DD")
     parser.add_argument("--symbol", default="001309.SZ")
     parser.add_argument("--concept", help="东财概念全名，默认选用该股首个概念")

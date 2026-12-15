@@ -342,6 +342,8 @@ def setup(registrar: BackendExtensionRegistrar) -> None:
 
 源码扩展的启动钩子还可使用 `context.register_interval(job_id, minutes, callback)`。宿主定时器不可用时该值为 `None`。ID 应含扩展命名空间；宿主加 `extension:` 前缀、合并漏跑且同任务不重入，统一负责退出清理。回调必须自己判断订阅、容量、持久化缺口和来源预算。首次检查在注册后约 30 秒，不代表所有来源都在此时拉取。
 
+安装式后端扩展可选实现同步的 `register_scheduled_jobs(context)`。该入口只对最终启用的包版本调用，在宿主调度器创建之后执行一次。通过 `context.register_interval` 绑定带扩展命名空间的任务。没有调度器时不会调用，扩展需提供明确的手动降级。注册异常只记扩展 ID，不能使其他扩展和宿主无法启动。原 `startup` 仍在声明路由时调用，避免在两处重复注册。
+
 完整后端模板位于 [`backend/app/custom/_template.py.example`](../backend/app/custom/_template.py.example)。
 
 ### 4.3 后端契约要求

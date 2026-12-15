@@ -17,13 +17,13 @@ const wdRuleDefaults=Object.freeze({
   cycleWeeks:24,peakDrop:.2,maxGain:.5,allowAdd:false
 })
 const wdRuleFormat='weekly-desk.rules'
-const wdRuleKey=wdRuleFormat+'.v1'
+const wdRuleKey=wdRuleFormat+(typeof wdRuleExtra==='function'?'.v2':'.v1')
 const wdRuleStore={revision:0,history:[],raw:null,loaded:false,notice:''}
 
 function wdCheckRules(rules){
   const invalid=(field,message)=>{throw Object.assign(Error(message),{field})}
   if(!rules||typeof rules!=='object'||Array.isArray(rules)||
-      Object.keys(rules).some(key=>!Object.hasOwn(wdRuleDefaults,key)))invalid(null,'规则中包含未知字段。')
+      Object.keys(rules).some(key=>!Object.hasOwn(wdRuleDefaults,key)&&!(key==='advanced'&&typeof wdValidOptions==='function')))invalid(null,'规则中包含未知字段。')
   for(const key of Object.keys(wdRuleDefaults)){
     const value=rules[key]
     if(!Object.hasOwn(rules,key))invalid(key,'规则字段不完整。')
@@ -43,17 +43,18 @@ function wdCheckRules(rules){
   if(rules.trial>rules.entry)invalid('trial','过渡期试仓不能超过首次建仓。')
   if(rules.sectorCap!==null&&rules.sectorCap>rules.totalCap)invalid('sectorCap','同行业上限不能超过总仓位上限。')
   if(rules.pause>=rules.lock)invalid('pause','暂停新增的回撤线必须低于风险锁定线。')
+  if(Object.hasOwn(rules,'advanced'))wdValidOptions(rules.advanced)
   return {...rules}
 }
 
 function wdExportRules(rules){
-  return JSON.stringify({format:wdRuleFormat,version:1,rules:wdCheckRules(rules)},null,2)
+  return JSON.stringify({format:wdRuleFormat,version:rules?.advanced?2:1,rules:wdCheckRules(rules)},null,2)
 }
 
 function wdImportRules(raw){
   let file
   try{file=JSON.parse(raw)}catch{throw Error('请导入有效的交易规则 JSON 文件。')}
-  if(file?.format!==wdRuleFormat||file.version!==1||Object.keys(file).length!==3)
+  if(file?.format!==wdRuleFormat||file.version!==(file.rules?.advanced?2:1)||Object.keys(file).length!==3)
     throw Error('文件类型或规则版本不支持。')
   return wdCheckRules(file.rules)
 }
@@ -66,8 +67,10 @@ function wdLoadRules(){
     state.loaded=true
     try{
       state.raw=localStorage.getItem(wdRuleKey)
-      if(state.raw!==null){
-        const file=JSON.parse(state.raw)
+      const legacy=state.raw===null&&wdRuleKey.endsWith('.v2')?localStorage.getItem(wdRuleFormat+'.v1'):null
+      const saved=state.raw??legacy
+      if(saved!==null){
+        const file=JSON.parse(saved)
         if(file?.version!==1||!Array.isArray(file.history)||!file.history.length||file.history.length>5||
           !Number.isSafeInteger(file.revision)||file.revision<file.history.length||
           file.revision===Number.MAX_SAFE_INTEGER)throw Error()
@@ -86,7 +89,7 @@ function wdSaveRules(rules){
   const next=wdCheckRules(rules)
   const state=wdRuleStore
   if(!state.loaded)wdLoadRules()
-  const unchanged=state.history.length&&Object.keys(next).every(key=>next[key]===state.history[0][key])
+  const unchanged=state.raw!==null&&state.history.length&&JSON.stringify(next)===JSON.stringify(state.history[0])
   const history=[next,...state.history.slice(0,4)]
   const revision=state.revision+1
   if(!state.notice){
@@ -153,6 +156,7 @@ function wdEditRules(container,current,onSave){
       <div class="row"><h3>仓位管理</h3><small>${revision?'第 '+revision+' 版':'默认规则'} · ${wdRulesNotice()?'仅本页':'本浏览器'}</small></div>
       <small>仓位按含现金的账户总资产计算，建议不会自动下单。</small>
       ${fields('slots','totalCap','entry','stockCap','trial','sectorCap')}
+      <button type="button" class="link amber mt" data-fit hidden>首次建仓、单股或总仓上限冲突，点此提高草稿上限</button>
       <div class="wr-add mt">${toggle('allowAdd','允许追加','仅强市、已有盈利且再次有效突破时考虑。')}${field('add')}</div>
       <div class="mt">${toggle('letRun','允许已有仓位自然增长','单股超限时不主动减仓，仍限制追加。关闭后按上限减仓。')}</div>
       <div class="mt mb">${toggle('blockDry','缩量下跌时暂停新增','关闭后仍限空仓时试一只放量收复的标的。')}</div>
@@ -165,6 +169,7 @@ function wdEditRules(container,current,onSave){
         ${fields('alertWeeks','trendWeeks','exitWeeks','cycleWeeks','peakDrop','maxGain')}
         <small class="mt">峰值回撤以加速后的日收盘高点为准，仅用于持仓退出复核。</small>
       </details>
+      ${typeof wdRuleExtra==='function'?wdRuleExtra():''}
       <details><summary>历史版本与备份</summary>
         <small class="mt">保留最近 5 版。导入和恢复只改草稿，保存后生效。文件不含持仓或资金。</small>
         ${history.length?`<select class="mt" aria-label="载入历史版本">${history.map((r,i)=>
@@ -191,12 +196,15 @@ function wdEditRules(container,current,onSave){
     status.textContent=text
   }
   function fill(rules,text=''){
+    if(typeof wdOptionFields==='function')wdOptionFields(form,rules)
     for(const [key,value] of Object.entries(rules)){
+      if(key==='advanced')continue
       const input=get(key)
       input.removeAttribute('aria-invalid')
       if(input.type==='checkbox')input.checked=value
       else input.value=value===null?'':wdRuleFields[key][1]==='%'?Math.round(value*100):value
     }
+    conflict()
     notice(text||wdRulesNotice(),!text)
   }
   function read(){
@@ -208,19 +216,35 @@ function wdEditRules(container,current,onSave){
       else if(key==='sectorCap'&&!input.value&&!input.validity.badInput)rules[key]=null
       else rules[key]=input.valueAsNumber/(wdRuleFields[key][1]==='%'?100:1)
     }
+    if(typeof wdOptionFields==='function')rules.advanced=wdOptionFields(form)
     return rules
   }
   function report(error){
     notice(error.message,true)
-    if(!error.field)return
+    if(!error.field){
+      if(typeof wdOptionFields==='function')for(const section of form.querySelectorAll('details'))if(section.querySelector('[name=general0],[name=budget]'))section.open=true
+      return
+    }
     const input=get(error.field)
     const section=input.closest('details')
     if(section)section.open=true
     input.setAttribute('aria-invalid','true')
     input.focus()
   }
+  const adjust=find('[data-fit]')
+  function conflict(){
+    if(!adjust)return
+    const first=get('entry').valueAsNumber,cap=get('stockCap').valueAsNumber,total=get('totalCap').valueAsNumber
+    adjust.hidden=!(first>=1&&first<=100&&cap>=1&&total>=1&&(first>cap||cap>total))
+  }
+  if(adjust)adjust.onclick=()=>{
+    get('stockCap').value=Math.max(+get('entry').value,+get('stockCap').value)
+    get('totalCap').value=Math.max(+get('stockCap').value,+get('totalCap').value)
+    conflict();notice('仅已调整草稿，请核对后保存。')
+  }
   fill(current)
   form.oninput=e=>{
+    conflict()
     e.target.removeAttribute('aria-invalid')
     notice(wdRulesNotice(),true)
   }

@@ -66,7 +66,7 @@ function wdRecapAccount(plan){
   const held=plan.items.filter(i=>i.qty>0).map(({symbol,action,cycle,reason,value,weeks,line})=>
     ({symbol,action,cycle,reason,weight:value/plan.assets,weeks,line}))
   held.sort((a,b)=>order.indexOf(a.action)-order.indexOf(b.action))
-  return {held,weight:plan.invested/plan.assets,blocked:plan.blocked,lock:plan.budget.lock}
+  return {held,exposure:plan.exposure,assets:plan.assets,cash:plan.cash,weight:plan.invested/plan.assets,blocked:plan.blocked,lock:plan.budget.lock}
 }
 
 function wdRecap(ui,s,{spark,star,mini},account,latest){
@@ -110,7 +110,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
         held.slice(0,3).map(i=>{
           const risk=['退出','减仓','待核对'].includes(i.action),k=i.symbol
           return `<button class="recap-position" data-a="peek:${k}">
-            <span><b>${name(k)}</b><small>${i.cycle?'周期':'趋势'}仓 · ${pct(i.weight,1,false)}</small></span>
+            <span><b>${name(k)}</b><small>${i.cycle?'周期':'趋势'}仓 · ${pct(i.weight,1,false)}</small>${s.insights?'<small>'+esc(s.insights.rows[k]?.daily.stage)+' · 周收 '+num(st(k).close)+' · '+i.weeks+' 周线 '+num(i.line)+'</small>':''}</span>
             <span>${tag(i.action==='持有'?'继续持有':i.action+'复核',risk?'amber':'teal')}<small>${esc(i.reason)}</small></span>
             <span>${path(k,risk?'amber':'teal',13)}</span>${ic('next',14)}</button>`
         }).join('')}
@@ -136,8 +136,8 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
       <span class="clip"><b>${name(k)}</b><small class="clip">${k.slice(0,6)} · ${esc(r.l3_name||'—')}</small></span>
       <span>${path(k,color==='purple'?'violet':color)}</span>
       <span class="end"><b>${num(r.close)}</b><small>${ret(ratio(r.close,r.prev_close),2)}</small></span>
-      <span>${tag(title,color)}<small>${rank}</small></span>
-      <span>${signal}<small class="clip">${esc(r.concepts?.[0]||'—')}</small></span>
+      <span>${tag(title,color)}<small>${rank}</small>${s.insights?'<small class="blue">'+esc(s.insights.rows[k]?.daily.stage)+'</small>':''}</span>
+      <span>${signal}${s.insights?'<small>强度 '+num(r.rps,1)+'</small>':''}<small class="clip">${esc(r.concepts?.[0]||'—')}</small></span>
       <span>${tip}<small>日均量比 ${r.vol>0?num(r.vol)+'×':'—'}</small></span>${star(k)}</div>`
   }
   const list=wdRecapRows(s,tab,held.map(i=>i.symbol))
@@ -146,7 +146,8 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
     quality:link('quality:top','质量前 10%'),near:link('quality:near','全部回踩'),cycle:link('rt:2','放量收复')}
   const info=tab==='near'?'试用筛选 · 回落至上行十周线上方 3% 以内。越近不代表越值得买。':
     paused?'市场暂停新增，继续跟踪原始信号。':'按来源展示，保留原榜名次。顺序不代表买入优先级。'
-  return `<div class="recap">${hero}<div class="recap-pair">${positions()}${industries()}</div>
+  return `<div class="recap">${hero}${s.insights?wdExposure(account,ui.rules):''}<div class="recap-pair">${positions()}${industries()}</div>
+    ${s.insights?wdEvidenceStrip(ui,s,account):''}
     <section class="panel"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
       <div class="recap-tabs">${tabs.map(([key,text])=>btn('recap:'+key,text,'',tab===key?'on':'')).join('')}</div>
       ${link('boards','全部榜单')}</div>

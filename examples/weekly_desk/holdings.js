@@ -273,7 +273,7 @@ function mountHoldings(el, ctx, tools) {
     const limit=$('[data-budget-limit]'),peak=$('[data-budget-peak]'),verified=$('[data-budget-verified]')
     const nav=paper?null:$('[data-budget-assets]')
     const fingerprint=JSON.stringify([key,snapshot.day,snapshot.swing?.source_id,payload.cash,payload.total,problem,
-      rows.map(r=>[r.symbol,r.buyDate,r.qty,r.cost,r.value])])
+      rows.map(r=>[r.symbol,r.buyDate,r.qty,r.cost,r.value,r.sellable])])
     const saved=session.account?.fingerprint===fingerprint?session.account:null
     const cycles=saved?.cycles||new Set()
     if(limit)limit.value='2'
@@ -394,6 +394,8 @@ function mountHoldings(el, ctx, tools) {
       if (date<row.buyDate) row.buyDate=date
       const quote=paper && item.asset_type && item.asset_type!=='stock' ? undefined : market.get(symbol)
       const unit=paper ? item.avg_cost : item.cost_price
+      if(paper&&Number.isSafeInteger(item.available_qty)&&item.available_qty>=0&&item.available_qty<=item.qty)
+        row.sellable=(row.sellable??0)+item.available_qty
       row.qty+=item.qty
       row.cost=positive(unit) ? row.cost+item.qty*unit : NaN
       // Ledger costs are raw. Adjusted closes are only compared with adjusted MAs.
