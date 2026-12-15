@@ -79,7 +79,7 @@ function mountHoldings(el, ctx, tools) {
   const demo = !!(ctx.demo || tools.demo)
   const locks=tools.holdingLocks || new Set()
   const {rules,session={}}=tools
-  let releaseTrades
+  let releaseTrades, adviceTicket=0
   el.innerHTML = `
     <style>
       .wd-book {
@@ -260,11 +260,12 @@ function mountHoldings(el, ctx, tools) {
           ${paper?'':'<label>含现金总资产 / 元 <input data-budget-assets '+entry+'></label>'}
           <label>历史净值高点 / 元 <input data-budget-peak ${entry}></label>
           <label><input type="checkbox" data-budget-verified autocomplete="off"> 已核对全部持仓与同口径净值，已调整出入金</label>
+          ${rules?'<small>勾选后将持仓、总成本、净值、星标和规则发往本工作台试算，不保存试算请求。</small>':''}
         </div>
         <div data-budget-status role="status"></div>
         <details>
           <summary>仓位与净值口径</summary>
-          <small>回撤 ${pause}% 暂停新增，${stop}% 锁定本账户至离开观察台。该提示无法保证实际亏损上限。切换来源或刷新后需重新核对，输入仅留在本页。</small>
+          <small>回撤 ${pause}% 暂停新增，${stop}% 锁定本账户至离开观察台。该提示无法保证实际亏损上限。切换来源或刷新后需重新核对。</small>
           <small>${entryPct}% 是总资产中的首次建仓参考目标，实际仓位可随价格漂移。个股还需核对涨幅、可用现金和近 20 日均成交额的 1% 上限。仅复盘，不自动调仓。</small>
         </details>
       </div>
@@ -283,21 +284,38 @@ function mountHoldings(el, ctx, tools) {
       const value=input.value.trim()
       return /^\d+(?:\.\d{1,2})?$/.test(value)&&Number(value)<=Number.MAX_SAFE_INTEGER/100 ? Number(value) : NaN
     }
-    function update() {
+    async function update() {
+      const ticket=++adviceTicket
       const assets=paper?payload.total:read(nav)
       const cash=paper?payload.cash:incomplete?NaN:Math.round((assets-invested)*100)/100
       const inputs={day:snapshot.day,swing:snapshot.swing,count:rows.length,cap:Number(limit?.value),
         assets,peak:read(peak),cash,verified:verified.checked && paperMatch,locked:locks.has(key),rules,
         problem:tools.current&&!tools.current()?'已跨周，请重新扫描':problem}
-      const plan=rules&&wdAdvice({...inputs,rows,cycles,data:tools.data,watch:tools.watch})
-      const b=plan?plan.budget:holdingBudget(inputs)
-      if(plan){
+      const b=holdingBudget(inputs)
+      if (b.lock) locks.add(key)
+      let plan
+      if(rules){
         session.account={fingerprint,id:book.value,peak:peak.value,nav:nav?.value,verified:verified.checked,cycles}
         releaseTrades?.()
         releaseTrades=null
         const view=$('[data-trades]')
         view.replaceChildren()
-        const confirmed=plan.ready&&tools.data.planReady
+        if(inputs.verified&&!inputs.problem&&tools.data.planReady&&Number.isFinite(b.drawdown)&&
+          Number.isFinite(cash)&&cash>=0&&invested<=assets+.01){
+          view.textContent='正在核对当周仓位…'
+          $('[data-budget-status]').replaceChildren()
+          try{
+            plan=await wdFetchAdvice(ctx.api,inputs,rows,cycles,tools)
+          }catch{
+            plan={blocked:'无法核对当周仓位，请检查持仓后刷新重试'}
+          }
+          if(disposed||ticket!==adviceTicket)return
+          if(tools.current&&!tools.current())plan={blocked:'已跨周，请重新扫描'}
+          view.replaceChildren()
+        }else{
+          plan={blocked:inputs.problem||(!tools.data.planReady?'同周规则数据待核对':'先核对账户与净值')}
+        }
+        const confirmed=plan.ready===true
         $('[data-evidence]').open=!confirmed
         $('[data-evidence]').hidden=!rows.length&&!incomplete
         $('[data-account]').open=!confirmed
@@ -310,7 +328,6 @@ function mountHoldings(el, ctx, tools) {
           update()
         })
       }
-      if (b.lock) locks.add(key)
       const title=b.lock?'风险锁定':plan?(plan.blocked?'暂停新增':'账户核对完成'):b.review?'仅复核趋势候选':b.trial?'空仓过渡 · 仅模拟观察':'暂停新增'
       const detail=plan?(inputs.problem||plan.blocked||'每只股票的买卖条件见下方建议。'):b.trial?'放量收复仅模拟 1 只，'+Math.round(100*(rules?.trial??.1))+'% 参考金额 '+amount(assets*(rules?.trial??.1))+' 元。':
         b.review?'账户与大盘条件已核对，仍需单独检查个股。':b.reasons.join(' · ')
@@ -573,6 +590,7 @@ function mountHoldings(el, ctx, tools) {
   }
 
   function clearAccount() {
+    ++adviceTicket
     releaseTrades?.()
     releaseTrades=null
     if(rules){

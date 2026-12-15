@@ -174,6 +174,9 @@ def setup(registrar):
             headers={"Cache-Control": "no-store"},
         )
 
+    from . import agent
+
+    agent.register(router, lambda: _context)
     registrar.include_router(router)
 
 
@@ -271,6 +274,49 @@ def membership(paths, day, ths, latest):
         )
         .unique("symbol")
     ), "同花顺 · 当前快照，按简称排除 ST"
+
+
+def name_periods(data):
+    """Prefer the P0 effective name over a later label in a SW membership record."""
+    root = data / "research/p0"
+    files = json.loads((root / "current.json").read_bytes())["files"]
+    item = files.get("namechange/all")
+    if not item:
+        return None
+    digest = item["sha256"]
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("invalid name history key")
+    return (
+        pl.read_parquet(root / "objects" / (digest + ".parquet"))
+        .select(
+            "ts_code",
+            "name",
+            pl.max_horizontal("start_date", "ann_date").alias("in_date"),
+            pl.col("end_date").alias("out_date"),
+        )
+        .drop_nulls(["ts_code", "name", "in_date"])
+        .sort("in_date", descending=True)
+    )
+
+
+def dated_labels(pool, periods, day):
+    if periods is None:
+        return pool
+    current = (
+        periods.filter(
+            (pl.col("in_date") <= day)
+            & (pl.col("out_date").fill_null("99999999") >= day)
+        )
+        .unique("ts_code", keep="first")
+        .select(symbol="ts_code", label="name")
+    )
+    return (
+        pool.join(
+            current, on="symbol", how="left", validate="1:1", maintain_order="left"
+        )
+        .with_columns(name=pl.coalesce("label", "name"))
+        .drop("label")
+    )
 
 
 def concept_snapshot(data, day):
@@ -650,7 +696,9 @@ def check_dates(data, paths, weeks, cut, *, daily=False):
         raise HTTPException(422, "日线分区与 P0 交易日不一致，请补齐日线和历史状态。")
 
 
-def risk_history(data, symbol, as_of=None, now=None, *, peak_drop=0.2):
+def risk_history(
+    data, symbol, as_of=None, now=None, *, peak_drop=0.2, include_bars=False
+):
     """Keep completed-week decisions separate from subsequent daily marks."""
     if not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", symbol):
         raise HTTPException(422, "需要有效的 A 股代码。")
@@ -682,7 +730,9 @@ def risk_history(data, symbol, as_of=None, now=None, *, peak_drop=0.2):
     if extra and paths:
         check_dates(data, paths, weeks + [extra], extra[-1][0], daily=True)
     enabled = phase_enabled()
-    optional = ["high", "low"] if enabled else []
+    optional = ["high", "low"] if enabled or include_bars else []
+    if include_bars:
+        optional.extend(["open", "amount"])
     quotes = (
         _quotes(files, optional)
         .filter(
@@ -690,7 +740,7 @@ def risk_history(data, symbol, as_of=None, now=None, *, peak_drop=0.2):
             & (pl.col("volume") > 0)
             & (pl.col("close") > 0)
         )
-        .select("date", "close", *(["volume", *optional] if enabled else []))
+        .select("date", "close", *(["volume", *optional] if optional else []))
         .collect()
     )
     if quotes.is_empty():
@@ -701,6 +751,32 @@ def risk_history(data, symbol, as_of=None, now=None, *, peak_drop=0.2):
     close = np.asarray([prices.get(d, np.nan) for d in days], dtype=float)
     ends = np.cumsum([len(w) for w in weeks]) - 1
     result = risk.review_sessions(days, close, ends, peak_drop=peak_drop)
+    if include_bars:
+        weekly = (
+            quotes.sort("date")
+            .group_by(pl.col("date").dt.truncate("1w").alias("week"))
+            .agg(
+                pl.col("date").last(),
+                pl.col("open").first(),
+                _extreme("high"),
+                _extreme("low"),
+                pl.col("volume").sum(),
+                pl.when(pl.col("amount").is_finite().fill_null(False).all())
+                .then(pl.col("amount").sum())
+                .alias("amount"),
+            )
+            .drop("week")
+        )
+        by_end = {week[-1][0]: i for i, week in enumerate(weeks)}
+        for row in weekly.iter_rows(named=True):
+            d = row.pop("date")
+            if d in by_end:
+                result["weeks"][by_end[d]].update(
+                    {
+                        k: v if v is not None and np.isfinite(v) else None
+                        for k, v in row.items()
+                    }
+                )
     if enabled:
         # Daily guard can include this week. Phase must stop at the last closed week.
         by_day = {
@@ -757,6 +833,8 @@ def snapshot(data, as_of=None):
     def compute():
         check_dates(data, paths, weeks, cut)
         pool, source = membership(paths, day, ths, latest)
+        periods = name_periods(data) if paths else None
+        pool = dated_labels(pool, periods, day)
         result = assemble(
             pool,
             price_arrays(weeks, pool, include_low=enabled),
@@ -766,6 +844,7 @@ def snapshot(data, as_of=None):
         )
         result["swing"] = swing.context(data, cut, weeks, paths, result)
         result["concepts"] = concept_snapshot(data, day) if paths else None
+        result["name_history"] = periods is not None
         result["weeks"] = len(weeks)
         result["lag"] = (cut - last).days
         if (

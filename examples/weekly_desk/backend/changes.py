@@ -391,7 +391,7 @@ def _benchmark(ends, months, files):
         return None
 
 
-def read(data, as_of=None):
+def read(data, as_of=None, *, persist=True):
     from . import history
 
     cut = extension.complete_friday(as_of)
@@ -431,6 +431,8 @@ def read(data, as_of=None):
         )
         if stamp != inputs()[0]:
             raise HTTPException(409, "行情或行业归档已变化，请重试。")
+        if not persist:
+            return _encode(result)
         try:
             archive(data, result)
             result["archived"] = True
@@ -439,5 +441,5 @@ def read(data, as_of=None):
         return _encode(result)
 
     return extension._singleflight(
-        ("changes", VERSION, enabled, data, cut, stamp), compute
+        ("changes", VERSION, enabled, data, cut, stamp, persist), compute
     )

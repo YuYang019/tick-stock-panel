@@ -159,6 +159,12 @@ if _has("run:backtest"):
         })
 
 
+if _has("read:weekly") or _has("read:advice"):
+    from .weekly import register_weekly
+
+    register_weekly(mcp, _has, _call)
+
+
 def main() -> None:
     if not TOKEN:
         raise SystemExit("未设置 TSP_TOKEN 环境变量 — 面板 → 设置 → 开放接口 → 新建 Token")

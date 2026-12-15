@@ -31,6 +31,8 @@ SCOPES = (
     "read:ext",
     "write:ext",
     "read:analysis",
+    "read:weekly",
+    "read:advice",
     "run:backtest",
     "paper:trade",
 )

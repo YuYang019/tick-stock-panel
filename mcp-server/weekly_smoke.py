@@ -1,0 +1,105 @@
+"""Exercise the installed weekly desk over MCP stdio with real quotes, never a real account."""
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+async def check(client, options):
+    await client.initialize()
+    names = {tool.name for tool in (await client.list_tools()).tools}
+    stamp = None
+
+    async def call(name, **params):
+        nonlocal stamp
+        if name not in names:
+            raise RuntimeError(f"{name} 未注册，请核对 MCP 版本与 TSP_SCOPES")
+        output = await client.call_tool(
+            name, dict(as_of=options.as_of, **params), read_timeout_seconds=200
+        )
+        text = output.content[0].text
+        if output.is_error or not text.startswith("{"):
+            raise RuntimeError(f"{name} 失败，{text[:150]}")
+        data = json.loads(text)
+        meta = data["meta"]
+        version = tuple(
+            meta[k] for k in ("day", "source_id", "p0_sha256", "version", "schema")
+        )
+        if meta["schema"] != "weekly-desk.v1" or (
+            stamp is not None and stamp != version
+        ):
+            raise RuntimeError(f"{name} 版本或日期变化，请整批重查")
+        stamp = version
+        print(name, "OK", meta["day"], meta["version"], data.get("total", ""))
+        return data
+
+    symbol = options.symbol
+    profile = await call(
+        "get_stock_weekly_profile", symbol=symbol, weeks=4, include_history=False
+    )
+    if profile["stock"]["symbol"] != symbol:
+        raise RuntimeError("个股代码不一致")
+    await call("get_weekly_candidates", q=symbol, size=2)
+    await call("get_early_alerts", size=2)
+    await call("get_sector_rotation", size=2)
+    await call("get_signal_history", q=symbol, size=2)
+    await call("get_weekly_risk", symbol=symbol, weeks=4)
+    concepts = profile["stock"].get("concepts")
+    concept = options.concept or (concepts[0] if concepts else None)
+    if not concept:
+        raise RuntimeError("该股无概念，需补齐当期归档或指定 --concept")
+    await call("get_concept_members", concept=concept, size=2)
+    if options.demo_advice:
+        example = await call(
+            "get_trade_advice",
+            account_day=profile["meta"]["day"],
+            source_id=profile["meta"]["source_id"],
+            verified=True,
+            cash=420000,
+            peak=420000,
+            assets=420000,
+            positions=[],
+            watch=[symbol],
+        )
+        item = example["items"][0]
+        if item["symbol"] != symbol or example["execution"] != "next_open_review_only":
+            raise RuntimeError("试算响应不匹配")
+        print("虚拟空仓", symbol, item["action"], item["target"], "股")
+    print("WEEKLY SMOKE PASS")
+
+
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--as-of", help="YYYY-MM-DD")
+    parser.add_argument("--symbol", default="001309.SZ")
+    parser.add_argument("--concept", help="东财概念全名，默认选用该股首个概念")
+    parser.add_argument(
+        "--demo-advice", action="store_true", help="额外试算虚拟空仓，需 read:advice"
+    )
+    options = parser.parse_args()
+    if not os.environ.get("TSP_TOKEN"):
+        parser.error("需要 TSP_TOKEN")
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "tsp_mcp_server.server"],
+        cwd=Path(__file__).resolve().parent / "src",
+        env={
+            "TSP_TOKEN": os.environ["TSP_TOKEN"],
+            "TSP_BASE": os.getenv("TSP_BASE", "http://127.0.0.1:3018"),
+            "TSP_SCOPES": "read:weekly,read:advice"
+            if options.demo_advice
+            else "read:weekly",
+        },
+    )
+    async with stdio_client(server) as streams, ClientSession(*streams) as client:
+        await check(client, options)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

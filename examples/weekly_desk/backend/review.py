@@ -184,8 +184,11 @@ def _boards(source, weeks, objects, members, stamp, archived):
     return boards, conflicts
 
 
-def _names(members):
+def _names(members, periods=None):
     intervals = defaultdict(list)
+    if periods is not None:
+        for sym, name, start, end in periods.iter_rows():
+            intervals[sym].append((start, end or "99999999", name))
     rows = (
         pl.concat(
             [
@@ -217,7 +220,7 @@ _SCHEMA = dict(
 )
 
 
-def _evaluate(weeks, boards, members, buckets, conflicts):
+def _evaluate(weeks, boards, members, buckets, conflicts, periods=None):
     """One point-in-time panel, shared across budgets, filters and pages."""
     # Sparse archives need no prices before their first eligible observation.
     window = len(weeks)
@@ -226,7 +229,7 @@ def _evaluate(weeks, boards, members, buckets, conflicts):
     ends = [w[-1][0].isoformat() for w in weeks]
     symbols = {s for b in boards.values() for k in buckets for s in (b.get(k) or [])}
     index, close = close_panel(weeks, symbols) if symbols else ({}, None)
-    names = _names(members) if symbols else {}
+    names = _names(members, periods) if symbols else {}
     periods = defaultdict(int)
     available = defaultdict(int)
     rows = defaultdict(list)
@@ -338,7 +341,14 @@ def read(
     def compute():
         extension.check_dates(root, paths, weeks, cut)
         boards, conflicts = _boards(source, weeks, objects, paths[1:], stamp, archived)
-        data = _evaluate(weeks[start:], boards, paths[1:], buckets, conflicts)
+        data = _evaluate(
+            weeks[start:],
+            boards,
+            paths[1:],
+            buckets,
+            conflicts,
+            extension.name_periods(root),
+        )
         if (stamp, archived) != prepare()[-2:]:
             raise HTTPException(409, "行情或归档已更新，请重试。")
         return data

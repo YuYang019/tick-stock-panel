@@ -21,6 +21,10 @@ from pathlib import Path
 
 from app.services import api_tokens
 
+# Fork integration: grant only these versioned projections, never extension prefixes.
+_WEEKLY = "/api/extensions/research.weekly-desk/v1/"
+_WEEKLY_READS = frozenset({"candidates", "alerts", "sectors", "profile", "history", "concepts", "risk"})
+
 CORE_PREFIX = "/api/core/v1"
 _CORE_EXACT = {
     ("GET", "/catalog"): "*",
@@ -193,6 +197,13 @@ def required_scope(method: str, path: str) -> str | None:
 
     返回 "*" 表示仅需有效 Token (不做特定 scope 校验)。
     """
+    if path.startswith(_WEEKLY):
+        name = path[len(_WEEKLY):]
+        if method == "GET" and name in _WEEKLY_READS:
+            return "read:weekly"
+        if method == "POST" and name == "advice":
+            return "read:advice"
+        return None
     if path.startswith(CORE_PREFIX + "/"):
         relative = path[len(CORE_PREFIX):]
         if relative.startswith("/schema/") and relative.count("/") == 2 and relative != "/schema/":

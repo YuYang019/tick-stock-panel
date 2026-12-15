@@ -47,6 +47,16 @@ uv --directory mcp-server run --frozen python smoke_test.py
 
 冒烟会进行握手、列出工具，并查询标的、市场总览和市场环境。查询示例使用已同步的本地数据。单独运行 `tsp-mcp-server` 时，进程等待客户端在标准输入上发 JSON-RPC 消息。
 
+### 可选的周线观察台
+
+安装本 fork 的工作台和周线观察台 5.2 后，设置 `TSP_SCOPES=read:weekly` 可启用七个工具。加上 `,read:advice` 启用试算。需同步给实际 Token 授权。默认配置保持原样。只查周线时使用专门的真实连接测试，避免通用冒烟脚本因跳过无关工具而误判成功。
+
+```bash
+uv --directory mcp-server run --frozen python weekly_smoke.py --as-of 2025-12-26 --symbol 001309.SZ --concept 存储芯片
+```
+
+附加 `--demo-advice` 可试算 42 万元的虚拟空仓。参阅[接入指南和 HTTP 示例](../docs/research/weekly-agent.md)核对时间、概念覆盖、排名与个人规则。
+
 ## 工具清单 (按 scope)
 
 | scope | 工具 | 说明 |
@@ -58,6 +68,9 @@ uv --directory mcp-server run --frozen python smoke_test.py
 | `read:analysis` | `get_regime_state` | 最新市场环境阶段 |
 | | `list_strategies` / `get_strategy_detail` | 策略清单与定义 |
 | | `get_recent_alerts` | 最近告警 |
+| `read:weekly` | `get_weekly_candidates` / `get_early_alerts` / `get_sector_rotation` | 完整候选、启动预警、行业轮动 |
+| | `get_stock_weekly_profile` / `get_signal_history` / `get_concept_members` / `get_weekly_risk` | 个股量价、信号历史、概念和风险 |
+| `read:advice` | `get_trade_advice` | 只按传入的已核对账户试算，无权读取账户或下单 |
 | `read:ext` | `list_ext_tables` / `query_ext_table` | 自有数据表查询 |
 | `write:ext` | `write_ext_rows` | 写入扩展表 (进入策略数据面, 慎授) |
 | `run:backtest` | `run_backtest` | 通过 Tivelo 运行普通策略回测，沿用默认前复权 |

@@ -11,11 +11,20 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.1.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.2.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.2.0 第三方 Agent 接入
+
+[接入指南、权限与可执行示例](../../docs/research/weekly-agent.md)涵盖完整候选、启动预警、轮动、个股、历史、概念、风险和可选仓位试算。页面沿用原路径和扩展 ID。升级包后重启工作台。没有开放权限的用户仍可在页面使用。
+
+- `backend/agent.py` 从已有截面、历史和风险引擎生成 `v1` 响应。页面与 Agent 共用 `backend/advice.py` 计算参考仓位，前端负责核对账户、检查返回版本和渲染。勾选确认后会向工作台发送本次试算需要的持仓、总成本、资金、星标、规则和版本。后端不持久化试算请求。
+- 合并上游时，宿主仅需保留 `api_tokens.py` 的两个可选 scope、`api_gateway.py` 的八条精确授权及设置页对应两项。MCP 在 `server.py` 按需注册独立模块 `weekly.py`。未配置周线 scope 时维持原有工具集。只导入扩展不能为旧宿主开放 Token 接口。
+- 名称优先用 P0 更名有效期，上市与风险标记仍用交易日截面。对外查轮动不写原始名单归档。复核历史时区分当前重建和当时实际保存的版本。
+- 复验宿主时在上述 pytest 命令末尾增加 `backend/tests/test_api_gateway.py`。真实 MCP 自检入口是 `mcp-server/weekly_smoke.py`，按接入指南注入所需的最小权限。
 
 ## 5.1.0 启动预警与交易规则
 
@@ -24,7 +33,7 @@ node --test examples/weekly_desk/*.test.mjs
 「机会发现」支持概念筛选和完整名称或代码跨名单查股，点击「查往期趋势」复用往期追踪。可选的 P0 东财概念取所选周末及以前最近一期，缺失时保留行情和信号。
 
 - `GET /api/extensions/research.weekly-desk/plans` 接受 `as_of` 与四个周数参数。默认 `alert_weeks=2`（2–8）、`trend_weeks=13`（4–26）、`exit_weeks=10`（5–20）、`cycle_weeks=24`（12–30）。`history.py` 从过去 53 个交易周中重建最后 5 个当时股票池，缓存价格矩阵。交易周、输入版本或窗口不一致时，前端停用预警与建议，仍可查看原名单。
-- `alerts.js` 和 `research.js` 复用原筛选、星标、主图和公开任务。`advice.js` 按已核对的账户和星标计算参考数量，`trade-panel.js` 复用图表队列。账户只在最新周的持仓页读取。`risk?symbol=…` 可选 `peak_drop` 为 0.05 至 0.50，默认 0.20。买入日和交易金额不传给行情接口。
+- `alerts.js` 和 `research.js` 复用原筛选、星标、主图和公开任务。5.1 的 `advice.js` 按已核对的账户和星标计算参考数量，5.2 起改为调用共享试算服务，`trade-panel.js` 复用图表队列。账户只在最新周的持仓页读取。`risk?symbol=…` 可选 `peak_drop` 为 0.05 至 0.50，默认 0.20。买入日和交易金额不传给行情接口。
 - `rules.js` 将同源浏览器的个人参数存为 `weekly-desk.rules.v1`，仅可导入受支持版本的完整规则文件。账户、股数、星标、逐股退出依据和净值输入不写入此键。跨浏览器迁移请手动导出规则。
 - 变更前端模块要同步更新 `build.py` 和 `desk.test.mjs`。回归命令见上。真实账户与假设成交均不进入名单回放。详见[用户指南](../../docs/research/weekly-desk.md)。
 

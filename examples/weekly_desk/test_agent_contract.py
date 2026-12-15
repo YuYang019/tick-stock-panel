@@ -1,7 +1,7 @@
 """Validate the public read surface and the optional MCP bridge without a running server.
 
 Run via pytest in the backend environment for Tier A. Run this file as a script
-with the separate mcp-server dependencies to exercise the four MCP tools.
+with the separate mcp-server dependencies to exercise core and weekly MCP tools.
 """
 
 import asyncio
@@ -12,6 +12,16 @@ DAILY = "/api/kline/daily"
 OVERVIEW = "/api/overview/market"
 REGIME = "/api/regime/latest"
 EXT_ROWS = "/api/ext-data/{config_id}/rows"
+WEEKLY = "/api/extensions/research.weekly-desk/v1/"
+WEEKLY_TOOLS = {
+    "get_weekly_candidates": ("candidates", dict(q="德明利", concept="存储芯片")),
+    "get_early_alerts": ("alerts", dict(alert_weeks=3)),
+    "get_sector_rotation": ("sectors", dict(industry="电子")),
+    "get_stock_weekly_profile": ("profile", dict(symbol="001309.SZ", weeks=4)),
+    "get_signal_history": ("history", dict(bucket="focus")),
+    "get_concept_members": ("concepts", dict(concept="存储芯片")),
+    "get_weekly_risk": ("risk", dict(symbol="001309.SZ", peak_drop=0.15)),
+}
 
 
 def test_weekly_desk_public_contract(monkeypatch, tmp_path):
@@ -39,12 +49,29 @@ def test_weekly_desk_public_contract(monkeypatch, tmp_path):
             return response.json()["paths"]
 
     public = asyncio.run(contract())
-    for endpoint in ("discover", "changes", "risk", "swing", "review"):
+    for endpoint in ("discover", "changes", "risk", "swing", "review", "plans"):
         path = f"/api/extensions/{extension.EXTENSION_ID}/{endpoint}"
         assert "get" in app.openapi()["paths"][path]
         assert not required_scope("GET", path)
         assert path not in public
 
+    names = [value[0] for value in WEEKLY_TOOLS.values()] + ["advice"]
+    assert {path for path in public if path.startswith(WEEKLY)} == {
+        WEEKLY + n for n in names
+    }
+    for name in names:
+        path = WEEKLY + name
+        method, scope = (
+            ("POST", "read:advice") if name == "advice" else ("GET", "read:weekly")
+        )
+        assert required_scope(method, path) == scope
+        assert required_scope("GET" if method == "POST" else "POST", path) is None
+        assert required_scope(method, path + "/details") is None
+        assert "as_of" in {
+            p["name"] for p in public[path][method.lower()]["parameters"]
+        }
+    assert not required_scope("POST", WEEKLY.removesuffix("v1/") + "advice")
+    assert "requestBody" in public[WEEKLY + "advice"]["post"]
     reads = {
         DAILY: ("read:market", {"symbol", "days", "start_date", "end_date"}),
         OVERVIEW: ("read:market", {"as_of"}),
@@ -81,6 +108,15 @@ async def verify_mcp():
     }
 
     def echo(request):
+        if request.method == "POST":
+            assert request.url.path == WEEKLY + "advice"
+            assert request.headers["Authorization"] == "Bearer local-fixture"
+            return httpx.Response(
+                200,
+                json=dict(
+                    body=json.loads(request.content), params=dict(request.url.params)
+                ),
+            )
         assert request.method == "GET"
         assert request.headers["Authorization"] == "Bearer local-fixture"
         return httpx.Response(
@@ -117,6 +153,52 @@ async def verify_mcp():
         }
         print(name, "GET", path, "OK")
     server._client.close()
+
+    import importlib
+
+    day = "2025-12-26"
+    for scope in ("read:weekly", "read:advice"):
+        with (
+            patch.dict(os.environ, dict(env, TSP_SCOPES=scope)),
+            patch.object(httpx, "Client", factory),
+        ):
+            importlib.reload(server)
+        listed = {t.name: t for t in await server.mcp.list_tools()}
+        if scope == "read:advice":
+            assert set(listed) == {"get_trade_advice"}
+            account = dict(
+                account_day=day,
+                assets=100000.0,
+                peak=100000.0,
+                cash=90000.0,
+                verified=True,
+                positions=[dict(symbol="001309.SZ", qty=100)],
+                watch=[],
+                locked=False,
+                source_id=None,
+            )
+            result = await server.mcp.call_tool(
+                "get_trade_advice", dict(account, as_of=day)
+            )
+            assert not result.is_error and json.loads(result.content[0].text) == dict(
+                body=account, params=dict(as_of=day)
+            )
+            print("get_trade_advice POST", WEEKLY + "advice", "OK")
+        else:
+            assert listed.keys() == WEEKLY_TOOLS.keys()
+            for name, (endpoint, params) in WEEKLY_TOOLS.items():
+                args = dict(params, as_of=day)
+                result = await server.mcp.call_tool(name, args)
+                assert not result.is_error
+                data = json.loads(result.content[0].text)
+                assert data["path"] == WEEKLY + endpoint
+                assert (
+                    data["params"].keys()
+                    <= listed[name].input_schema["properties"].keys()
+                )
+                assert all(data["params"][k] == str(v) for k, v in args.items())
+                print(name, "GET", data["path"], "OK")
+        server._client.close()
 
 
 if __name__ == "__main__":

@@ -46,6 +46,8 @@ def build(dest):
             "extension.yaml",
             "backend/__init__.py",
             "backend/extension.py",
+            "backend/agent.py",
+            "backend/advice.py",
             "backend/market.py",
             "backend/swing.py",
             "backend/review.py",

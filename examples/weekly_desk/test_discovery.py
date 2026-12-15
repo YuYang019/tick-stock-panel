@@ -140,7 +140,7 @@ def test_managed_package_scan_holidays_and_cache_invalidation(tmp_path):
     registry.freeze()
     app.state.extension_registry = registry
     start_managed_extensions(app, ExtensionContext(1, tmp_path, SimpleNamespace()))
-    assert app.state.managed_extension_versions == {"research.weekly-desk": "5.1.0"}
+    assert app.state.managed_extension_versions == {"research.weekly-desk": "5.2.0"}
     assert store.runtime_pages(app.state.managed_extension_versions)[0].enabled
     with TestClient(app) as client:
         assert client.get(API).status_code == 422
@@ -238,3 +238,40 @@ def test_history_ignores_future_bars_and_does_not_close_midweek(tmp_path):
     )
     with pytest.raises(HTTPException):
         risk_history(tmp_path, "../bad", END, now)
+
+
+def test_agent_weekly_bars_do_not_include_next_week(tmp_path):
+    from examples.weekly_desk.backend.extension import risk_history
+
+    sym = "001309.SZ"
+    monday = END - timedelta(days=4)
+    dates = [END - timedelta(weeks=i) for i in range(37, 0, -1)]
+    dates += [monday, END, END + timedelta(days=3)]
+    for day in dates:
+        folder = tmp_path / "kline_daily_enriched" / ("date=" + day.isoformat())
+        folder.mkdir(parents=True)
+        price = 99.0 if day < END else (105.0 if day == END else 200.0)
+        pl.DataFrame(
+            dict(
+                date=[day],
+                symbol=[sym],
+                volume=[2.0],
+                amount=[price * 200],
+                open=[price - 1],
+                low=[price - 3],
+                high=[price + 2],
+                close=[price],
+            )
+        ).write_parquet(folder / "part.parquet")
+    fixture_archive(tmp_path, dates)
+    out = risk_history(tmp_path, sym, END, datetime(2025, 7, 4, 12), include_bars=True)
+    row = out["weeks"][-1]
+    assert row["day"] == END.isoformat()
+    assert [row[k] for k in ("open", "high", "low", "close", "volume", "amount")] == [
+        98,
+        107,
+        96,
+        105,
+        4,
+        40800,
+    ]

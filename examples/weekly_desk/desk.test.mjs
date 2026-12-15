@@ -347,7 +347,17 @@ test('an account is verified once for the current ledger, cash is shared, and a 
   const lots=[]
   f.api.lotsList=async()=>({lots})
   f.api.paperAccounts=async()=>({accounts:[]})
-  f.api.extensionRequest=async(id,path)=>{
+  f.api.extensionRequest=async(id,path,init)=>{
+    if(path.startsWith('advice?')){
+      const {assets,cash,watch,rules,positions,source_id}=JSON.parse(init.body)
+      assert.deepEqual(positions,[])
+      assert.deepEqual(watch,[codes[0]])
+      assert.equal(init.method,'POST')
+      const target=rules.entry===.2?500:400
+      return {meta:{day:end,source_id},assets,cash,rules,ready:true,budget:{marketLabel:'强市'},invested:0,reference:target*40,
+        items:[{symbol:codes[0],name:names[0],value:0,qty:0,target,delta:target,price:40,
+          action:'买入',weeks:10,reason:'趋势确认',limit:target*40,line:30,prev:29}]}
+    }
     const r=await request(id,path)
     const market={day:end,state:'up',close:105,ma10:102,ma20:100,ma20_prev:98,return4:.03,volume_ratio:1}
     if(path.startsWith('discover?')){
@@ -370,6 +380,7 @@ test('an account is verified once for the current ledger, cash is shared, and a 
   find('[data-budget-assets]').value='100000'
   find('[data-budget-peak]').value='100000'
   click('[data-budget-verified]')
+  await tick()
   assert.equal(find('.tp-size').textContent,'买入 500 股')
   click('[data-span="40"]')
   assert.equal(find('[data-mode="plan"]').dataset.bars,'40')

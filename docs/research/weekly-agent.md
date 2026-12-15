@@ -1,6 +1,99 @@
-# 用金融 Agent 复核周线观察台
+# 金融 Agent 接入周线观察台
 
-**先固定当时看到的名单，再请 Agent 找反证。** 在[周线观察台](weekly-desk.md)选行业事件或单只股票，复制研究用 Markdown，或下载研究 JSON。先核对事件日期、复核截止日、市场环境、股票代码和筛选规则，再把选中的材料交给自己的研究工具。文件即可完成交接。无需提供账户、持仓、交易明细或密钥。
+需要查整张趋势榜、跟踪概念或复核单只股票时，给 Agent 开通 `read:weekly` 即可。它可以从代码直接查一只落选股票，也可以先找行业，再展开当周全部候选。要算参考仓位，另行授予 `read:advice`，由调用方提供已核对的账户快照。两项权限默认关闭，均不允许读取账户、修改规则或下单。
+
+只想分享几只股票时，在[周线观察台](weekly-desk.md)复制研究 Markdown 或下载研究 JSON。文件包含所选股票的公开证据，接收方无需连接工作台。复核历史时请保留当时导出的名单。
+
+## 首次接入
+
+1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.2.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
+2. 同步全市场前复权和未复权行情、指数与 P0 历史成分、上市和风险警示、市值及交易日历。先在页面确认所选周可用。启动预警需要至少 53 个完整交易周，历史复核还取决于更早的可用数据。概念依赖东财 `dc_index` 与 `dc_member` 同日快照。
+3. 进入「设置 → 开放接口」，为每个 Agent 独立新建 Token。仅研究时只勾选「周线观察台（只读）」。需要仓位计算时增加「周线仓位试算」。保存在客户端密钥管理中，避免粘贴到提示词、仓库和日志。Token 通道默认只接受本机和内网，远端可使用 SSH 隧道。
+4. 采用 [MCP stdio 配置](../../mcp-server/README.md)，启动命令为 `uv --directory /绝对路径/mcp-server run --frozen tsp-mcp-server`。设置 `TSP_BASE` 为后端地址，注入 `TSP_TOKEN`，并设置 `TSP_SCOPES=read:weekly` 或 `TSP_SCOPES=read:weekly,read:advice`。修改后重启 MCP 客户端。变量只控制展示，权限由网关裁决。建议客户端超时至少 200 秒，初次计算可能较慢。
+5. 不使用 MCP 时直接走 HTTP，访问 `GET /api/openapi.json?tier=a` 检查当前安装实际公开的路径及入参。下列接口均需 `Authorization: Bearer <Token>`。内用的 `discover`、`swing`、`changes`、`plans`、`review`、`risk` 和页面试算路径都未开放给这些 Token。
+
+### 先验证连接
+
+在仓库根目录运行。以下命令假设已在环境中注入 `TSP_TOKEN`。自检从真实 MCP 子进程列出并调用七个研究工具，检查跨响应的日期和数据版本。加上 `--demo-advice` 再使用虚拟空仓校验第八个工具，需要两项权限。
+
+```bash
+export TSP_BASE=http://127.0.0.1:3018
+uv --directory mcp-server run --frozen python weekly_smoke.py \
+  --as-of 2025-12-26 --symbol 001309.SZ --concept 存储芯片
+```
+
+可直接交给 Agent 的任务如下。
+
+> 用 2025-09-12 为截止日，按存储芯片筛选趋势候选，保留全市场原名次。另查德明利当周的周线与概念，即使落选也列出。再独立查询 2025-12-26。分别报告行情日期、概念快照日、排名、成交量与退出证据。区分重建和原始归档，不把后来才知道的涨跌写进当周判断。没有资料就写缺失。无需访问账户或试算。
+
+## 工具与 HTTP 对照
+
+统一前缀为 `/api/extensions/research.weekly-desk/v1/`。前七项使用 `read:weekly`，最后一项使用 `read:advice`。所有接口都接受可选查询参数 `as_of=YYYY-MM-DD`。POST 的其余字段在 JSON 请求体中。列表从 `page=1` 起，默认 `size=15`，范围 1 到 50。用 `total` 判断是否还需翻页。股票代码包含交易所后缀，例如 `001309.SZ`。
+
+| MCP 工具 | HTTP | 关键参数与结果 |
+|---|---|---|
+| `get_weekly_candidates` | GET `candidates` | `route=all/trend/reversal/lead/picks/focus`。默认合并去重趋势、收复和背离，预警另查。支持 `q` 搜代码或名称，`industry` 和 `concept` 模糊过滤。保留原始名次，`pick` 与 `focus` 分别表示三只精选与独立八只。背离名次仅在 all 或 lead 路线加载。 |
+| `get_early_alerts` | GET `alerts` | 同样支持三个过滤字段。默认 `alert_weeks=2`（2–8）、`trend_weeks=13`（4–26）。`fresh=true` 限此前四周未触发。排除正式趋势、收复和自定义趋势。 |
+| `get_sector_rotation` | GET `sectors` | `industry` 按申万三级行业名或代码过滤。返回有轮动、背离或当周集中触发证据的行业及 `events`，查不到不能推断行业一定走弱。 |
+| `get_stock_weekly_profile` | GET `profile` | 必填 `symbol`，`weeks=26`（1–104），可设 `include_history=false` 减小返回。含 `stock`、`lead`、`sector`、`risk.weeks` 中的周线量价，以及趋势与收复各最近五条重建记录。支持当周股票池内未入选标的。 |
+| `get_signal_history` | GET `history` | `bucket=trend/reversal/picks/focus/lead`，`origin=rebuild/archive`。lead 只支持 archive。按 `q` 搜代码、名称或日期。可选 `outcome=all/mature/before/risk/neither/pending`。明细为 `rows`，其他列表为 `items`。 |
+| `get_concept_members` | GET `concepts` | 必填 `concept`，精确匹配东财概念全名。限定当时上市非 ST 股票池，覆盖范围可能小于行情软件的当前成分。 |
+| `get_weekly_risk` | GET `risk` | 必填 `symbol`，默认 `weeks=13`（1–104），`peak_drop=0.20`（0.05–0.50）。查看十周线破位、连续确认和加速后峰值回撤。 |
+| `get_trade_advice` | POST `advice` | 只对本次传入的持仓和按优先级排列的关注代码计算。返回 `items`、`budget`、`blocked`、生效的 `rules` 和 `execution=next_open_review_only`。 |
+
+### 用 HTTP 取完整候选并按代码复核
+
+```bash
+base="${TSP_BASE}/api/extensions/research.weekly-desk/v1"
+curl -fsS -G -H "Authorization: Bearer $TSP_TOKEN" "$base/candidates" \
+  --data-urlencode 'as_of=2025-09-12' --data-urlencode 'route=trend' \
+  --data-urlencode 'concept=存储芯片' --data-urlencode 'size=50'
+curl -fsS -H "Authorization: Bearer $TSP_TOKEN" \
+  "$base/profile?symbol=001309.SZ&as_of=2025-12-26&weeks=13"
+```
+
+### 日期、数据版本与历史解释
+
+- 以北京时间周五 16 点为界。未指定时取最新完整周，指定日期会向前归到已完成周五。响应 `meta.as_of` 是该截止周五，`meta.day` 是真实行情日，短周可能早于周五。周中查询请勿把上周信号写成当日盘中信号。
+- 每次先核对 `meta.schema=weekly-desk.v1`、扩展 `version`、`rule`、`day`、市场截面 `source_id` 和 P0 清单 `p0_sha256`。同一次研究的同周数据须一致。可用时保留 `selection_revision`、`rotation_revision` 和 `windows`。跨版本应整批重查。行情修订可能改变重建结果。
+- `meta.coverage` 给出股票池数量、可用 13 周样本数及概念快照日 `concept_day`。无历史概念时标签为 null，不用今天的标签补历史。标签只能提示研究方向。若 `name_history=true`，优先按 P0 更名生效日和公告日确定简称，缺记录时回退到行业成分表。用代码识别证券，ST 以当日 P0 标记为准。背离、行业覆盖分别看 `lead_available` 和 `rotation_available`。
+- `close` 和技术均线采用前复权，`raw_close`、仓位估值与股数使用未复权价。周线 `volume` 单位手，`amount` 单位元，`vol` 为日均量比。涨幅、仓位和回撤用小数，RPS 用 0–100。缺周、缺交易日看 `missing_weeks`、`missing_sessions`。缺价和缺均线不能当成确认安全。加速周的 `guard` 包含截至本次查询日的后续路径，历史决策必须按当时的截止日重新查询。
+- `history` 默认按现有数据重建。核实当年真实发布名单须明确选 `archive`，结合 `summary.unavailable_weeks` 与 `conflict_weeks`。查询不会补写历史名单。`summary` 是未过滤整池统计，`total` 与 `rows` 才反映检索条件。26 周窗口内先涨 50%、先跌 20%、均未触及、观察未完成分别记为 before、risk、neither、pending。详见[研究口径](weekly-swing.md)。
+
+## 可选的仓位试算
+
+下面仅为虚拟账户。生产调用应先查 `profile`，回传该周 `meta.source_id` 以拒绝期间变化的报价。示例用 `jq` 提取摘要。
+
+```bash
+source_id=$(curl -fsS -H "Authorization: Bearer $TSP_TOKEN" \
+  "$base/profile?symbol=001309.SZ&as_of=2025-12-26&weeks=1&include_history=false" | jq -er .meta.source_id)
+curl -fsS -H "Authorization: Bearer $TSP_TOKEN" -H 'Content-Type: application/json' \
+  "$base/advice?as_of=2025-12-26" --data-binary @- <<JSON
+{
+  "account_day":"2025-12-26", "source_id":"$source_id",
+  "verified":true, "locked":false, "assets":420000, "cash":396100, "peak":420000,
+  "positions":[{"symbol":"001309.SZ","qty":100,"cost":20000,"cycle":false}],
+  "watch":["001309.SZ"], "rules":{"allowAdd":true,"stockCap":0.30,"slots":2}
+}
+JSON
+```
+
+- `account_day` 必须等于实际交易日 `meta.day`。仅在用户确认口径或明确使用虚拟数据后传 `verified=true`。缺失真实持仓、未复权估值或剔除出入金后的峰值时停止。现金加全部持仓市值必须等于总资产，单位元。空仓传 `positions=[]`。持仓和关注各限 100 条，分别去重。
+- `qty` 为股数，`cost` 为当前持仓总成本，缺失则禁止追加。周期仓传 `cycle=true`。先复核已有持仓，再按 `watch` 顺序分配，卖出前不预支现金或空位。`target` 是建议总股数，`delta` 是增减量，`target_weight` 是目标占比。
+- 默认最多 2 只，首次 20%、单股 30%、总仓 80%、过渡试仓 10%、追加 10% 且默认关闭。回撤 30% 暂停新增、40% 锁定。调用方自行保存并回传 `budget.lock` 至下次的 `locked`。交易规则的完整字段与范围见开放契约的 `Rules`，比例按 0.01 步长，窗口用整周。浏览器保存的个性化参数不会自动传给 Agent，需显式传入对应 `rules`，返回值包含合并后的默认值。核对同一账户、同周和同一组规则后再对比结果。
+- 页面在确认账户后把必要的持仓、总成本、资金、星标、规则和报价版本发给自己的工作台。试算服务不保存这些请求，不读取券商、登记或模拟盘，不接收备注。外部 Agent 及代理可能另有日志，勿向不受信任的服务提供真实资产。结果只供下一交易日开盘复核，无法保证成交价或实际回撤。
+
+## 排错
+
+| 现象 | 处理 |
+|---|---|
+| 工具缺失或 404 | 核对 MCP 版本、环境变量、已启用扩展和 Tier A 路径。如果路径存在，检查代码是否属于当周股票池，概念名是否完整。 |
+| 401 / 403 | 检查令牌是否有效、授权项和网络门禁。仅声明 `TSP_SCOPES` 不会授权。 |
+| 409 | 行情、归档、日期或输入版本冲突。重新查同一周并核对账户，别沿用旧试算。 |
+| 422 | 检查参数、估值、历史长度和 P0 覆盖。不要把缺数当成零候选。 |
+| 429 / 503 | 降低并发、稍后重试，或检查扩展是否完成启动。 |
+
+桥接层沿用现有 MCP 文本返回格式。成功时解析 JSON，遇到 `HTTP 4xx`、`HTTP 5xx` 或连接错误文本就停止本次分析，保留错误原因。
 
 ## 突破前的任务
 
@@ -14,9 +107,7 @@
 
 集中事件的 `weekly-desk.task.v1` 允许对照两天。原成员的 `phase_v1` 属于事件日，`latest.phase_v1` 和新增成员的形态属于观察日。两处只保留所选路线的分位。无字段、空值或日期不匹配时不得从其他日期补齐。既有任务仍可读取。
 
-## 能直接查询什么
-
-当前版本的 `discover`、`changes`、`risk` 是工作台内部扩展路由，均不在 Tier A 开放清单。仓库自带 MCP 没有直接读取周线名单的工具。扩展数据表与页面扩展是两种资源，`query_ext_table` 不能读取观察台页面或研究文件。
+## 补充行情与财务数据
 
 若 Agent 已连接[本机 MCP](../../mcp-server/README.md)或[开放接口](../ai-integration.md)，先看实际工具清单及 `GET /api/openapi.json?tier=a`，按需只授予下表的读取权限。没有这些连接时，以导出内容和可核验的公开材料为准。
 
@@ -46,10 +137,10 @@
 
 ## 复验接口
 
-在仓库根目录运行。第一条核对挂载后的开放清单，后两条准备并在仓库锁定的 MCP 环境里实际调度四个工具，以模拟 HTTP 验证 GET 路径和参数。均无需真实凭据，未测试第三方客户端的实际连接。
+在仓库根目录运行以下离线契约测试。第一条核对真实网关、试算和开放清单。后两条用锁定的 MCP 依赖，模拟 HTTP 校验四个通用工具和八个周线工具的路径、参数、请求体和权限。实际接入请再运行本文开头的 weekly_smoke.py。
 
 ```bash
-PYTHONPATH=.:backend:scripts backend/.venv/bin/python -m pytest -q examples/weekly_desk/test_agent_contract.py
+PYTHONPATH=.:backend:scripts backend/.venv/bin/python -m pytest -q examples/weekly_desk/test_agent_contract.py examples/weekly_desk/test_weekly_api.py
 uv --directory mcp-server sync --frozen --no-install-project
 uv --directory mcp-server run --no-sync python ../examples/weekly_desk/test_agent_contract.py
 ```

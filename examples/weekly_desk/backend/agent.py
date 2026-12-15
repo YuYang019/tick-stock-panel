@@ -1,0 +1,485 @@
+"""Small versioned projections of the desk. Only market calculations are cached."""
+
+import json
+from datetime import date
+from functools import cached_property
+from hashlib import sha256
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+import polars as pl
+
+from . import advice, changes, extension, history, review, swing
+
+VERSION = "5.2.0"
+Page = Annotated[int, Query(ge=1, le=1000000)]
+Size = Annotated[int, Query(ge=1, le=50)]
+Search = Annotated[str, Query(max_length=64)]
+Window = Annotated[int, Query(ge=1, le=104)]
+Bucket = Literal["trend", "reversal", "picks", "focus", "lead"]
+
+
+class WeeklyRoute(APIRoute):
+    """Do not echo portfolio inputs in validation errors or cache responses."""
+
+    def get_route_handler(self):
+        base = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                response = await base(request)
+            except RequestValidationError as exc:
+                # Filter locations too: unknown field names can be user supplied.
+                known = (
+                    set(advice.Portfolio.model_fields)
+                    | set(advice.Rules.model_fields)
+                    | set(advice.Position.model_fields)
+                )
+                fields = sorted(
+                    {
+                        str(p)
+                        for e in exc.errors()
+                        for p in e["loc"]
+                        if p in known or e["loc"][0] == "query"
+                    }
+                )
+                detail = "请核对参数和范围。"
+                if request.url.path.endswith("/advice"):
+                    detail += "账户须已核对、无重复持仓、净值不高于历史高点。"
+                raise HTTPException(422, detail + " ".join(fields)) from exc
+            except (OSError, ValueError, KeyError, pl.exceptions.PolarsError) as exc:
+                raise HTTPException(
+                    422, "无法核对周线数据，请检查行情、P0 归档和日期"
+                ) from exc
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return handle
+
+
+def records(data):
+    items = [dict(zip(data["columns"], row, strict=True)) for row in data["rows"]]
+    result = {row["symbol"]: row for row in items}
+    if len(result) != len(items):
+        raise HTTPException(409, "周线截面中股票代码重复")
+    return result
+
+
+def page_of(items, page, size):
+    offset = (page - 1) * size
+    return dict(
+        total=len(items), page=page, size=size, items=items[offset : offset + size]
+    )
+
+
+def select(row, fields):
+    return {key: row.get(key) for key in fields.split()}
+
+
+def same_week(day, payload, source=None):
+    if payload["day"] != day or (source and payload["source_id"] != source):
+        raise HTTPException(409, "周线数据日期或版本不一致，请重新查询")
+
+
+class View:
+    """Resolve a single completed Friday for all projections in this request."""
+
+    def __init__(self, root, as_of):
+        self.root = root
+        self.cut = extension.complete_friday(as_of)
+        self.manifest = root / "research/p0/current.json"
+        self.stamp = self.version()
+        self.snap = json.loads(extension.snapshot(root, self.cut))
+        self.day = self.snap["day"]
+        self.base = self.snap["swing"]
+        self.source = self.base["source_id"]
+        self.concepts = self.snap.get("concepts")
+        if not self.base["ready"] or self.day > self.cut.isoformat():
+            raise HTTPException(422, "所选周缺少完整市场行情或历史股票池")
+        if self.concepts and self.concepts["day"] > self.day:
+            raise HTTPException(409, "概念快照晚于行情日")
+        self.meta = dict(
+            schema="weekly-desk.v1",
+            version=VERSION,
+            day=self.day,
+            as_of=self.cut.isoformat(),
+            price_basis="qfq",
+            source_id=self.source,
+            p0_sha256=sha256(self.manifest.read_bytes()).hexdigest(),
+            rule=self.base["version"],
+            market=select(
+                self.base["market"], "state reason close return4 volume_ratio"
+            ),
+            coverage=dict(
+                universe=self.snap["total"],
+                name_history=self.snap.get("name_history", False),
+                valid_13w=self.snap["valid"],
+                concept_day=self.concepts["day"] if self.concepts else None,
+            ),
+        )
+
+    def version(self):
+        if not self.manifest.is_file():
+            raise HTTPException(422, "请先同步周线 P0 归档")
+        return extension._stamp([self.manifest])
+
+    def reply(self, **body):
+        if self.version() != self.stamp:
+            raise HTTPException(409, "归档刚更新，请重新查询")
+        return dict(meta=self.meta, **body)
+
+    @cached_property
+    def stocks(self):
+        return records(self.snap)
+
+    def concepts_for(self, symbol):
+        if not self.concepts:
+            return None
+        return [
+            self.concepts["names"][i] for i in self.concepts["members"].get(symbol, [])
+        ]
+
+    @cached_property
+    def board(self):
+        board = json.loads(swing.read(self.root, self.cut))
+        same_week(self.day, board, self.source)
+        if not board["ready"]:
+            raise HTTPException(422, "历史股票池或市值不足，无法还原名单")
+        self.meta["selection_revision"] = board["revision"]
+        return board
+
+    @cached_property
+    def candidates(self):
+        return {r["symbol"]: r for r in self.board["candidates"]}
+
+    @cached_property
+    def rotation(self):
+        result = json.loads(changes.read(self.root, self.cut, persist=False))
+        same_week(self.day, result)
+        self.meta["rotation_revision"] = result["revision"]
+        lead = result.get("lead") or {}
+        if lead:
+            same_week(self.day, lead)
+        return result
+
+    @cached_property
+    def leads(self):
+        group = (self.rotation.get("lead") or {}).get("stocks")
+        self.meta["coverage"]["lead_available"] = group is not None
+        if group is None:
+            return {}
+        same_week(self.day, group)
+        result = {}
+        for row in group["items"]:
+            code = row["symbol"]
+            close = self.stocks.get(code, {}).get("close")
+            if close is None or abs(close - row["close"]) > 0.005 or code in result:
+                raise HTTPException(409, "背离名单与当周行情不一致")
+            result[code] = row
+        return result
+
+    def plans(self, rules):
+        windows = rules.windows()
+        reply = json.loads(history.plans(self.root, self.cut, **windows))
+        same_week(self.day, reply, self.source)
+        result = records(reply)
+        if reply["settings"] != windows or result.keys() != self.stocks.keys():
+            raise HTTPException(409, "窗口或股票池与行情不一致")
+        self.meta["windows"] = windows
+        return result
+
+    def stock(self, symbol):
+        if symbol not in self.stocks:
+            raise HTTPException(404, "所选周上市非 ST 股票池中没有该代码")
+        row = select(
+            self.stocks[symbol],
+            "symbol name l1_name l2_name l3_name close raw_close m10 m24 m30 r4 r13 r26 rps vol danger twice accelerated reclaim",
+        )
+        row["concepts"] = self.concepts_for(symbol)
+        return row
+
+    def ranked(self, symbol):
+        row = self.stock(symbol)
+        row.update(trend_rank=None, reversal_rank=None)
+        row.update(self.candidates.get(symbol, {}))
+        row["pick"] = symbol in self.board["picks"]
+        row["focus"] = symbol in self.board["focus_picks"]
+        return row
+
+    def sector_rows(self):
+        result = self.rotation
+        lead = result.get("lead") or {}
+        self.meta["coverage"]["rotation_available"] = bool(lead)
+        rows = {r["code"]: {**r, "events": []} for r in lead.get("items", [])}
+        for e in result["events"]:
+            if e["age"] == 0:
+                row = rows.setdefault(
+                    e["code"],
+                    dict(code=e["code"], name=e["industry"], route="none", events=[]),
+                )
+                row["events"].append(
+                    dict(
+                        route=e["route"],
+                        count=len(e["stocks"]),
+                        current=e["then"],
+                        before=e["before"],
+                    )
+                )
+        return list(rows.values())
+
+    def risk(self, symbol, window, drop=0.2, bars=False):
+        result = extension.risk_history(
+            self.root, symbol, self.cut, peak_drop=drop, include_bars=bars
+        )
+        if (
+            result["last"] != self.day
+            or result["weeks"][-1]["close"] != self.stocks[symbol]["close"]
+        ):
+            raise HTTPException(409, "风险记录与所选周不一致")
+        rows = result["weeks"][-window:]
+        return dict(
+            peak_drop=drop,
+            weeks=rows,
+            missing_weeks=[r["day"] for r in rows if r["close"] is None],
+            missing_sessions=[d for d in result["missing"] if d >= rows[0]["day"]],
+            phase=result.get("phase_v1"),
+        )
+
+    def past(self, bucket, origin, q, page, size, outcome="all"):
+        result = review.read(
+            self.root,
+            self.cut,
+            bucket=bucket,
+            origin=origin,
+            q=q,
+            page=page,
+            size=size,
+            outcome=outcome,
+        )
+        same_week(self.day, result)
+        return result
+
+
+def filter_stocks(view, keys, q, industry, concept):
+    if concept and not view.concepts:
+        raise HTTPException(422, "没有当时的东财概念快照，不能按概念筛选")
+    for k in keys:
+        stock = view.stocks[k]
+        if q and q.casefold() not in (k + " " + (stock.get("name") or "")).casefold():
+            continue
+        if industry and not any(
+            industry in (stock.get(f) or "") for f in ("l1_name", "l2_name", "l3_name")
+        ):
+            continue
+        if concept and not any(
+            concept.casefold() in n.casefold() for n in view.concepts_for(k)
+        ):
+            continue
+        yield k
+
+
+def size_portfolio(view, account):
+    if account.source_id and account.source_id != view.source:
+        raise HTTPException(409, "报价版本已更新，请重新核对账户")
+    plans = view.plans(account.rules)
+    keys = set(account.watch) | {p.symbol for p in account.positions}
+    stocks = {k: {**view.stocks[k], **plans[k]} for k in keys if k in plans}
+    # The context is assembled from the same source as the board. Require the
+    # full board to confirm eligibility even if a personal window is in use.
+    result = advice.calculate(
+        account, view.day, view.board["market"], stocks, set(view.board["reversal"])
+    )
+    return view.reply(
+        **result, rules=account.rules.model_dump(), execution="next_open_review_only"
+    )
+
+
+def register(parent, context):
+    def view(as_of: date | None = None):
+        ctx = context()
+        if ctx is None:
+            raise HTTPException(503, "周线观察台尚未启动")
+        return View(Path(ctx.data_dir), as_of)
+
+    def token(request: Request):
+        # Host middleware is the sole verifier. Do not let the passwordless
+        # local UI fallback act as an external API client.
+        if not request.headers.get("authorization", "").startswith("Bearer "):
+            raise HTTPException(401, "请使用已授权的开放接口 Token")
+
+    # A separate internal alias keeps browser sessions on the host UI channel.
+    internal = APIRouter(route_class=WeeklyRoute)
+    api = APIRouter(
+        prefix="/v1",
+        route_class=WeeklyRoute,
+        dependencies=[Depends(token)],
+        tags=["Weekly Desk v1"],
+    )
+
+    @api.get("/candidates")
+    def candidates(
+        route: Literal["all", "trend", "reversal", "lead", "picks", "focus"] = "all",
+        q: Search = "",
+        industry: Search = "",
+        concept: Search = "",
+        page: Page = 1,
+        size: Size = 15,
+        v: View = Depends(view),
+    ):
+        """完整候选及独立三只、八只，保留筛选前的名次。"""
+        if route in ("all", "lead"):
+            leads = v.leads
+            if route == "lead" and not v.meta["coverage"]["lead_available"]:
+                raise HTTPException(422, "缺少当周背离观测或基准指数")
+        else:
+            leads = {}
+        if route == "all":
+            keys = dict.fromkeys([*v.candidates, *leads])
+        elif route == "trend":
+            keys = [k for k, row in v.candidates.items() if row["trend_rank"]]
+        elif route == "lead":
+            keys = leads
+        else:
+            keys = v.board["focus_picks" if route == "focus" else route]
+        rows = [
+            dict(v.ranked(k), lead_rank=leads.get(k, {}).get("rank"))
+            for k in filter_stocks(v, keys, q, industry, concept)
+        ]
+        return v.reply(**page_of(rows, page, size))
+
+    @api.get("/alerts")
+    def alerts(
+        q: Search = "",
+        industry: Search = "",
+        concept: Search = "",
+        fresh: bool = False,
+        alert_weeks: Annotated[int, Query(ge=2, le=8)] = 2,
+        trend_weeks: Annotated[int, Query(ge=4, le=26)] = 13,
+        page: Page = 1,
+        size: Size = 15,
+        v: View = Depends(view),
+    ):
+        """完成周的量价启动预警。fresh 限定前四周未触发。"""
+        plans = v.plans(advice.Rules(alertWeeks=alert_weeks, trendWeeks=trend_weeks))
+        keys = [
+            s
+            for s, r in plans.items()
+            if r["alert"]
+            and not r["plan_trend"]
+            and (not fresh or r["alert_fresh"])
+            and s not in v.candidates
+        ]
+        keys.sort(key=lambda k: (-plans[k]["alert_rps"], k))
+        rows = [
+            dict(
+                v.stock(k), **select(plans[k], "alert_fresh alert_rps alert_return h4")
+            )
+            for k in filter_stocks(v, keys, q, industry, concept)
+        ]
+        return v.reply(**page_of(rows, page, size))
+
+    @api.get("/sectors")
+    def sectors(
+        industry: Search = "", page: Page = 1, size: Size = 15, v: View = Depends(view)
+    ):
+        """申万三级轮动、相对强度背离及本周同行集中触发。"""
+        rows = [
+            r for r in v.sector_rows() if industry in r["name"] or industry in r["code"]
+        ]
+        return v.reply(**page_of(rows, page, size))
+
+    @api.get("/concepts")
+    def concepts(
+        concept: Annotated[str, Query(min_length=1, max_length=64)],
+        page: Page = 1,
+        size: Size = 15,
+        v: View = Depends(view),
+    ):
+        """东财概念成分，限定当周研究股票池，按概念名精确匹配。"""
+        if not v.concepts:
+            raise HTTPException(422, "没有当时的东财概念快照")
+        matches = [
+            i
+            for i, name in enumerate(v.concepts["names"])
+            if name.casefold() == concept.strip().casefold()
+        ]
+        if not matches:
+            raise HTTPException(404, "该快照无此概念，请核对完整概念名称")
+        keys = sorted(
+            k
+            for k, ids in v.concepts["members"].items()
+            if matches[0] in ids and k in v.stocks
+        )
+        rows = [select(v.stocks[k], "symbol name l3_name close r13 rps") for k in keys]
+        return v.reply(
+            concept=v.concepts["names"][matches[0]], **page_of(rows, page, size)
+        )
+
+    @api.get("/history")
+    def signals(
+        bucket: Bucket = "trend",
+        origin: Literal["rebuild", "archive"] = "rebuild",
+        q: Search = "",
+        outcome: Literal[
+            "all", "mature", "before", "risk", "neither", "pending"
+        ] = "all",
+        page: Page = 1,
+        size: Size = 15,
+        v: View = Depends(view),
+    ):
+        """与往期追踪同口径，summary 为原名单统计，q 仅过滤明细。"""
+        return v.reply(**v.past(bucket, origin, q, page, size, outcome))
+
+    @api.get("/risk")
+    def risk(
+        symbol: advice.Symbol,
+        weeks: Window = 13,
+        peak_drop: Annotated[float, Query(ge=0.05, le=0.5)] = 0.2,
+        v: View = Depends(view),
+    ):
+        """完成周的破位、连续确认和加速后回撤。"""
+        return v.reply(stock=v.stock(symbol), risk=v.risk(symbol, weeks, peak_drop))
+
+    @api.get("/profile")
+    def profile(
+        symbol: advice.Symbol,
+        weeks: Window = 26,
+        include_history: bool = True,
+        v: View = Depends(view),
+    ):
+        """单股研究包，可查询本周未入选标的。"""
+        stock = v.ranked(symbol)
+        stock.update(v.plans(advice.Rules())[symbol])
+        sector = next(
+            (
+                r
+                for r in v.sector_rows()
+                if r["code"] == v.stocks[symbol].get("l3_code")
+            ),
+            None,
+        )
+        past = None
+        if include_history:
+            past = {
+                key: select(v.past(key, "rebuild", symbol, 1, 5), "total rows")
+                for key in ("trend", "reversal")
+            }
+        return v.reply(
+            stock=stock,
+            lead=v.leads.get(symbol),
+            sector=sector,
+            history=past,
+            risk=v.risk(symbol, weeks, bars=True),
+        )
+
+    @internal.post("/advice", include_in_schema=False)
+    @api.post("/advice")
+    def advice_for(account: advice.Portfolio, v: View = Depends(view)):
+        """按请求中的已核对账户试算，未复权价格估值。无账户访问、下单或持久化。"""
+        return size_portfolio(v, account)
+
+    parent.include_router(internal)
+    parent.include_router(api)
