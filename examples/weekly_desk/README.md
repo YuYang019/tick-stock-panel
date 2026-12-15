@@ -6,6 +6,10 @@
 
 ## 构建和验证
 
+[本模块工作约定](AGENTS.md) · [技能与自动化检查](../../docs/product/agent-workflow.md)
+
+在仓库根目录使用后端开发环境执行 `python scripts/lint_weekly_desk.py`。它会运行技能、前后端契约、安装包和两端专项测试。发布前加 `--only lint --package <ZIP路径>` 比对实际交付文件，不能省略升级和实机验证。
+
 在 stock 根目录运行，使用安装了后端依赖的 Python 环境。脚本使用标准库组装前后端 ZIP，资源包则通过宿主的正式导入与导出生成。两包可分别升级。安装 frontend 依赖后使用 Node.js 运行前端和 DOM 集成测试，页面运行不依赖 Node.js。
 
 ```bash

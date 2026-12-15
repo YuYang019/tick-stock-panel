@@ -646,3 +646,81 @@ test('weekly price labels distinguish a tiny change from a flat close',()=>{
   assert.match(weeklyUI.ret(0,2),/quiet">0\.00%/)
   assert.match(weeklyUI.ret(null,2),/>—</)
 })
+
+// Exercise the mounted page, including the path from a late original rank to page one.
+test('score the whole pool before paging, keep the original order and do not convert rank to permission',async t=>{
+  const f=fixture(t);if(!f)return
+  const {api}=f,request=api.extensionRequest
+  const keys=Array.from({length:12},(_,i)=>'6000'+String(i+1).padStart(2,'0')+'.SH')
+  const last=keys.at(-1)
+  const market={day:end,state:'up',close:105,ma10:102,ma20:100,ma20_prev:98,
+    return4:.03,volume_ratio:1.2,weekly:Array.from({length:24},(_,i)=>[dateAt(i-23),82+i])}
+  const rows=fn=>Object.fromEntries(keys.map((k,i)=>[k,fn(k,i)]))
+  api.extensionRequest=async(id,path,init)=>{
+    if(path==='after-close')return null
+    if(path.startsWith('insights?')){
+      const {weights}=JSON.parse(init.body)
+      return {version:'structure-1',day:end,source_id:end,weights,labels:{},breadth:{days:[{day:end,count:1,total:12}],weeks:[{day:end,count:0,total:12}]},
+        rows:rows((k,i)=>({
+          path:track(i).path.map(p=>p.close),daily:{stage:'主升推进',as_of:end},
+          weekly:{stage:'主升推进',as_of:end},events:[],signals:['leader'],power:9,
+          scores:Object.fromEntries(Object.keys(weights).map(model=>[model,
+            {total:44+5*i,coverage:100,parts:weights[model].map(w=>w*(44+5*i)/100)}]))
+        }))}
+    }
+    const r=await request(id,path,init)
+    if(path.startsWith('discover?')){
+      r.evidence_version='structure-1'
+      r.swing.market=market
+      r.columns.push('vol','r13','prev_close','m10','l3_name','rps')
+      r.rows=keys.map((k,i)=>[k,'样本'+(i+1),35,1.2,k===last ? .8 : .2,34,30,'电子',98])
+      r.quality_v1={day:end,version:'quality-v1',watch_only:true,total:keys.length,days:[end],industries:[],
+        rows:rows((k,i)=>({rank:i+1,total:keys.length,score:95-i,top:i===0,intact:true,hold:20}))}
+    }else if(path.startsWith('plans?')){
+      r.rows=keys.map(k=>[k,...r.rows[0].slice(1)])
+      for(const row of r.rows)row[r.columns.indexOf('plan_trend')]=true
+    }else if(path.startsWith('swing?')){
+      Object.assign(r,{market,picks:[keys[0]],focus_picks:keys.slice(0,2),tracking:[],
+        candidates:keys.map((symbol,i)=>({symbol,trend_rank:i+1}))})
+    }
+    return r
+  }
+  const {click,find,root}=f.mount()
+  await tick()
+  click('[data-a="v:1"]')
+  const visible=()=>[...root.querySelectorAll('article.wp-row')].map(r=>r.dataset.a.slice(4))
+  const change=(el,event='change')=>el.dispatchEvent(new f.window.Event(event,{bubbles:true}))
+  assert.deepEqual(visible(),keys.slice(-10).reverse())
+  assert.match(find('article.wp-row').textContent,/突破原榜 #12/)
+  assert.match(find('article.wp-row').textContent,/暂不追高/)
+  assert.equal(find('article.wp-row .wp-score b').textContent,'99.0')
+  click('[data-a="parts:'+last+'"]')
+  assert.equal(root.querySelectorAll('.wp-factors .bar').length,5)
+  click('[data-a="pg:1"]')
+  assert.deepEqual(visible(),[keys[1],keys[0]])
+  find('#query').value=last
+  change(find('#query'),'input')
+  assert.deepEqual(visible(),[last])
+  assert.equal(find('.wp-score b').textContent,'99.0')
+  find('#query').value=''
+  change(find('#query'),'input')
+  click('[data-a="category:trend"]')
+  find('#sort').value='original'
+  change(find('#sort'))
+  assert.deepEqual(visible(),keys.slice(0,10))
+})
+
+test('public evidence carries confirmation dates but not private context or later outcomes',()=>{
+  const k=codes[0]
+  const board={day:end,ready:true,picks:[k],candidates:[{symbol:k,trend_rank:1}]}
+  const data=deskSnapshot({day:end,stocks:[{symbol:k,name:names[0],close:35,m10:40}]},board,null)
+  const event={type:'bottom',observed_on:dateAt(-1),confirmed_on:end}
+  const extra={cost:41,notes:'SENTINEL',future_return:.77,star_order:3}
+  data.insights={...extra,day:end,version:'structure-1',labels:{},rows:{
+    [k]:{...extra,events:[event],signals:[],daily:{stage:'反弹上攻'},weekly:{stage:'震荡回落'}}
+  }}
+  const record=deskPublicTask(data,[k]).candidates[0].evidence_v2
+  assert.deepEqual(record.events,[event])
+  assert.ok(record.counter.includes('十周线失守'))
+  assert.doesNotMatch(JSON.stringify(record),/SENTINEL|future_return|star_order|"cost"/)
+})

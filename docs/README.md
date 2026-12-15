@@ -2,6 +2,8 @@
 
 本页对应 `v0.5.1`，收录这一版本的使用与扩展说明。桌面安装包见 [GitHub Releases](https://github.com/shy3130/tick-stock-panel/releases)。
 
+[Stock 新会话与技能自检](./product/agent-workflow.md) · [产品设计原则](./product/principles.md) · [领域词表](./product/glossary.md) · [决策记录](./product/decision-records/README.md)
+
 ## 使用工作台
 
 | 要完成的任务 | 文档 |

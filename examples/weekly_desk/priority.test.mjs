@@ -59,3 +59,26 @@ test('old saved preferences survive the first advanced save and rollback',()=>{
   assert.equal(store.get(key),raw)
   assert.deepEqual(boot().load(),{...legacy,advanced})
 })
+
+test('public research cannot override a verified exit, market pause or account limit',()=>{
+  const decide=Function(source[1]+';return wdConclusion')()
+  const k='002738.SZ'
+  const row={close:77.17,m10:78.38,plan_ma:78.38,plan_trend:true,r13:.12}
+  const s={market:{state:'up'},stocks:{[k]:row},insights:{rows:{
+    [k]:{signals:['leader','high','rebound'],scores:{general:{total:100}}}
+  }}}
+  const ui={rules:load(),recapHeld:[{symbol:k,action:'退出',reason:'失守十周线'}]}
+  assert.equal(decide(ui,s,k)[0],'退出复核')
+  ui.recapHeld=[]
+  assert.equal(decide(ui,s,k)[0],'等待修复')
+  row.close=82
+  s.market.state='dry'
+  assert.equal(decide(ui,s,k)[0],'仅观察')
+  s.market.state='up'
+  ui.accountBlock='名额已满'
+  assert.equal(decide(ui,s,k)[0],'暂不新增')
+  ui.accountBlock=''
+  assert.equal(decide(ui,s,k)[0],'建仓候选')
+  s.insights.rows[k].scores.general.total=0
+  assert.equal(decide(ui,s,k)[0],'建仓候选')
+})
