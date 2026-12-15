@@ -66,6 +66,14 @@ jobs:
       - name: 安装依赖 (含 dev 测试链)
         run: uv sync --extra dev --frozen --python 3.12
 
+      - name: 设置 Node 20 核对周线扩展前端契约
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Stock 技能、打包契约与观察台后端回归
+        run: uv run --no-sync python ../scripts/lint_weekly_desk.py --only backend
+
       - name: 后端全量测试
         run: uv run --no-sync pytest tests -q
 
@@ -91,6 +99,9 @@ jobs:
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
+
+      - name: 周线观察台 Node 与 DOM 行为回归
+        run: python3 ../scripts/lint_weekly_desk.py --only frontend
 
       - name: 前端测试
         run: pnpm exec vitest run
