@@ -22,6 +22,40 @@ function decodeSnapshot(raw,key){
   return {...meta,stocks}
 }
 
+// Shipped only with the current selection. Never merge these fields into account inputs.
+function weeklyContext(board, day) {
+  const c = board.context
+  if (!c?.ready || !c.watch_only || c.version !== 'trend-context-v1' ||
+      c.day !== day || c.source_id !== board.source_id || c.selection_revision !== board.revision)
+    return null
+  const facts = Object.create(null)
+  for (const r of board.candidates) {
+    if (!r.trend_rank) continue
+    const item = c.rows?.[r.symbol]
+    if (!item?.industry || !item.early || !item.reentry || !item.rs_lead) return null
+    const {reentry, early, rs_lead} = item
+    const prior = d => swingValidDay(d) && d < day
+    if ((early.recorded && !prior(early.day)) || (rs_lead.seen && !prior(rs_lead.day)) ||
+        (reentry.seen && !(prior(reentry.prior_day) && prior(reentry.first_observed_break) &&
+          reentry.prior_day < reentry.first_observed_break && reentry.current_day === day))) return null
+    facts[r.symbol] = {
+      early: pickFacts(early, 'on_turn recorded day state'),
+      reentry: pickFacts(reentry, 'seen prior_day first_observed_break break_close break_ma10 current_day complete'),
+      industry: pickFacts(item.industry, 'code name valid_peers above_ma10 market_share stronger'),
+      rs_lead: pickFacts(rs_lead, 'seen day'),
+      existing_return_watch: item.existing_return_watch === true
+    }
+  }
+  return {facts, version:c.version, revision:c.revision, watch_only:true}
+}
+
+const trendClues = [
+  ['early','转强前入池',c => c?.early.recorded],
+  ['reentry','破位后重入',c => c?.reentry.seen],
+  ['rs_lead','RS 领先',c => c?.rs_lead.seen],
+  ['industry','同行较强',c => c?.industry.stronger]
+]
+
 // The three and the eight have different cooldowns. Display extensions must
 // never mutate either source, including during a historical replay.
 function deskSnapshot(snapshot,board,report,leadFailed=false){
@@ -53,7 +87,7 @@ function deskSnapshot(snapshot,board,report,leadFailed=false){
     event:e,name:e.industry,n:e.then.n,now:e.now||{},prev:e.before,route:e.route,
     stocks:e.stocks.map(v=>v.symbol).filter(k=>swingCode(k)&&stocks[k])
   }))
-  return {model,stocks,conceptDay:snapshot.conceptDay,day:model.day,market:model.market,top:model.picks,extra,track,sec,
+  return {model,stocks,context:weeklyContext(board,snapshot.day),conceptDay:snapshot.conceptDay,day:model.day,market:model.market,top:model.picks,extra,track,sec,
     pool:model.rows.map(r=>r.symbol),summary:report?.market||{},prev:report?.previous_market||{},report,leadReady:ready}
 }
 
@@ -70,6 +104,7 @@ function deskPublicTask(data,keys,event){
     if(data.conceptDay&&stock.concepts?.length){
       r.concepts={source:'东财概念板块',day:data.conceptDay,names:[...stock.concepts]}
     }
+    if(data.context?.facts[symbol])r.context=data.context.facts[symbol]
     if(stock.lead)r.divergence=pickFacts(stock.lead,'low1_day low2_day price_change rs_change share4 prior_share4')
     if(weeklyAlert(data,stock)){
       r.alert={weeks:data.settings.alert_weeks,rps:stock.alert_rps,return:stock.alert_return,
@@ -77,6 +112,10 @@ function deskPublicTask(data,keys,event){
     }
     return {...r,m30:swingNumber(stock.m30),h4:swingNumber(r.alert?stock.h4:stock.phase_v1?.h4),danger:stock.danger===true,twice:stock.twice===true}
   })
+  if(task.candidates.some(r=>r.context)){
+    task.context=pickFacts(data.context,'version revision watch_only')
+    task.definitions+=' context 为公开观察线索，重入指重新进入趋势池，不含实际交易记录。'
+  }
   if(task.candidates.some(r=>r.alert)){
     task.definitions+=' alert 为独立启动预警，仅作提前观察。'+alertRules(data.settings.alert_weeks)
     task.questions.push('放量突破是否有同行共振？哪些后续量价变化会否定这次启动预警？')

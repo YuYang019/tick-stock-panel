@@ -313,13 +313,13 @@ def _encode(data):
 
 def archive(root, data, *, swing=False):
     """Only public observations. Concurrent writers publish identical complete bytes."""
-    dest = (
-        root
-        / "research"
-        / ("weekly-swing" if swing else "weekly-desk")
-        / data["day"]
-        / (data["revision"] + ".json")
+    return publish(
+        root / "research" / ("weekly-swing" if swing else "weekly-desk"), data
     )
+
+
+def publish(folder, data):
+    dest = folder / data["day"] / (data["revision"] + ".json")
     dest.parent.mkdir(parents=True, exist_ok=True)
     encoded = _encode(data)
     if dest.exists():

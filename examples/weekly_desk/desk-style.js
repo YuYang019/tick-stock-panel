@@ -17,6 +17,33 @@ const deskStyle = `
   --violet: #b6a5ff;
   --g: 18px;
 }
+.wd-clues {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 10px;
+  margin:4px 16px 12px;
+}
+.wd-clues.overview {margin:12px 0 0}
+.wd-clues button {
+  min-height:30px;
+  padding:4px 10px;
+  border-radius:7px;
+  color:var(--mut);
+  background:var(--lift);
+  font-size:13px;
+}
+.wd-clues button:hover,.wd-clues button[aria-pressed=true] {background:var(--tint);color:var(--teal)}
+.wd-clues b {margin-left:4px;font-variant-numeric:tabular-nums}
+.wd-clues .sm {display:flex;align-items:center;margin-left:auto}
+.wd-clues.overview button:first-child {color:var(--teal)}
+.found td small.wd-signs {white-space:normal;color:var(--teal);max-width:180px;line-height:1.45}
+@media(max-width:670px){
+  .wd-clues {gap:6px;margin-inline:10px}
+  .wd-clues button {font-size:12px;padding-inline:8px}
+  .wd-clues .sm {margin-left:0}
+  .wd-clues.overview .sm {display:none}
+}
 .wd-tags {
   display:block;
   min-width:0;

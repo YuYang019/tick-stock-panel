@@ -86,6 +86,9 @@ function mountDesk(el,ctx){
      <h3 class="gap">研究重点与扩展</h3>
      <p class="mt">过去 13 周里，滚动 13 周涨幅排在市场前 20% 的周数越多越靠前。同分按总市值、代码排序。同一三级行业取一只，前四周已提醒者跳过。</p>
      <p class="mt">先固定原三只。再从独立八只中排除重复股票和相同三级行业，补充至多五只。在「机会发现」查全部候选，输入完整股票名或代码可跨名单查看本周证据并查往期趋势。概念按当时可用的东财快照展示。行业共振不限制个股入选。</p>
+     <h3 class="gap">查找精选之外的趋势股</h3>
+     <p class="mt">「只看前三之外」排除首页精选，保留趋势全榜名次。转强前入池只在大盘刚转强时显示，回看此前连续非强阶段最多 13 周。破位后重入指近 26 周上次入池后跌破十周线，本周重新入池。</p>
+     <p class="mt">RS 领先指此前四周内相对中证全指创 26 周新高、股价周收尚未新高。同行较强指站上十周线的同行占比超过全市场，两边均排除本股。线索可重叠，不改变买卖建议。</p>
      <h3 class="gap">从预警到持仓</h3>
      <p class="mt">启动预警只提示量价变化。点星标加入本页研究清单，再到持仓与决策核对账户。先看已有风险，再按星标顺序分配可用现金。持仓默认按趋势复核，可逐只切换到周期反转。</p>
      <h3 class="gap">个股与日期</h3>
@@ -227,7 +230,7 @@ function mountDesk(el,ctx){
     close()
     ++planToken
     Object.assign(ui,{view,mode,sub,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
-      filter:'all',keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
+      filter:'all',clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
   }
   function openStock(k){
     if(!data?.stocks[k])return toast('当周没有该股票的可用资料')
@@ -292,6 +295,12 @@ function mountDesk(el,ctx){
       return
     }
     else if(a==='rt')reset(1,+v)
+    else if(a==='beyond'||a==='clue'){
+      if(a==='beyond'){reset(1,1);ui.outside=true}
+      ui.clue=v==='all'||v===ui.clue?'':v
+      ui.page=0
+    }
+    else if(a==='outside'){ui.outside=!ui.outside;ui.page=0}
     else if(a==='ind'){reset(1,4);ui.sec=+v}
     else if(a==='booktab')reset(2,0,+v)
     else if(a==='past'&&swingCode(v)){reset(3);ui.trendSymbol=v}
@@ -321,9 +330,12 @@ function mountDesk(el,ctx){
     else if(a==='clear'||a==='reset'){
       ++planToken
       Object.assign(ui,{allow:null,preset:'',planNote:'',page:0})
-      if(a==='reset'){ui.keyword='';ui.filter='all';ui.industry=''}
+      if(a==='reset'){ui.keyword='';ui.filter='all';ui.industry='';ui.clue='';ui.outside=false}
     }
-    else if(a==='filter'){ui.filter=v;ui.page=0}
+    else if(a==='filter'){
+      ui.filter=v;ui.page=0
+      if(v==='personal'){ui.clue='';ui.outside=false}
+    }
     else if(a==='pg'){ui.page=+v;y=box.scrollTop}
     else if(a==='period'){ui.period=+v;y=box.scrollTop}
     else if(a==='switch'){
@@ -336,7 +348,7 @@ function mountDesk(el,ctx){
     render(y)
     if(a==='back'&&$('.sectorBox>section'))$('.sectorBox>section').scrollTop=restoreScroll
   }
-  const request=(key,date)=>ctx.api.extensionRequest('research.weekly-desk',key+'?as_of='+date,{timeoutMs:120000})
+  const request=(key,date)=>ctx.api.extensionRequest('research.weekly-desk',key+'?as_of='+date+(key==='swing'?'&include_context=true':''),{timeoutMs:120000})
   async function getSnapshot(date){
     const d=reviewFriday(date||cutoff())
     if(snapshot&&asOf===d)return snapshot

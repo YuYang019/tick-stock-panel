@@ -14,7 +14,7 @@ import polars as pl
 
 from . import advice, changes, extension, history, review, swing
 
-VERSION = "5.2.0"
+VERSION = "5.3.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -88,6 +88,7 @@ class View:
     """Resolve a single completed Friday for all projections in this request."""
 
     def __init__(self, root, as_of):
+        self.include_context = False
         self.root = root
         self.cut = extension.complete_friday(as_of)
         self.manifest = root / "research/p0/current.json"
@@ -144,11 +145,18 @@ class View:
 
     @cached_property
     def board(self):
-        board = json.loads(swing.read(self.root, self.cut))
+        board = json.loads(
+            swing.read(self.root, self.cut, include_context=self.include_context)
+        )
         same_week(self.day, board, self.source)
         if not board["ready"]:
             raise HTTPException(422, "历史股票池或市值不足，无法还原名单")
         self.meta["selection_revision"] = board["revision"]
+        if self.include_context:
+            ctx = board["context"]
+            self.meta["context"] = select(
+                ctx, "ready version revision watch_only reason"
+            )
         return board
 
     @cached_property
@@ -207,6 +215,8 @@ class View:
         row.update(self.candidates.get(symbol, {}))
         row["pick"] = symbol in self.board["picks"]
         row["focus"] = symbol in self.board["focus_picks"]
+        if self.include_context:
+            row["context"] = self.board["context"]["rows"].get(symbol)
         return row
 
     def sector_rows(self):
@@ -327,9 +337,17 @@ def register(parent, context):
         concept: Search = "",
         page: Page = 1,
         size: Size = 15,
+        include_context: bool = False,
+        evidence: Literal["early", "reentry", "industry", "rs_lead"] | None = None,
+        outside_picks: bool = False,
         v: View = Depends(view),
     ):
-        """完整候选及独立三只、八只，保留筛选前的名次。"""
+        """趋势线索可选，筛选只影响可见行，保留原始名次。"""
+        if (outside_picks or evidence) and route not in ("all", "trend"):
+            raise HTTPException(422, "前三之外及趋势线索筛选仅支持 all 或 trend")
+        v.include_context = include_context or evidence is not None
+        if route == "all" and (evidence or outside_picks):
+            route = "trend"
         if route in ("all", "lead"):
             leads = v.leads
             if route == "lead" and not v.meta["coverage"]["lead_available"]:
@@ -344,6 +362,14 @@ def register(parent, context):
             keys = leads
         else:
             keys = v.board["focus_picks" if route == "focus" else route]
+        if outside_picks:
+            keys = [k for k in keys if k not in v.board["picks"]]
+        if evidence:
+            ctx = v.board["context"]
+            if not ctx["ready"]:
+                raise HTTPException(422, ctx["reason"])
+            field = {"early": "recorded", "industry": "stronger"}.get(evidence, "seen")
+            keys = [k for k in keys if ctx["rows"][k][evidence][field] is True]
         rows = [
             dict(v.ranked(k), lead_rank=leads.get(k, {}).get("rank"))
             for k in filter_stocks(v, keys, q, industry, concept)
@@ -448,9 +474,11 @@ def register(parent, context):
         symbol: advice.Symbol,
         weeks: Window = 26,
         include_history: bool = True,
+        include_context: bool = False,
         v: View = Depends(view),
     ):
         """单股研究包，可查询本周未入选标的。"""
+        v.include_context = include_context
         stock = v.ranked(symbol)
         stock.update(v.plans(advice.Rules())[symbol])
         sector = next(

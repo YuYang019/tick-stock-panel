@@ -348,7 +348,7 @@ function weeklyScreens(ui, s) {
       '</div>' +
       '<div class="grid g3">' +
       (ks.map((k, i) => card(k, i)).join('') || '<div class="empty">本周暂无符合条件的趋势重点</div>') +
-      '</div><div class="grid bott gap"><section class="panel">' +
+      '</div>' + clues(true) + '<div class="grid bott gap"><section class="panel">' +
       block('行业共振', link('ind:0', '同行比较')) +
       '<div class="listrow irow titlerow"><span>申万三级</span><span>触发 / 成分</span><span>触发占比</span><span class="end">13 周中位</span></div>' +
       (groups || notice('本周没有新增共振行业')) +
@@ -384,7 +384,7 @@ function weeklyScreens(ui, s) {
     code(k) +
     ' · ' +
     esc(st(k).l3_name || '—') +
-    '</small>' + topics(k) + '</td>'
+    '</small>' + topics(k) + rowClues(k) + '</td>'
   const star = (k) =>
     btn(
       'watch:' + k,
@@ -393,6 +393,52 @@ function weeklyScreens(ui, s) {
       watches.has(k) ? 'teal' : 'quiet',
       (watches.has(k) ? '取消星标 ' : '加入星标 ') + name(k)
     )
+  function clues(home = false) {
+    const outside = home || ui.outside
+    const keys = pool(1).filter(k => !outside || !s.top.includes(k))
+    if (home && !keys.length) return ''
+    const choice = (id,label,on,tally) =>
+      '<button data-a="' + id + '" aria-pressed="' + !!on + '">' + label +
+      (tally == null ? '' : ' <b>' + tally + '</b>') + '</button>'
+    const all = home ? choice('beyond:all','精选三只之外',false,keys.length)
+      : choice('outside','只看前三之外',outside) +
+        choice('clue:all','全部线索',!ui.clue,keys.length)
+    const buttons = trendClues.map(([id,title,hit]) => {
+      const n = keys.filter(k => hit(s.context?.facts[k]) === true).length
+      if (!n && (home || !s.context || (!keys.some(k => hit(s.context.facts[k]) != null) && ui.clue !== id))) return ''
+      return choice((home ? 'beyond:' : 'clue:') + id,title,ui.clue === id,n)
+    }).join('')
+    const help = home ? '<span class="sm">' + link('rt:1','查看趋势全榜') + '</span>'
+      : !s.context ? '<span class="sm">线索资料不足，原榜仍可查。</span>'
+      : '<span class="sm">' + (outside ? '排除本周精选三只，保留原榜排名。' : '按趋势池计数，线索可重叠，仅供观察。') + '</span>'
+    return '<div class="wd-clues' + (home ? ' overview' : '') + '">' + all + buttons + help + '</div>'
+  }
+  function rowClues(k) {
+    if (mode !== 1 || personal) return ''
+    const c = s.context?.facts[k]
+    const labels = trendClues.filter(([, , check]) => check(c)).map(([,title]) => title)
+    return labels.length ? '<small class="wd-signs">' + labels.join(' · ') + '</small>' : ''
+  }
+  function trendEvidence(k, facts) {
+    const c = s.context?.facts[k]
+    if (!c) return ''
+    const {early, reentry:b, industry:g, rs_lead:rs} = c
+    const lines = []
+    if (early.on_turn) lines.push(early.recorded
+      ? '大盘转强前已入池 · ' + esc(early.day) + '（' + (marketNames[early.state]?.[0] || '非强市') + '）'
+      : early.recorded === false ? '本轮大盘转强前未入趋势池（最多回看 13 周）' : '转强前记录不足')
+    if (b.seen) lines.push('<b>破位后重入</b> · ' + esc(b.prior_day) + ' 入池，' +
+      esc(b.first_observed_break) + ' 周收 ' + num(b.break_close) + ' 低于十周线 ' + num(b.break_ma10) +
+      '，本周重新突破。' + (b.complete ? '' : '期间有缺周。') + '不代表曾持仓或需回补。')
+    else if (b.seen == null) lines.push('重入历史不完整')
+    if (rs.seen) lines.push('<b>RS 领先</b> · ' + esc(rs.day) + ' 相对中证全指创 26 周新高，股价周收尚未创新高。')
+    else lines.push(rs.seen == null ? '相对强度历史不足' : '此前四周未见 RS 领先。')
+    lines.push(g.stronger == null ? '可用同行不足 5 家或缺少行业归属' :
+      '<b>' + (g.stronger ? '同行较强' : '同行未强于市场') + '</b> · ' + num(g.above_ma10,0) +
+      ' / ' + num(g.valid_peers,0) + ' 家站上十周线，比例 ' + pct(g.above_ma10/g.valid_peers,1,false) +
+      '，全市场 ' + pct(g.market_share,1,false) + '。均剔除本股。')
+    return facts('趋势线索 · 仅观察',lines.map(x => '<div class="mt6">'+x+'</div>').join(''),'lead','blue')
+  }
   function matches(k) {
     const r = st(k)
     const fresh = warning
@@ -403,6 +449,8 @@ function weeklyScreens(ui, s) {
           ? r.first_reversal === day
           : isNew(k)
     return (
+      (mode !== 1 || !ui.outside || !s.top.includes(k)) &&
+      (mode !== 1 || !ui.clue || trendClues.some(([id,,hit]) => ui.clue === id && hit(s.context?.facts[k]) === true)) &&
       (!ui.allow || ui.allow.has(k)) &&
       (!warning || !ui.industry || r.l1_name === ui.industry) &&
       (!keyword ||
@@ -593,6 +641,7 @@ function weeklyScreens(ui, s) {
             '</select></div></div>' +
             '<div class="wd-source">' + (s.conceptDay ? '东财概念 · ' + esc(s.conceptDay) + ' 快照' : '当时无可用概念快照') +
             '　输入全名或完整代码可跨名单查个股</div>' +
+            (mode === 1 && !personal ? clues() : '') +
             strategy() +
             '<div id="results">' +
             results() +
@@ -770,6 +819,7 @@ function weeklyScreens(ui, s) {
           'shield',
           'amber'
         ) +
+        trendEvidence(k, facts) +
         facts('下周复核', test, 'date')
       )
     }

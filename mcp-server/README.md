@@ -49,7 +49,7 @@ uv --directory mcp-server run --frozen python smoke_test.py
 
 ### 可选的周线观察台
 
-安装本 fork 的工作台和周线观察台 5.2 后，设置 `TSP_SCOPES=read:weekly` 可启用七个工具。加上 `,read:advice` 启用试算。需同步给实际 Token 授权。默认配置保持原样。只查周线时使用专门的真实连接测试，避免通用冒烟脚本因跳过无关工具而误判成功。
+安装本 fork 的工作台和周线观察台 5.3 后，设置 `TSP_SCOPES=read:weekly` 可启用七个工具。加上 `,read:advice` 启用试算。需同步给实际 Token 授权。默认配置保持原样。只查周线时使用专门的真实连接测试，避免通用冒烟脚本因跳过无关工具而误判成功。
 
 ```bash
 uv --directory mcp-server run --frozen python weekly_smoke.py --as-of 2025-12-26 --symbol 001309.SZ --concept 存储芯片

@@ -33,7 +33,7 @@ function apiFixture(){
     async extensionRequest(id,path){
       assert.equal(id,pack.id)
       calls.push(path)
-      const [key,day]=path.split('?as_of=')
+      const [key,day]=path.replace('&include_context=true','').split('?as_of=')
       const base={day,ready:true,source_id:day}
       if(key==='plans'){
         const [week,...parts]=day.split('&')
@@ -170,7 +170,7 @@ test('late results do not replace a newer week or re-open private views',async t
  const orig=f.api.extensionRequest
  let resume
  f.api.extensionRequest=async(id,path)=>{
-   if(path==='swing?as_of='+end)await new Promise(r=>resume=r)
+   if(path==='swing?as_of='+end+'&include_context=true')await new Promise(r=>resume=r)
    return orig(id,path)
  }
  const {find,click}=f.mount()
@@ -446,4 +446,69 @@ test('future theme snapshots are rejected and exports carry dated public concept
   assert.equal(deskPublicTask(snap(dateAt(1)),[codes[0]]).candidates[0].concepts,undefined)
   assert.deepEqual(deskPublicTask(snap(end),[codes[0]]).candidates[0].concepts,
     {day:end,names:['芯片'],source:'东财概念板块'})
+})
+
+function contextBoard(board) {
+  const facts = {
+    reentry: {seen:true, prior_day:dateAt(-8,board.day), first_observed_break:dateAt(-5,board.day),
+      current_day:board.day, break_close:21, break_ma10:24, complete:true, private:'私有字段'},
+    early: {on_turn:true, recorded:true, day:dateAt(-1,board.day), state:'side'},
+    rs_lead: {seen:false}, industry:{stronger:true, valid_peers:13, above_ma10:9, market_share:0.51}
+  }
+  const rows=Object.fromEntries(board.candidates.map(r=>[r.symbol,facts]))
+  return {...board,context:{day:board.day,ready:true,version:'trend-context-v1', watch_only:true,
+    revision:'context-1',selection_revision:board.revision,source_id:board.source_id,rows}}
+}
+
+test('outside picks retains global ranks and combines with clues and search in one request', async t=>{
+  const f=fixture(t);if(!f)return
+  const orig=f.api.extensionRequest
+  f.api.extensionRequest=async(id,path)=>{
+    const data=await orig(id,path)
+    if(!path.startsWith('swing?'))return data
+    assert.ok(path.endsWith('&include_context=true'))
+    return contextBoard(data)
+  }
+  const {find,root,click}=f.mount()
+  await tick()
+  click('[data-a="beyond:reentry"]')
+  assert.equal(find('[data-a="outside"]').getAttribute('aria-pressed'),'true')
+  assert.equal(root.querySelectorAll('#results tbody tr').length,1)
+  assert.match(find('tbody').textContent,/# 2/)
+  click('[data-a="outside"]')
+  assert.equal(root.querySelectorAll('#results tbody tr').length,2)
+  click('[data-a="clue:rs_lead"]')
+  assert.match(find('#results').textContent,/暂无候选/)
+  click('[data-a="reset"]')
+  click('[data-a="clue:early"]')
+  const input=find('#query')
+  input.value='惠泰'
+  input.dispatchEvent(new f.window.Event('input',{bubbles:true}))
+  assert.equal(root.querySelectorAll('#results tbody tr').length,1)
+  click('tbody tr')
+  assert.match(find('main').textContent,/破位后重入/)
+  assert.match(find('main').textContent,/9 \/ 13 家/)
+  click('[data-a="back"]')
+  assert.equal(find('#query').value,'惠泰')
+  assert.equal(f.api.calls.filter(c=>c.startsWith('swing?')).length,1)
+})
+
+test('only matching public trend evidence is exported and it cannot affect the original pool',()=>{
+  const stocks=codes.map((symbol,i)=>({symbol,name:names[i],close:35}))
+  const board=contextBoard({day:end,source_id:'snap',revision:'rank',ready:true,picks:[codes[0]],
+    focus_picks:[codes[1]],candidates:codes.slice(0,2).map((symbol,i)=>({symbol,trend_rank:i+1}))})
+  const read = ctx => deskSnapshot({day:end,stocks},{...board,context:ctx},null)
+  const full=read(board.context)
+  const t=deskPublicTask(full,[codes[1]])
+  assert.equal(t.context.watch_only,true)
+  assert.equal(t.candidates[0].context.reentry.prior_day,dateAt(-8))
+  assert.ok(!JSON.stringify(t).includes('私有字段'))
+  for(const bad of [{day:dateAt(1)},{selection_revision:'other'},{source_id:'old'},{ready:false},
+    {rows:{...board.context.rows,[codes[0]]:{...board.context.rows[codes[0]],rs_lead:{seen:true,day:end}}}}]){
+    const fallback=read({...board.context,...bad})
+    assert.equal(fallback.context,null)
+    assert.deepEqual(fallback.pool,full.pool)
+    assert.deepEqual(fallback.top,full.top)
+    assert.ok(!deskPublicTask(fallback,[codes[1]]).candidates[0].context)
+  }
 })

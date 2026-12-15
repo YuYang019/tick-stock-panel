@@ -31,8 +31,12 @@ def register_weekly(mcp, has, call):
             concept: str = "",
             page: int = 1,
             size: int = 15,
+            include_context: bool | None = None,
+            evidence: Literal["early", "reentry", "industry", "rs_lead"] | None = None,
+            outside_picks: bool | None = None,
         ) -> str:
-            """完整周线候选。as_of 为 YYYY-MM-DD 上限，默认最新完成周。q 搜代码或名称，行业与概念可模糊匹配。picks 最多三只，focus 独立筛选最多八只。每页 1 至 50 条。"""
+            """完整周线候选。as_of 为 YYYY-MM-DD 上限，默认最新完成周。q 搜代码或名称，行业与概念可模糊匹配。picks 最多三只，focus 独立筛选最多八只。每页 1 至 50 条。
+            include_context 附趋势证据。all 或 trend 下，outside_picks 只看精选三只之外的趋势股，evidence 可选转强前入池 early、破位重入 reentry、同行较强 industry、相对强度领先 rs_lead，自动附证据。仅观察。"""
             return read("candidates", locals())
 
         @mcp.tool()
@@ -63,8 +67,9 @@ def register_weekly(mcp, has, call):
             as_of: str | None = None,
             weeks: int = 26,
             include_history: bool = True,
+            include_context: bool | None = None,
         ) -> str:
-            """个股周线研究包。使用 001309.SZ 格式。读取 1 至 104 周量价、概念、趋势排名、轮动、风险和可选的近期历史信号。"""
+            """个股周线研究包。使用 001309.SZ 格式。读取 1 至 104 周量价、概念、趋势排名、轮动、风险和可选的近期历史信号。include_context 附当周趋势池内的观察依据。"""
             return read("profile", locals())
 
         @mcp.tool()

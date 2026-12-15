@@ -82,14 +82,7 @@ def market_state(root, weeks):
         closes = [daily[week[-1][0]][0] for week in weeks]
         # Short weeks have the same weight as full weeks in both averages.
         amounts = [fmean(daily[d][1] for d, _ in week) for week in weeks]
-        close = float(closes[-1])
-        ma10 = fmean(closes[-10:])
-        ma20 = fmean(closes[-20:])
-        ma20_prev = fmean(closes[:-4])
-        ratio = fmean(amounts[-4:]) / fmean(amounts[:-4])
-        return4 = close / closes[-5] - 1
-        if not isfinite(ratio) or not isfinite(return4):
-            return missing
+        decision = classify_window(closes, amounts)
     except (
         OSError,
         pl.exceptions.PolarsError,
@@ -99,9 +92,28 @@ def market_state(root, weeks):
         ArithmeticError,
     ):
         return missing
-    state, reason = _classify(close, ma10, ma20, ma20_prev, closes[-5], ratio)
     return dict(
         day=day,
+        **decision,
+        weekly=[
+            [week[-1][0].isoformat(), value]
+            for week, value in zip(weeks, closes, strict=True)
+        ],
+    )
+
+
+def classify_window(closes, amounts):
+    """Use identical weights and thresholds in the dashboard and prior-week evidence."""
+    close = float(closes[-1])
+    ma10 = fmean(closes[-10:])
+    ma20 = fmean(closes[-20:])
+    ma20_prev = fmean(closes[:-4])
+    ratio = fmean(amounts[-4:]) / fmean(amounts[:-4])
+    return4 = close / closes[-5] - 1
+    if not isfinite(ratio) or not isfinite(return4):
+        raise ValueError("invalid market ratio")
+    state, reason = _classify(close, ma10, ma20, ma20_prev, closes[-5], ratio)
+    return dict(
         state=state,
         close=close,
         ma10=ma10,
@@ -110,8 +122,4 @@ def market_state(root, weeks):
         return4=return4,
         volume_ratio=ratio,
         reason=reason,
-        weekly=[
-            [week[-1][0].isoformat(), value]
-            for week, value in zip(weeks, closes, strict=True)
-        ],
     )

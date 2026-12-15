@@ -241,7 +241,30 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
         concepts=dict(day="2025-06-01", names=["光模块"], members={A: [0], B: [0]}),
     )
     monkeypatch.setattr(extension, "snapshot", lambda root, day: json.dumps(snap))
-    monkeypatch.setattr(swing, "read", lambda root, day: json.dumps(board))
+
+    def selection(root, day, *, include_context=False):
+        if not include_context:
+            return json.dumps(board)
+        return json.dumps(
+            dict(
+                board,
+                context=dict(
+                    ready=True,
+                    watch_only=True,
+                    revision="revision",
+                    version="v1",
+                    rows={
+                        A: dict(
+                            reentry=dict(seen=True),
+                            rs_lead=dict(seen=None),
+                            industry=dict(stronger=False),
+                        )
+                    },
+                ),
+            )
+        )
+
+    monkeypatch.setattr(swing, "read", selection)
     monkeypatch.setattr(
         history,
         "plans",
@@ -304,6 +327,31 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
                 and data["items"][0]["focus"]
                 and not data["items"][0]["pick"]
             )
+            assert "context" not in data["items"][0] and "context" not in data["meta"]
+            for evidence, count in [("reentry", 1), ("rs_lead", 0), ("industry", 0)]:
+                response = await http.get(
+                    "candidates",
+                    params=dict(route="trend", outside_picks=True, evidence=evidence),
+                    headers=research,
+                )
+                assert response.status_code == 200
+                result = response.json()
+                assert (
+                    result["total"] == count and result["meta"]["context"]["watch_only"]
+                )
+                if count:
+                    assert result["items"][0]["trend_rank"] == 10
+                    assert result["items"][0]["context"]["reentry"]["seen"]
+            assert (
+                await http.get(
+                    "candidates?route=reversal&evidence=reentry", headers=research
+                )
+            ).status_code == 422
+            assert (
+                await http.get(
+                    "candidates?route=trend&evidence=other", headers=research
+                )
+            ).status_code == 422
             result = await http.get(
                 "concepts",
                 params=dict(concept="光模块", page=2, size=1),

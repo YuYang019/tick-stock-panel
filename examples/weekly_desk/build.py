@@ -50,6 +50,7 @@ def build(dest):
             "backend/advice.py",
             "backend/market.py",
             "backend/swing.py",
+            "backend/trend_context.py",
             "backend/review.py",
             "backend/phase.py",
             "backend/risk.py",

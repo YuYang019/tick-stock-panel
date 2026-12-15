@@ -79,11 +79,13 @@ def setup(registrar):
         )
 
     @router.get("/swing")
-    def weekly_selection(as_of: date | None = None):
+    def weekly_selection(as_of: date | None = None, include_context: bool = False):
         if _context is None:
             raise HTTPException(503, "观察台尚未启动")
         try:
-            result = swing.read(Path(_context.data_dir), as_of)
+            result = swing.read(
+                Path(_context.data_dir), as_of, include_context=include_context
+            )
         except (OSError, ValueError, KeyError, pl.exceptions.PolarsError) as exc:
             raise HTTPException(
                 422, "历史精选不可用，请核对历史行情和 P0 归档。"

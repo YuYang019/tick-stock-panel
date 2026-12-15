@@ -3,7 +3,7 @@
 import hashlib
 import json
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import date
 from functools import lru_cache
 from threading import Lock
@@ -12,7 +12,7 @@ import numpy as np
 import polars as pl
 from fastapi import HTTPException
 
-from . import market
+from . import market, trend_context
 
 VERSION = "swing-v1"
 # Preserve the published dual-route observation window, including its warm-up.
@@ -221,7 +221,7 @@ def week_lists(items, i, last3, last8):
     return cap, ranked, reversal, picks, focus
 
 
-def replay(history):
+def replay(history, *, recent=None):
     """Each display budget has its own reminder history. No portfolio filters here."""
     last3, last8, last30, seen = {}, {}, {}, {}
     entries = defaultdict(list)
@@ -230,6 +230,8 @@ def replay(history):
         day = date.fromisoformat(stamp).isoformat()
         since = since or day
         cap, ranked, reversal, picks, focus = week_lists(items, i, last3, last8)
+        if recent is not None:
+            recent.append((day, set(cap)))
         for route, names in (("trend", cap), ("reversal", reversal)):
             for s in names:
                 close = items[s][1]
@@ -478,7 +480,7 @@ def context(root, cut, weeks, paths, snapshot):
     return result
 
 
-def _build(root, cut, paths, context, snapshot):
+def _build(root, cut, paths, context, snapshot, *, include_context=False):
     from . import extension
 
     weeks, objects, stamp = context
@@ -499,7 +501,8 @@ def _build(root, cut, paths, context, snapshot):
         return failed
     try:
         extension.check_dates(root, paths, weeks, cut)
-        board = replay(_history(weeks, objects, paths[1:], stamp))
+        recent = deque(maxlen=trend_context.LOOKBACK + 1) if include_context else None
+        board = replay(_history(weeks, objects, paths[1:], stamp), recent=recent)
         rows = [
             dict(zip(snapshot["columns"], r, strict=True)) for r in snapshot["rows"]
         ]
@@ -521,12 +524,15 @@ def _build(root, cut, paths, context, snapshot):
             reason="",
         )
         board["revision"] = _digest(board)
-        return board
     except (ValueError, KeyError, OSError, HTTPException, pl.exceptions.PolarsError):
         return failed
+    # The optional evidence has its own digest and never changes the archived selection.
+    if include_context:
+        board["context"] = trend_context.project(root, weeks, board, rows, recent)
+    return board
 
 
-def read(root, as_of=None):
+def read(root, as_of=None, *, include_context=False):
     from . import extension
 
     cut = extension.complete_friday(as_of)
@@ -534,17 +540,26 @@ def read(root, as_of=None):
     def prepare():
         weeks = extension.calendar(root, cut)
         paths = extension.archive_paths(root, weeks[-1][-1][0].strftime("%Y%m%d"))
-        return paths, inputs(root, cut, paths)
+        history = inputs(root, cut, paths)
+        extra = ()
+        if include_context:
+            earlier = market.index_paths(root, history[0][-trend_context.WINDOW : -24])
+            extra = extension._stamp([p for p in earlier if p.is_file()])
+        return paths, history, extra
 
-    paths, history = prepare()
+    paths, history, extra = prepare()
 
     def compute():
         snapshot = json.loads(extension.snapshot(root, cut))
-        board = _build(root, cut, paths, history, snapshot)
-        if history[2] != prepare()[1][2]:
+        board = _build(
+            root, cut, paths, history, snapshot, include_context=include_context
+        )
+        if (paths, history, extra) != prepare():
             raise HTTPException(409, "行情或归档已更新，请重试。")
         return json.dumps(
             board, ensure_ascii=False, allow_nan=False, separators=(",", ":")
         ).encode()
 
-    return extension._singleflight((VERSION, root, cut, history[2]), compute)
+    return extension._singleflight(
+        (VERSION, root, cut, history[2], include_context, extra), compute
+    )

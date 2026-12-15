@@ -14,7 +14,10 @@ REGIME = "/api/regime/latest"
 EXT_ROWS = "/api/ext-data/{config_id}/rows"
 WEEKLY = "/api/extensions/research.weekly-desk/v1/"
 WEEKLY_TOOLS = {
-    "get_weekly_candidates": ("candidates", dict(q="德明利", concept="存储芯片")),
+    "get_weekly_candidates": (
+        "candidates",
+        dict(q="德明利", concept="存储芯片", evidence="reentry"),
+    ),
     "get_early_alerts": ("alerts", dict(alert_weeks=3)),
     "get_sector_rotation": ("sectors", dict(industry="电子")),
     "get_stock_weekly_profile": ("profile", dict(symbol="001309.SZ", weeks=4)),

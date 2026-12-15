@@ -11,11 +11,19 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.2.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.3.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.3.0 精选之外的趋势线索
+
+[使用与定义](../../docs/research/weekly-desk.md#找到精选之外的趋势股) · [Agent 取数](../../docs/research/weekly-agent.md#53-查询精选之外及趋势线索)
+
+- 页面在原 `swing` 请求中启用 `include_context`。同一次回放保留最近 27 个趋势集合，按候选批量核对 37 个交易周的收盘与基准，按当周截面计算同行广度。无逐股查询。缓存区分是否启用及历史指数分区。同日的原榜摘要与证据摘要独立。
+- 复用原 13 周排序、行业去重、提醒间隔、星标、三库与持仓建议。只读证据跟随手动研究导出。旧包、旧归档及不带参数的旧调用仍可按原有字段读取。
+- 如需记录后续对照，在原周末归档命令上加 `--context`，会一并执行 `--swing`。详见[归档口径](../../docs/research/weekly-swing.md#趋势线索与模拟顺位)。默认不新增写入任务。
 
 ## 5.2.0 第三方 Agent 接入
 
