@@ -96,6 +96,18 @@ def orders(**kwargs):
     return [(r["action"], r["target"]) for r in plan(**kwargs)["items"]]
 
 
+def test_custom_entry_and_slots_respect_shared_portfolio_limits():
+    rules = dict(slots=5, entry=0.5, stockCap=0.5, totalCap=0.8)
+    result = plan(rules=rules)
+    assert result["budget"]["free"] == 5
+    assert [(item["target"], item["cap"]) for item in result["items"]] == [
+        (500, "首次开仓"),
+        (300, "总仓上限"),
+    ]
+    with pytest.raises(ValidationError, match="交易规则上限不一致"):
+        plan(rules={**rules, "stockCap": 0.3})
+
+
 def test_shared_capital_and_instrument_limits():
     assert orders(watch=[]) == []
     assert orders() == [("买入", 200), ("买入", 200)]

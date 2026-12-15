@@ -137,6 +137,34 @@ test('editor validates drafts, supports opt-in adds, restores prior revisions an
   assert.deepEqual(page.load(),newPage(storage()).load())
 })
 
+test('custom position counts and entry weights survive validation and a fresh page',t=>{
+  const f=mount(t)
+  if(!f)return
+  const {open,field,$,submit,page,saved,window}=f
+  const stop=open()
+  for(const [key,max] of [['slots',10],['entry',100]]){
+    assert.equal(field(key).type,'number')
+    assert.equal(field(key).min,'1')
+    assert.equal(field(key).max,String(max))
+  }
+  field('slots').value='5'
+  field('entry').value='50'
+  submit()
+  assert.equal(saved.length,0)
+  assert.match($('[role=status]').textContent,/首次建仓.*单股/)
+  assert.equal(field('entry').value,'50')
+  assert.equal(page.load().stockCap,.3)
+  field('stockCap').value='50'
+  submit()
+  stop()
+  const reloaded=newPage(window.localStorage).load()
+  assert.equal(reloaded.slots,5)
+  assert.equal(reloaded.entry,.5)
+  assert.equal(reloaded.stockCap,.5)
+  assert.deepEqual(saved,[reloaded])
+  assert.deepEqual(page.decode(page.encode(reloaded)),reloaded)
+})
+
 test('JSON import is a draft and unfinished reads cannot leak into a reopened editor',async t=>{
   const f=mount(t)
   if(!f)return

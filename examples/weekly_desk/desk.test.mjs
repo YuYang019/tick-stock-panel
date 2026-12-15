@@ -590,6 +590,38 @@ test('exit review precedes holds, and a proposed purchase never occupies a holdi
   assert.ok(view.held.every(i=>i.weight===.2&&!('cost' in i)&&!('qty' in i)))
 })
 
+test('the recap keeps market, sector and price evidence alongside the decision',async t=>{
+  const f=fixture(t);if(!f)return
+  const request=f.api.extensionRequest
+  const market={day:end,state:'up',close:105,ma10:102,ma20:100,ma20_prev:98,return4:.03,
+    volume_ratio:1.2,weekly:Array.from({length:24},(_,i)=>[dateAt(i-23),82+i])}
+  f.api.extensionRequest=async(id,path)=>{
+    const r=await request(id,path)
+    if(path.startsWith('discover?')){
+      r.swing.market=market
+      r.columns.push('l3_name','vol','r13','prev_close')
+      for(const row of r.rows)row.push('医疗设备',1.8,.4,34)
+      r.quality_v1={day:end,version:'quality-v1',watch_only:true,total:codes.length,
+        days:[-4,-3,-2,-1,0].map(i=>dateAt(i)),
+        industries:[{name:'医疗设备',valid:5,count:2,counts:[0,1,1,1,2]}],
+        rows:Object.fromEntries(codes.map((k,i)=>[k,{rank:i+1,total:codes.length,score:99-i,
+          top:i<2,intact:true,hold:20,path:track(i).path.slice(-26).map(p=>p.close)}]))}
+    }else if(path.startsWith('swing?'))r.market=market
+    return r
+  }
+  const {find,root}=f.mount()
+  await tick()
+  assert.match(find('.recap-hero').textContent,/强市/)
+  assert.match(find('.recap-metrics').textContent,/1\.20×/)
+  assert.ok(find('.recap-index svg'))
+  assert.match(find('.recap-direction').textContent,/医疗设备/)
+  assert.match(find('.recap-row[data-source="trend"]').textContent,/突破第 2 名/)
+  assert.match(find('.recap-row[data-source="trend"]').textContent,/日均量比 1\.80×/)
+  assert.ok(find('.recap-row[data-source="quality"] svg'))
+  assert.equal(root.querySelectorAll('.recap-tabs button').length,5)
+  assert.ok(find('[data-a="boards"]'))
+})
+
 test('opening the recap, browsing a thin market and returning from boards never queries an account',async t=>{
   const f=fixture(t);if(!f)return
   const reads=[]
