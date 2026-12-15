@@ -11,7 +11,7 @@ npm ci --prefix tests/e2e/weekly-desk --ignore-scripts
 uv run --project backend --no-sync python tests/e2e/weekly-desk/run.py
 ```
 
-Linux 的系统依赖安装可能需要管理员权限。中文截图请安装 Noto Sans CJK。已有兼容 Chromium 可在最后一条命令前设置 `CHROMIUM_PATH` 为浏览器绝对路径。只复现一个场景时，在命令末尾传入 `holdings.spec.js` 等文件名。交付前仍需运行整套。
+CI 前端任务固定使用 Ubuntu 24.04。升级 Playwright 或运行器时，先验证对应系统的依赖和浏览器安装。Linux 的系统依赖安装可能需要管理员权限。中文截图请安装 Noto Sans CJK。已有兼容 Chromium 可在最后一条命令前设置 `CHROMIUM_PATH` 为浏览器绝对路径。只复现一个场景时，在命令末尾传入 `holdings.spec.js` 等文件名。交付前仍需运行整套。
 
 ## 实际执行路径
 
