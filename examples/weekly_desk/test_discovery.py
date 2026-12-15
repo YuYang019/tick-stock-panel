@@ -140,7 +140,7 @@ def test_managed_package_scan_holidays_and_cache_invalidation(tmp_path):
     registry.freeze()
     app.state.extension_registry = registry
     start_managed_extensions(app, ExtensionContext(1, tmp_path, SimpleNamespace()))
-    assert app.state.managed_extension_versions == {"research.weekly-desk": "5.3.0"}
+    assert app.state.managed_extension_versions == {"research.weekly-desk": "5.4.0"}
     assert store.runtime_pages(app.state.managed_extension_versions)[0].enabled
     with TestClient(app) as client:
         assert client.get(API).status_code == 422
@@ -170,11 +170,18 @@ def test_managed_package_scan_holidays_and_cache_invalidation(tmp_path):
         assert res.headers["cache-control"] == "no-store"
         payload = res.json()
         assert payload["day"] == "2025-06-26"
+        quality = payload["quality_v1"]
+        assert quality["day"] == payload["day"] and quality["total"] == 1
+        assert quality["rows"]["A"]["rank"] == 1
+        assert quality["rows"]["A"]["candle"]["upper"] is None
+        assert quality["rows"]["B"]["score"] is None
         i = payload["columns"].index("close")
         assert payload["rows"][0][i] == 149
         assert client.get(API, params=query).content == res.content
         write(dates[-2], 150.0)
-        assert client.get(API, params=query).json()["rows"][0][i] == 150
+        reloaded = client.get(API, params=query).json()
+        assert reloaded["rows"][0][i] == 150
+        assert reloaded["quality_v1"]["rows"]["A"]["path"][-1] == 150
         fixture_archive(tmp_path, dates, extra=[END])
         assert client.get(API, params=query).status_code == 422
 

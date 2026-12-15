@@ -97,8 +97,17 @@ function mountDesk(el,ctx){
      <p class="mt">历史重建可能受行情修订影响。原始归档保留多版本，缺失不补。个人判断与行业清单可单独导入、导出。刷新或离开前请保存。金融 Agent 仅接收你手动导出的公开证据。</p>
      <div class="morelinks gap">${btn('refresh','重新扫描','history')}${btn('latest','返回最新周','date')}</div>`)
   }
+  function qualityReview(symbol){
+    const node=drawer(symbol?(data.stocks[symbol]?.name||symbol)+' · 往期走势':'周线盲测','')
+    node.closest('.sheet').classList.add('wq-wide')
+    wdQualityReview(node,ctx,asOf,data.day,symbol,(day,k)=>{
+      if(!node.isConnected)return
+      reset(1,6)
+      load(friday(day),k)
+    })
+  }
   function exportPublic(){
-    const e=!ui.stock&&ui.mode===4?data.sec[ui.sec]?.event:null
+    const e=!ui.stock&&ui.mode===4&&!ui.qSector?data.sec[ui.sec]?.event:null
     const keys=ui.stock?[ui.stock]:e?data.sec[ui.sec].stocks:weeklyScreens(ui,data).listed()
     if(!keys.length)return toast('当前没有可导出的候选')
     const task=deskPublicTask(data,keys,e)
@@ -176,7 +185,7 @@ function mountDesk(el,ctx){
     const original=data.model.tracks.get(k)?.entry
     const entry=weeklyAlert(data,r)?{day:data.day,h4:r.h4,label:'预警'}:r.trend_rank||r.reversal_rank?{day:data.day,h4:r.trend_rank?r.phase_v1?.h4:null,label:'触发'}:r.lead?null:original
     return mountWeeklyChart(target,ctx,{symbol:k,stock:r,day:data.day,market:data.market,
-      revision:data.model.revision,series,entry,period:ui.period,lead:r.lead})
+      revision:data.model.revision,series,entry,period:ui.period,lead:r.lead,log:ui.log})
   }
   function controlsForWeek(){
     controls()
@@ -230,16 +239,17 @@ function mountDesk(el,ctx){
     close()
     ++planToken
     Object.assign(ui,{view,mode,sub,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
-      filter:'all',clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
+      filter:mode===6?'intact':'all',qSector:false,group:0,wick:'',qWatch:false,clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
   }
   function openStock(k){
     if(!data?.stocks[k])return toast('当周没有该股票的可用资料')
     returnY=box.scrollTop
     restoreScroll=body.querySelector('.sectorBox>section')?.scrollTop||0
-    const keys=ui.view===1?(ui.mode===4?data.sec[ui.sec]?.stocks:weeklyScreens(ui,data).listed()):
+    const keys=ui.view===1?(ui.mode===4&&!ui.qSector?data.sec[ui.sec]?.stocks:weeklyScreens(ui,data).listed()):
       Array.from(body.querySelectorAll('[data-a^="stk:"]'),e=>e.dataset.a.slice(4))
     ui.source=keys?.includes(k)?keys.filter(x=>data.stocks[x]):[k]
     ui.stock=k
+    ui.log=false
     ui.period=data.stocks[k].lead?26:52
     render()
     main.focus({preventScroll:true})
@@ -295,6 +305,24 @@ function mountDesk(el,ctx){
       return
     }
     else if(a==='rt')reset(1,+v)
+    else if(a==='qsHome'){reset(1,4);ui.qSector=true}
+    else if(a==='quality'){reset(1,6);ui.filter=v}
+    else if(a==='qwatch'){ui.qWatch=!ui.qWatch;ui.page=0}
+    else if(a==='qhelp')return drawer('趋势质量怎么打分',wdQualityRules())
+    else if(a==='qtrail'||a==='blind')return qualityReview(a==='qtrail'?v:null)
+    else if(a==='qs'){ui.qSector=v==='quality';ui.group=0}
+    else if(a==='qgroup'){
+      const pos=$('.wq-industries').scrollTop
+      ui.group=+v
+      render(box.scrollTop)
+      $('.wq-industries').scrollTop=pos
+      return
+    }
+    else if(a==='qclear'){ui.industry='';ui.page=0}
+    else if(a==='qindustry'){
+      const group=data.quality.industries[ui.group]
+      reset(1,6);ui.industry=group.name;ui.filter='all'
+    }
     else if(a==='beyond'||a==='clue'){
       if(a==='beyond'){reset(1,1);ui.outside=true}
       ui.clue=v==='all'||v===ui.clue?'':v
@@ -312,7 +340,7 @@ function mountDesk(el,ctx){
     else if(a==='stk')return openStock(v)
     else if(a==='quote')return preview(ui.stock)
     else if(a==='export'){
-      if(!ui.stock&&ui.mode===4&&!data.sec[ui.sec])return toast('当前没有可导出的行业')
+      if(!ui.stock&&ui.mode===4&&!ui.qSector&&!data.sec[ui.sec])return toast('当前没有可导出的行业')
       return exportPublic()
     }
     else if(a==='edit')return edit(v)
@@ -337,6 +365,7 @@ function mountDesk(el,ctx){
       if(v==='personal'){ui.clue='';ui.outside=false}
     }
     else if(a==='pg'){ui.page=+v;y=box.scrollTop}
+    else if(a==='qlog'){ui.log=!ui.log;y=box.scrollTop}
     else if(a==='period'){ui.period=+v;y=box.scrollTop}
     else if(a==='switch'){
       const {source,stock}=ui
@@ -453,7 +482,7 @@ function mountDesk(el,ctx){
   root.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&$('.sheet')){close();return}
     if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey||e.target.closest('input,select,textarea,.sheet,[contenteditable],slot'))return
-    if(e.key==='Enter'&&e.target.matches('article[data-a],tr[data-a]'))go(e.target.dataset.a)
+    if(e.key==='Enter'&&e.target.matches('article[data-a],tr[data-a],.wq-row[data-a]'))go(e.target.dataset.a)
     else if(!ui.stock)return
     else if(e.key==='Escape')go('back')
     else if(e.key==='ArrowDown'||e.key==='ArrowUp')go('switch:'+(e.key==='ArrowDown'?1:-1))
@@ -467,6 +496,7 @@ function mountDesk(el,ctx){
       return controls()
     }
     if(e.target.id==='industry'){ui.industry=e.target.value;ui.page=0;render()}
+    if(e.target.id==='wick'){ui.wick=e.target.value;ui.page=0;render()}
     if(e.target.id==='sort'){ui.ord=e.target.value;ui.page=0;render()}
     if(e.target.id==='preset'){
       ++planToken

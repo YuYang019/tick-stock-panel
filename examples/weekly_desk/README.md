@@ -11,11 +11,25 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.3.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.4.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.4.0 趋势质量与量价复核
+
+[使用与事件统计](../../docs/research/weekly-desk.md#用趋势质量榜看上涨路径) · [Agent 取数](../../docs/research/weekly-agent.md#54-查询趋势质量与量价)
+
+- `backend/quality.py` 按当周成分计算独立质量榜、行业分布和周 K 量价。`quality.js` 复用现有详情、筛选、星标和研究导出。历史对照和匿名周线按需加载。无需修改三库、选股、仓位和交易参数。
+- 安装 5.4.0 包并重启，已有 `read:weekly` 可查 `route=quality`。使用 MCP 还需同步相应工具参数。缺少 P0 历史池时保留原路线。
+- 研究脚本不打入运行包。需使用带有全市场 P0、交易日历和行情的本地数据目录。在仓库根目录按下列命令重跑历史量价统计，替换最后的目录和日期即可。
+
+```bash
+PYTHONPATH=.:backend backend/.venv/bin/python -m examples.weekly_desk.study_volume data --as-of 2026-12-11
+```
+
+输出按观察年份分组，依次列出形态、是否放量、有效样本、未来缺失数、触发跌幅的次数及比例和八周收益中位数。最后三行统计触及前高、事后阶段顶及其余触高样本的放量比例。
 
 ## 5.3.0 精选之外的趋势线索
 

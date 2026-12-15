@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 
-const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','holdings','relative','review','layout','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
+const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','holdings','relative','review','layout','quality','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
   k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const harness=source+`
 let document
@@ -511,4 +511,22 @@ test('only matching public trend evidence is exported and it cannot affect the o
     assert.deepEqual(fallback.top,full.top)
     assert.ok(!deskPublicTask(fallback,[codes[1]]).candidates[0].context)
   }
+})
+
+test('quality is independent of weekly picks, keeps ranks and rejects stale snapshot evidence',()=>{
+  const stocks=codes.slice(0,3).map((symbol,i)=>({symbol,name:names[i],close:35,l3_name:'行业',rps:98}))
+  const board={ready:true,day:end,picks:[codes[0]],focus_picks:[],candidates:[{symbol:codes[0],trend_rank:1}]}
+  const rows=Object.fromEntries(stocks.map(({symbol},i)=>[symbol,{rank:i+1,total:3,score:95-i,intact:i!==2,
+    top:true,broken:i===2,path:[12,22,35],candle:{long_upper:true,heavy:true,rejection:true}}]))
+  const quality_v1={day:end,version:'quality-v1',watch_only:true,total:3,rows,industries:[],days:[end]}
+  const build=q=>deskSnapshot({day:end,stocks,quality_v1:q},board,null)
+  const model=build(quality_v1)
+  const ui={view:1,mode:6,filter:'off',ord:'rank',page:0,keyword:'',plans:[],watches:new Set()}
+  const screen=weeklyScreens(ui,model)
+  assert.deepEqual(screen.listed(),[codes[1]])
+  assert.match(screen.find(),/放量长上影/)
+  assert.deepEqual(model.pool,[codes[0]])
+  assert.deepEqual(weeklyScreens({...ui,filter:'broken'},model).listed(),[codes[2]])
+  assert.equal(deskPublicTask(model,[codes[1]]).candidates[0].quality.rank,2)
+  assert.equal(build({...quality_v1,day:dateAt(-1)}).quality,null)
 })

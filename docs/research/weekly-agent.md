@@ -6,7 +6,7 @@
 
 ## 首次接入
 
-1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.3.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
+1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.4.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
 2. 同步全市场前复权和未复权行情、指数与 P0 历史成分、上市和风险警示、市值及交易日历。先在页面确认所选周可用。启动预警需要至少 53 个完整交易周，历史复核还取决于更早的可用数据。概念依赖东财 `dc_index` 与 `dc_member` 同日快照。
 3. 进入「设置 → 开放接口」，为每个 Agent 独立新建 Token。仅研究时只勾选「周线观察台（只读）」。需要仓位计算时增加「周线仓位试算」。保存在客户端密钥管理中，避免粘贴到提示词、仓库和日志。Token 通道默认只接受本机和内网，远端可使用 SSH 隧道。
 4. 采用 [MCP stdio 配置](../../mcp-server/README.md)，启动命令为 `uv --directory /绝对路径/mcp-server run --frozen tsp-mcp-server`。设置 `TSP_BASE` 为后端地址，注入 `TSP_TOKEN`，并设置 `TSP_SCOPES=read:weekly` 或 `TSP_SCOPES=read:weekly,read:advice`。修改后重启 MCP 客户端。变量只控制展示，权限由网关裁决。建议客户端超时至少 200 秒，初次计算可能较慢。
@@ -32,7 +32,7 @@ uv --directory mcp-server run --frozen python weekly_smoke.py \
 
 | MCP 工具 | HTTP | 关键参数与结果 |
 |---|---|---|
-| `get_weekly_candidates` | GET `candidates` | `route=all/trend/reversal/lead/picks/focus`。默认合并去重趋势、收复和背离，预警另查。支持 `q` 搜代码或名称，`industry` 和 `concept` 模糊过滤。保留原始名次，`pick` 与 `focus` 分别表示三只精选与独立八只。背离名次仅在 all 或 lead 路线加载。 |
+| `get_weekly_candidates` | GET `candidates` | `route=all/trend/reversal/lead/picks/focus/quality`。默认合并去重趋势、收复和背离，预警另查。支持 `q` 搜代码或名称，`industry` 和 `concept` 模糊过滤。保留原始名次，`pick` 与 `focus` 分别表示三只精选与独立八只。背离名次仅在 all 或 lead 路线加载。 |
 | `get_early_alerts` | GET `alerts` | 同样支持三个过滤字段。默认 `alert_weeks=2`（2–8）、`trend_weeks=13`（4–26）。`fresh=true` 限此前四周未触发。排除正式趋势、收复和自定义趋势。 |
 | `get_sector_rotation` | GET `sectors` | `industry` 按申万三级行业名或代码过滤。返回有轮动、背离或当周集中触发证据的行业及 `events`，查不到不能推断行业一定走弱。 |
 | `get_stock_weekly_profile` | GET `profile` | 必填 `symbol`，`weeks=26`（1–104），可设 `include_history=false` 减小返回。含 `stock`、`lead`、`sector`、`risk.weeks` 中的周线量价，以及趋势与收复各最近五条重建记录。支持当周股票池内未入选标的。 |
@@ -40,6 +40,29 @@ uv --directory mcp-server run --frozen python weekly_smoke.py \
 | `get_concept_members` | GET `concepts` | 必填 `concept`，精确匹配东财概念全名。限定当时上市非 ST 股票池，覆盖范围可能小于行情软件的当前成分。 |
 | `get_weekly_risk` | GET `risk` | 必填 `symbol`，默认 `weeks=13`（1–104），`peak_drop=0.20`（0.05–0.50）。查看十周线破位、连续确认和加速后峰值回撤。 |
 | `get_trade_advice` | POST `advice` | 只对本次传入的持仓和按优先级排列的关注代码计算。返回 `items`、`budget`、`blocked`、生效的 `rules` 和 `execution=next_open_review_only`。 |
+
+### 5.4 查询趋势质量与量价
+
+沿用 `read:weekly`。例如复核 2025 年末的短交易周，以周五 2026-01-02 为截止日，先核对 `meta.day` 为 2025-12-31。
+
+```text
+get_weekly_candidates(route="quality", as_of="2026-01-02", q="中矿资源")
+get_stock_weekly_profile(symbol="688498.SH", as_of="2026-06-12", include_history=false)
+```
+
+HTTP 示例可直接复用上面的环境变量。
+
+```bash
+curl -fsSG "$TSP_BASE/api/extensions/research.weekly-desk/v1/candidates" \
+  -H "Authorization: Bearer $TSP_TOKEN" \
+  --data-urlencode route=quality --data-urlencode as_of=2026-01-02 \
+  --data-urlencode q=中矿资源
+```
+
+- `route=quality` 返回所有参评股票，含已经失守十周线的标的。要复现页面默认结果，遍历分页后只取 `items[].quality.intact=true`。外层 `total` 是搜索后数量，`quality.total` 为当周全榜人数。`items[].quality.rank` 保留原名次。示例中中矿资源搜索后只有一行，仍为第 3 / 2,721。`quality.version=quality-v1`，`watch_only=true`。`days` 和 `industries[].counts` 按周对齐，缺失不能作零处理。缺少 P0 池时该路线不可用。
+- 参评行提供 `score`、`fit`、`hold`、`residual`、`percentiles`、`gap`、`drawdown`、`top`、`new`、`intact` 和 `broken`。详见[评分和样本口径](weekly-desk.md#评分与行业)。未参评股票可从个股接口 `stock.quality.reason` 查看历史不足、价格异常或方向未满足。缺少历史池时可能没有 `quality` 字段。
+- 个股接口 `stock.vol` 是周内日均量比。`stock.quality.candle` 包含上下影占比 `upper/lower`，长影标记 `long_upper/long_lower`，放量 `heavy`，触及此前 26 周高点 `high_test`，长上影且触及后未守住前高 `rejection`。比例用小数，未知为 `null`。量价与排名供观察，勿当成仓位指令或上涨概率。
+- `route=all` 继续保持原合并范围。`outside_picks`、`evidence` 不适用于质量榜。内部 `quality-review` 不对 Token 开放，重建过往名次可逐周调用同一候选或个股接口。
 
 ### 5.3 查询精选之外及趋势线索
 

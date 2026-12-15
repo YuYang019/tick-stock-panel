@@ -12,9 +12,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 import polars as pl
 
-from . import advice, changes, extension, history, review, swing
+from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.3.0"
+VERSION = "5.4.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -207,6 +207,9 @@ class View:
             "symbol name l1_name l2_name l3_name close raw_close m10 m24 m30 r4 r13 r26 rps vol danger twice accelerated reclaim",
         )
         row["concepts"] = self.concepts_for(symbol)
+        quality = self.snap.get("quality_v1")
+        if quality:
+            row["quality"] = quality["rows"][symbol]
         return row
 
     def ranked(self, symbol):
@@ -329,9 +332,22 @@ def register(parent, context):
         tags=["Weekly Desk v1"],
     )
 
+    @internal.get("/quality-review")
+    def historical_quality(
+        as_of: date, symbol: advice.Symbol | None = None, reveal: bool = False
+    ):
+        ctx = context()
+        if ctx is None:
+            raise HTTPException(503, "观察台尚未启动")
+        return quality.review(
+            Path(ctx.data_dir), extension.complete_friday(as_of), symbol, reveal
+        )
+
     @api.get("/candidates")
     def candidates(
-        route: Literal["all", "trend", "reversal", "lead", "picks", "focus"] = "all",
+        route: Literal[
+            "all", "trend", "reversal", "lead", "picks", "focus", "quality"
+        ] = "all",
         q: Search = "",
         industry: Search = "",
         concept: Search = "",
@@ -348,6 +364,19 @@ def register(parent, context):
         v.include_context = include_context or evidence is not None
         if route == "all" and (evidence or outside_picks):
             route = "trend"
+        if route == "quality":
+            quality = v.snap.get("quality_v1")
+            if not quality:
+                raise HTTPException(422, "质量排名需要当周 P0 历史股票池")
+            keys = [k for k, r in quality["rows"].items() if r["rank"]]
+            keys.sort(key=lambda k: quality["rows"][k]["rank"])
+            visible = list(filter_stocks(v, keys, q, industry, concept))
+            result = page_of(visible, page, size)
+            result["items"] = [v.ranked(k) for k in result["items"]]
+            return v.reply(
+                quality=select(quality, "version watch_only total days industries"),
+                **result,
+            )
         if route in ("all", "lead"):
             leads = v.leads
             if route == "lead" and not v.meta["coverage"]["lead_available"]:

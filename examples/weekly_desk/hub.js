@@ -87,7 +87,7 @@ function deskSnapshot(snapshot,board,report,leadFailed=false){
     event:e,name:e.industry,n:e.then.n,now:e.now||{},prev:e.before,route:e.route,
     stocks:e.stocks.map(v=>v.symbol).filter(k=>swingCode(k)&&stocks[k])
   }))
-  return {model,stocks,context:weeklyContext(board,snapshot.day),conceptDay:snapshot.conceptDay,day:model.day,market:model.market,top:model.picks,extra,track,sec,
+  return {model,stocks,quality:wdQualitySnapshot(snapshot,stocks),context:weeklyContext(board,snapshot.day),conceptDay:snapshot.conceptDay,day:model.day,market:model.market,top:model.picks,extra,track,sec,
     pool:model.rows.map(r=>r.symbol),summary:report?.market||{},prev:report?.previous_market||{},report,leadReady:ready}
 }
 
@@ -104,6 +104,7 @@ function deskPublicTask(data,keys,event){
     if(data.conceptDay&&stock.concepts?.length){
       r.concepts={source:'东财概念板块',day:data.conceptDay,names:[...stock.concepts]}
     }
+    if(data.quality?.rows[symbol])r.quality=data.quality.rows[symbol]
     if(data.context?.facts[symbol])r.context=data.context.facts[symbol]
     if(stock.lead)r.divergence=pickFacts(stock.lead,'low1_day low2_day price_change rs_change share4 prior_share4')
     if(weeklyAlert(data,stock)){
@@ -112,6 +113,11 @@ function deskPublicTask(data,keys,event){
     }
     return {...r,m30:swingNumber(stock.m30),h4:swingNumber(r.alert?stock.h4:stock.phase_v1?.h4),danger:stock.danger===true,twice:stock.twice===true}
   })
+  if(data.quality){
+    task.quality=pickFacts(data.quality,'version day total watch_only')
+    task.definitions+=' quality 为 26 周路径质量，保留原始名次。candle 上下影比例按周振幅，heavy 为日均量比至少 1.5。仅供研究。'
+    task.questions.push('放量上影后是否收复前高？下影所示支撑是否延续？请核对同行表现和反例。')
+  }
   if(task.candidates.some(r=>r.context)){
     task.context=pickFacts(data.context,'version revision watch_only')
     task.definitions+=' context 为公开观察线索，重入指重新进入趋势池，不含实际交易记录。'

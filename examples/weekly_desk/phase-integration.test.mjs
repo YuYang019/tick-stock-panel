@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-const modules = ['weekly_desk', 'phase', 'discovery', 'changes', 'hub']
+const modules = ['weekly_desk', 'phase', 'discovery', 'changes', 'hub', 'quality']
 const source = await Promise.all(modules.map(name =>
   readFile(new URL('./' + name + '.js', import.meta.url), 'utf8')))
 source.push('export {phaseFilter,decodeSnapshot,cycleReview,taskData}')

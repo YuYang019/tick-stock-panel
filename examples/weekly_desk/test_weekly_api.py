@@ -240,6 +240,13 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
         **table(rows),
         concepts=dict(day="2025-06-01", names=["光模块"], members={A: [0], B: [0]}),
     )
+    snap["quality_v1"] = dict(
+        version="quality-v1",
+        day=DAY,
+        total=2,
+        watch_only=True,
+        rows={B: dict(rank=1, score=99), A: dict(rank=2, score=85)},
+    )
     monkeypatch.setattr(extension, "snapshot", lambda root, day: json.dumps(snap))
 
     def selection(root, day, *, include_context=False):
@@ -293,6 +300,17 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
         ) as http:
             assert (await http.get("candidates")).status_code == 401
             assert (await http.get("candidates", headers=private)).status_code == 403
+            result = await http.get("candidates?route=quality&size=1", headers=research)
+            assert result.status_code == 200
+            assert result.json()["items"][0]["symbol"] == B
+            assert result.json()["items"][0]["trend_rank"] is None
+            result = await http.get("candidates?route=quality&q=中际", headers=research)
+            assert result.json()["quality"]["total"] == 2
+            assert result.json()["items"][0]["quality"]["rank"] == 2
+            invalid = await http.get(
+                "candidates?route=quality&outside_picks=true", headers=research
+            )
+            assert invalid.status_code == 422
             assert (
                 await http.post("advice", headers=research, json=EMPTY)
             ).status_code == 403

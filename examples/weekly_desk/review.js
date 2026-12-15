@@ -18,6 +18,7 @@ function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false,trendSym
         </select>
       </div>
       <div class="flex">
+        <button type="button" class="btn" data-a="blind">周线盲测</button>
         <button type="button" class="btn" data-wr-dynamic ${canTrack?'':'disabled title="本周动态追踪数据暂不可用"'}></button>
         <button type="button" class="btn" data-wr-help aria-expanded="false">统计口径</button>
       </div>

@@ -221,7 +221,9 @@ function weeklyScreens(ui, s) {
       stat('13 周涨幅', ret(r.r13)) +
       stat('周量比', num(r.vol) + '×') +
       stat(cr ? 'RPS' : '强势周数', cr ? num(r.rps, 1) : num(r.strong_weeks, 0) + ' / 13') +
-      stat(rc || rev(k) ? '距 24 周线' : '距前高', pct(ratio(r.close, rc || rev(k) ? r.m24 : r.h4), 1)) +
+      (s.quality?.rows[k]?.rank && !peer
+        ? stat('趋势质量',num(s.quality.rows[k].score,1))
+        : stat(rc || rev(k) ? '距 24 周线' : '距前高', pct(ratio(r.close, rc || rev(k) ? r.m24 : r.h4), 1))) +
       '</div></article>'
     )
   }
@@ -348,7 +350,7 @@ function weeklyScreens(ui, s) {
       '</div>' +
       '<div class="grid g3">' +
       (ks.map((k, i) => card(k, i)).join('') || '<div class="empty">本周暂无符合条件的趋势重点</div>') +
-      '</div>' + clues(true) + '<div class="grid bott gap"><section class="panel">' +
+      '</div>' + quality.home() + clues(true) + '<div class="grid bott gap"><section class="panel">' +
       block('行业共振', link('ind:0', '同行比较')) +
       '<div class="listrow irow titlerow"><span>申万三级</span><span>触发 / 成分</span><span>触发占比</span><span class="end">13 周中位</span></div>' +
       (groups || notice('本周没有新增共振行业')) +
@@ -393,6 +395,7 @@ function weeklyScreens(ui, s) {
       watches.has(k) ? 'teal' : 'quiet',
       (watches.has(k) ? '取消星标 ' : '加入星标 ') + name(k)
     )
+  const quality = wdQualityView(ui,s,{spark,star,pager,st,matches,strategy,results})
   function clues(home = false) {
     const outside = home || ui.outside
     const keys = pool(1).filter(k => !outside || !s.top.includes(k))
@@ -455,13 +458,15 @@ function weeklyScreens(ui, s) {
       (!warning || !ui.industry || r.l1_name === ui.industry) &&
       (!keyword ||
         [r.name, r.l3_name, k, r.l1_name, ...(r.concepts || [])].join(' ').toLowerCase().includes(keyword.toLowerCase())) &&
-      (filter === 'all' || personal ||
+      (mode === 6 || filter === 'all' || personal ||
         (filter === 'fresh' && fresh) ||
         (filter === 'risk' && (r.danger || r.twice || r.risk || overLimit(r))) ||
         (filter === 'watch' && watches.has(k)))
     )
   }
   function listed() {
+    if (mode === 6) return quality.keys()
+    if (mode === 4 && ui.qSector) return quality.members()
     if (warning) {
       const metric = ord === 'vol' ? 'vol' : 'alert_rps'
       return alerts.filter(matches).sort((a, b) => st(b)[metric] - st(a)[metric] || a.localeCompare(b))
@@ -496,6 +501,7 @@ function weeklyScreens(ui, s) {
       btn('past:'+symbol,'查往期趋势','history','link') + '</div></div>' + rowsFor(keys)
   }
   function rowsFor(keys) {
+    if (mode===6) return quality.rows(keys)
     if (warning && !weeks) return '<div class="hint amber">预警数据暂不可用，请重新扫描。</div>'
     if (warning && !alerts.length) return '<div class="empty">本周没有符合条件的启动预警。</div>'
     if (!keys.length && mode === 3 && !s.leadReady) return notice('本周无交集候选')
@@ -615,17 +621,19 @@ function weeklyScreens(ui, s) {
         pool(2).length,
         s.leadReady ? pool(3).length : '—',
         s.report ? s.sec.length : '—',
-        weeks ? alerts.length : '—'
+        weeks ? alerts.length : '—',
+        s.quality?.total ?? '—'
       ]) +
-      (warning
+      (mode === 6 ? quality.list() : (warning
         ? weeks
           ? alertIntro(weeks)
           : ''
-        : '<div class="flex secondary md gap mb">' + ic('help') + (personal ? '按个人强度窗口筛选。原有排名、首次入选和强势周数沿用正式名单。' : captions[mode]) + '</div>') +
+        : '<div class="flex secondary md gap mb">' + ic('help') + (personal ? '按个人强度窗口筛选。原有排名、首次入选和强势周数沿用正式名单。' : mode === 4 && ui.qSector ? '各行业中，质量排名前 10% 且结构完好的家数与占比。' : captions[mode]) + '</div>') +
       (warning && !weeks
         ? results()
         : mode === 4
-          ? sector()
+          ? (s.quality ? '<div class="mb">'+options([['signal','信号共振'],['quality','趋势质量']],'qs',ui.qSector?'quality':'signal')+'</div>' : '') +
+            (ui.qSector && s.quality ? quality.peers() : sector())
           : '<div class="panel found"><div class="row control wrap">' +
             search(keyword, '名称、代码、行业或概念') +
             options([['all', '全部'], ...filters, ['watch', '已关注']], 'filter', filter) +
@@ -645,7 +653,7 @@ function weeklyScreens(ui, s) {
             strategy() +
             '<div id="results">' +
             results() +
-            '</div></div>')
+            '</div></div>'))
     )
   }
   function sector() {
@@ -764,7 +772,9 @@ function weeklyScreens(ui, s) {
         ? '观察回踩后周收能否守住 24 周线 ' + num(r.m24) + '。若重新收在线下，复查收复是否失效。'
         : rs(k) || tr
           ? '跟踪原突破位 ' + num(tr?.h4 ?? r.h4) + ' 和十周线 ' + num(r.m10) + '。跌回前高下方，复查突破质量。'
-          : '检查周收能否收回十周线 ' + num(r.m10) + '，再核对相对强度。'
+          : s.quality?.rows[k]?.intact
+            ? '趋势仍在延续，等待新突破。已有持仓按原规则复核。'
+            : '检查周收能否收回十周线 ' + num(r.m10) + '，再核对相对强度。'
     const facts = (ti, txt, ico, c = 'teal') =>
       '<div class="insight"><h3><span class="' + c + '">' + ic(ico) + '</span>' + ti + '</h3>' + txt + '</div>'
     const early = a
@@ -867,6 +877,7 @@ function weeklyScreens(ui, s) {
         'period',
         period
       ) +
+      btn('qlog','对数','','ch '+(ui.log?'on':'')) +
       '</div><div class="chartwrap">' +
       '<slot name="native-chart"></slot></div></section><section class="panel grid g4 deskStats pad gap">' +
       (alert
@@ -887,6 +898,7 @@ function weeklyScreens(ui, s) {
         .join('') +
       '</section></div>' +
       '<section class="panel">' +
+      wdQualityDetail(s.quality?.rows[k],r) +
       block('本周证据', tag(day), 'cut') +
       notes() + '<div class="insight">' + btn('past:'+k,'查往期趋势','history','link') + '</div>' +
       '<div class="insight">' +

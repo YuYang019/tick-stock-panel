@@ -89,6 +89,7 @@ function wdTradePanel(el,plan,tools,onCycle){
       <div class="row wrap"><h3>${esc(reason)}</h3>${ok?btn('edit:'+symbol,'备注','edit','link'):''}</div>
       ${i.action==='待核对'?'<p>行情或持仓有缺项，不推算买卖数量。</p>':
         section('stock','触发依据',trigger)+section('date','执行时点',when)+section('history','下次复核',next)}
+      ${data.quality?.rows[symbol]?wdQualityNote(data.quality.rows[symbol],q):''}
       <div class="tp-math">
         <div class="row wrap"><small>未复权 ${money(price)} 元${amount?' · '+(delta?delta>0?'买入':'卖出':'持有')+'约 '+fmt(amount)+' 元':''}</small>
           ${qty?`<select data-cycle aria-label="持仓退出依据"><option value="trend">趋势 · ${rules.exitWeeks} 周</option><option value="cycle" ${i.cycle?'selected':''}>周期 · ${rules.cycleWeeks} 周</option></select>`:''}

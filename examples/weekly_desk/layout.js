@@ -65,7 +65,7 @@ const weeklyUI = (() => {
     bar = (x, color = 'var(--teal)') =>
       '<div class="bar"><i style="background:' + color + ';width:' + Math.min(100, x * 100) + '%"></i></div>'
   const nav = ['本周概览', '机会发现', '持仓与决策', '往期追踪'],
-    routes = ['全部候选', '趋势突破', '放量收复', '背离与轮动', '行业共振', '启动预警'],
+    routes = ['全部候选', '趋势突破', '放量收复', '背离与轮动', '行业共振', '启动预警', '趋势质量'],
     inks = ['', 'teal', 'blue', 'purple', 'amber', 'purple'],
     marketNames = swingStates,
     idIcons = ['grid', 'discover', 'wallet', 'history']

@@ -14,7 +14,7 @@ import numpy as np
 import polars as pl
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from . import market, phase, risk, swing
+from . import market, phase, quality, risk, swing
 
 EXTENSION_ID = "research.weekly-desk"
 EXTENSION_API_VERSION = 1
@@ -417,13 +417,21 @@ def _extreme(field):
 
 
 def price_arrays(
-    weeks, pool, *, include_amount=False, include_low=False, barrier=False
+    weeks,
+    pool,
+    *,
+    include_amount=False,
+    include_low=False,
+    barrier=False,
+    include_open=False,
 ):
     # Use the actual last session of holiday-shortened weeks. Do not forward-fill.
     ends = [w[-1][0] for w in weeks]
     paths = [p for w in weeks for _, p in w]
     fields = ["close", "high", "volume", "raw_close"]
     optional = ["high", "low"] if include_low else ["high"]
+    if include_open:
+        optional.append("open")
     scan = _quotes(paths, optional + (["amount"] if include_amount else []))
     totals = []
     if include_low:
@@ -434,6 +442,9 @@ def price_arrays(
     elif barrier:
         fields.append("phase_high")
         totals.append(_extreme("high").alias("phase_high"))
+    if include_open:
+        fields.append("open")
+        totals.append(pl.col("open").sort_by("date").first())
     if include_amount:
         # Older partitions can lack turnover. A partial sum is not a weekly total.
         fields.append("amount")
@@ -837,14 +848,33 @@ def snapshot(data, as_of=None):
         pool, source = membership(paths, day, ths, latest)
         periods = name_periods(data) if paths else None
         pool = dated_labels(pool, periods, day)
+        # A prior peer may have since delisted or become ST. Use the union for
+        # storage only and restore the exact stock order before any legacy signal.
+        from . import history
+
+        pools = [pool]
+        if paths and len(weeks) >= 40:
+            try:
+                pools = history._pools(
+                    data, weeks, cut, len(weeks) - min(13, len(weeks) - 35)
+                )
+            except HTTPException as exc:
+                if exc.status_code != 422:
+                    raise
+        symbols = history._axis(pools).sort("symbol")
+        axis = {key: i for i, key in enumerate(symbols["symbol"])}
+        idx = [axis[s] for s in pool["symbol"]]
+        arrays = list(price_arrays(weeks, symbols, include_low=True, include_open=True))
         result = assemble(
             pool,
-            price_arrays(weeks, pool, include_low=enabled),
+            [np.ascontiguousarray(x[:, idx]) for x in arrays[:6]],
             source,
             last,
             days=[w[-1][0].isoformat() for w in weeks] if enabled else None,
         )
         result["swing"] = swing.context(data, cut, weeks, paths, result)
+        if paths:
+            result["quality_v1"] = quality.project(weeks, pools, axis, arrays)
         result["concepts"] = concept_snapshot(data, day) if paths else None
         result["name_history"] = periods is not None
         result["weeks"] = len(weeks)

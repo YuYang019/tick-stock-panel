@@ -85,8 +85,10 @@ function mountWeeklyChart(el,ctx,options){
     mode:'detail',symbol,asOf:day,period:'weekly',visibleBars:period===26?26:52,
     expectedClose:stock?.close,level:marked?entry.h4:undefined,marker
   }
-  const chart=ctx.ui?.mountStockChart?.(target,native)
-  if(!chart){
+  const chart=options.log?null:ctx.ui?.mountStockChart?.(target,native)
+  if(options.log){
+    target.innerHTML='正在读取对数周线…'
+  }else if(!chart){
     target.style.cssText='padding:20px 14px'
     target.textContent='请更新主程序以启用内嵌行情图'
   }
@@ -94,7 +96,7 @@ function mountWeeklyChart(el,ctx,options){
   function load(){
     if(disposed)return
     release?.()
-    if(!market?.weekly?.length||market.day!==day){
+    if(!options.log&&(!market?.weekly?.length||market.day!==day)){
       panel.textContent='指数数据不足，暂不显示周线相对强度'
       return
     }
@@ -103,11 +105,13 @@ function mountWeeklyChart(el,ctx,options){
     release=series.read({day,revision},{symbol},bars=>{
       if(disposed)return
       if(!bars){
+        if(options.log)target.textContent='对数周线暂无可用数据'
         panel.innerHTML='周线相对强度读取失败　<button type="button">重试</button>'
         panel.querySelector('button').onclick=load
         return
       }
       try{
+        if(options.log)target.innerHTML=wdLogChart(bars,stock,day,period)
         const points=weeklyRelative(bars,options)
         panel.innerHTML=weeklyRelativePlot(points)
         if(!marker&&lead)chart?.update?.({...native,marker:{date:lead.low2_day,label:'低点 2'}})

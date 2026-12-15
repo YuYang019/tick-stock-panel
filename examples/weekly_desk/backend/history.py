@@ -30,8 +30,8 @@ def _statuses(path, days):
     )
 
 
-def _archives(data, weeks):
-    days = [week[-1][0].strftime("%Y%m%d") for week in weeks[WARMUP:]]
+def _archives(data, weeks, warmup=WARMUP):
+    days = [week[-1][0].strftime("%Y%m%d") for week in weeks[warmup:]]
     by_month = {day[:6]: day for day in days}
     archives = [extension.archive_paths(data, day) for day in by_month.values()]
     if not all(archives):
@@ -39,8 +39,8 @@ def _archives(data, weeks):
     return days, archives
 
 
-def _pools(data, weeks, cut):
-    days, archives = _archives(data, weeks)
+def _pools(data, weeks, cut, warmup=WARMUP):
+    days, archives = _archives(data, weeks, warmup)
     extension.check_dates(data, archives[-1], weeks, cut)
     members = pl.concat(
         [pl.read_parquet(p) for p in archives[-1][1:]], how="diagonal_relaxed"
