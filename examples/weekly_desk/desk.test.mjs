@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 
-const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','holdings','relative','review','layout','research','desk-style','desk'].map(
+const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','holdings','relative','review','layout','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
   k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const harness=source+`
 let document
@@ -11,8 +11,8 @@ export function boot(doc,api,ui){
   document=doc
   return weeklyDeskPack.routes[0].mount(doc.querySelector('main'),{api,ui})
 }
-export {deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask}`
-const {default:pack,boot,deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask}=
+export {deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot}`
+const {default:pack,boot,deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot}=
   await import('data:text/javascript;base64,'+Buffer.from(harness).toString('base64'))
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 const end=reviewFriday(cutoff())
@@ -35,6 +35,12 @@ function apiFixture(){
       calls.push(path)
       const [key,day]=path.split('?as_of=')
       const base={day,ready:true,source_id:day}
+      if(key==='plans'){
+        const [week,...parts]=day.split('&')
+        const settings=Object.fromEntries(parts.map(x=>x.split('=')).map(([k,v])=>[k,+v]))
+        const columns='symbol alert alert_fresh alert_return alert_rps plan_trend plan_return plan_rps plan_ma plan_prev_ma plan_cycle plan_prev_cycle h4 plan_adv20'.split(' ')
+        return {day:week,source_id:week,settings,columns,rows:codes.map(k=>[k,false,false,.1,50,false,.2,60,30,29,22,21,34,null])}
+      }
       if(key==='discover')return {day,swing:base,columns:['symbol','name','close'],rows:codes.map((s,i)=>[s,names[i],35])}
       if(key==='changes')return {day,events:[],market:{day},previous_market:{day:dateAt(-1,day)}}
       assert.equal(key,'swing')
@@ -207,7 +213,7 @@ test('holds, quote and risk controls in shell',async t=>{
   assert.equal(mounted.size,1)
   click('[data-a="back"]')
   await tick()
-  assert.ok(find('[data-book]'))
+  assert.equal(find('[data-book]').value,'test')
   click('[data-a="booktab:2"]')
   assert.equal(mounted.size,0)
   click('[data-a="prev"]')
@@ -215,7 +221,7 @@ test('holds, quote and risk controls in shell',async t=>{
   click('[data-a="booktab:0"]')
   await tick()
   assert.equal(find('[data-book]'),null)
-  assert.equal(n,2)
+  assert.equal(n,1) // Restoring the selected paper account does not read private lots.
 })
 
 test('a late industry report preserves active search and can be retried independently',async t=>{
@@ -291,4 +297,142 @@ test('one retry on a host timeout, never on a mismatched or abandoned series',as
   series.read({day:end,revision:1},track(2),()=>assert.fail('stale callback'))()
   await tick()
   assert.equal(calls,4)
+})
+
+test('alert tab shares filters, stars and the host chart without promoting a warning or opening an account',async t=>{
+  const f=fixture(t);if(!f)return
+  const request=f.api.extensionRequest
+  let accounts=0
+  f.api.lotsList=async()=>{accounts++;return {lots:[]}}
+  f.api.extensionRequest=async(id,path)=>{
+    const reply=await request(id,path)
+    if(path.startsWith('discover?')){
+      reply.columns.push('m10','vol','l1_name')
+      reply.rows.forEach((r,i)=>r.push(30,2,i===2?'通信':'其他'))
+    }else if(path.startsWith('plans?')){
+      for(const i of [2,3])reply.rows[i].splice(1,4,true,i===2,.12,99-i)
+    }
+    return reply
+  }
+  const {root,click,find,detail,press}=f.mount()
+  await tick()
+  click('[data-a="v:1"]')
+  assert.equal(find('[data-a="rt:0"] .num').textContent,'2')
+  assert.equal(find('[data-a="rt:5"] .num').textContent,'2')
+  click('[data-a="rt:5"]')
+  const industry=find('#industry')
+  industry.value='通信'
+  industry.dispatchEvent(new f.window.Event('change',{bubbles:true}))
+  assert.equal(root.querySelectorAll('tbody tr').length,1)
+  click('[data-a="watch:'+codes[2]+'"]')
+  click('[data-a="filter:watch"]')
+  click('tbody tr')
+  assert.match(find('main').textContent,/仅观察/)
+  assert.deepEqual(detail().marker,{date:end,label:'预警'})
+  assert.equal(detail().level,34)
+  click('[data-a="export"]')
+  assert.match(find('[role=dialog]').textContent,/否定这次启动预警/)
+  click('[data-a="close"]')
+  press('Escape')
+  assert.equal(find('#industry').value,'通信')
+  assert.equal(find('tbody tr').dataset.a,'stk:'+codes[2])
+  click('[data-a="rt:1"]')
+  assert.equal(root.querySelectorAll('tbody tr').length,2)
+  assert.equal(accounts,0)
+})
+
+test('an account is verified once for the current ledger, cash is shared, and a new window cannot change formal picks',async t=>{
+  const f=fixture(t);if(!f)return
+  const request=f.api.extensionRequest
+  const lots=[]
+  f.api.lotsList=async()=>({lots})
+  f.api.paperAccounts=async()=>({accounts:[]})
+  f.api.extensionRequest=async(id,path)=>{
+    const r=await request(id,path)
+    const market={day:end,state:'up',close:105,ma10:102,ma20:100,ma20_prev:98,return4:.03,volume_ratio:1}
+    if(path.startsWith('discover?')){
+      r.swing.market=market
+      r.columns.push('m10','m30','raw_close','r13','twice','danger','prev_close','prev_m10','accelerated','return_watch')
+      for(const row of r.rows)row.push(30,28,40,.4,false,false,29,28,false,false)
+    }else if(path.startsWith('swing?'))r.market=market
+    else if(path.startsWith('plans?')){
+      for(const i of [0,2])r.rows[i].splice(5,9,true,.4,94,30,29,22,21,34,100000000)
+    }
+    return r
+  }
+  const {find,click,mounted}=f.mount()
+  await tick()
+  click('[data-a="rt:1"]')
+  click('[data-a="watch:'+codes[0]+'"]')
+  click('[data-a="v:2"]')
+  await tick()
+  assert.equal(find('.tp-table'),null)
+  find('[data-budget-assets]').value='100000'
+  find('[data-budget-peak]').value='100000'
+  click('[data-budget-verified]')
+  assert.equal(find('.tp-size').textContent,'买入 500 股')
+  click('[data-span="40"]')
+  assert.equal(find('[data-mode="plan"]').dataset.bars,'40')
+  click('[data-a="rules"]')
+  find('[name="entry"]').value='16'
+  find('[name="trendWeeks"]').value='6'
+  click('.wd-rules [type="submit"]')
+  await tick()
+  assert.equal(find('.tp-size').textContent,'买入 400 股')
+  assert.ok(f.api.calls.find(c=>c.includes('trend_weeks=6')))
+  assert.equal(f.api.calls.filter(c=>c.startsWith('swing?')).length,1)
+  click('[data-a="v:1"]')
+  click('[data-a="rt:1"]')
+  assert.equal(find('[data-a="rt:1"] .num').textContent,'2')
+  assert.equal(find('[data-a="stk:'+codes[2]+'"]'),null)
+  click('[data-a="filter:personal"]')
+  assert.ok(find('[data-a="stk:'+codes[2]+'"]'))
+  lots.push({symbol:codes[0],buy_date:end,qty:100,cost_price:33})
+  click('[data-a="v:2"]')
+  await tick()
+  assert.equal(find('[data-budget-verified]').checked,false)
+  assert.equal(find('.tp-table'),null)
+  click('[data-a="booktab:2"]')
+  assert.equal(mounted.size,0)
+})
+
+test('dated concepts are searchable and exact lookup opens trend history without adding a candidate',async t=>{
+  const f=fixture(t)
+  if(!f)return
+  const base=f.api.extensionRequest
+  f.api.extensionRequest=async(id,path)=>{
+    const data=await base(id,path)
+    if(path.startsWith('discover?'))data.concepts={
+      day:dateAt(-1),names:['存储芯片','<img src=x>'],members:{[codes[1]]:[0,1],[codes[3]]:[0]}
+    }
+    return data
+  }
+  const {find,click}=f.mount()
+  await tick()
+  click('[data-a="rt:0"]')
+  const search=value=>{
+    const input=find('#query')
+    input.value=value
+    input.dispatchEvent(new f.window.Event('input',{bubbles:true}))
+  }
+  search('存储芯片')
+  assert.match(find('tbody').textContent,/惠泰医疗/)
+  assert.doesNotMatch(find('tbody').textContent,/迈瑞医疗|国恩股份/)
+  assert.equal(find('tbody img'),null)
+  search('国恩股份')
+  assert.equal(find('tbody'),null)
+  click('[data-a="stk:002768.SZ"]')
+  assert.match(find('.wd-topics').textContent,/存储芯片/)
+  click('[data-a="past:002768.SZ"]')
+  assert.equal(find('[data-wr-bucket]').value,'trend')
+  assert.equal(find('[aria-label="搜索往期记录"]').value,codes[3])
+})
+
+test('future theme snapshots are rejected and exports carry dated public concepts only',()=>{
+  const raw={columns:['symbol','name','close'],rows:[[codes[0],names[0],35]],day:end}
+  const board={day:end,ready:true,picks:[codes[0]],candidates:[{symbol:codes[0],trend_rank:1}]}
+  const snap=day=>deskSnapshot(decodeSnapshot({...raw,concepts:{day,names:['芯片'],members:{[codes[0]]:[0,8]}}}),board,null)
+  assert.equal(deskPublicTask(snap(dateAt(1)),[codes[0]]).candidates[0].concepts,undefined)
+  assert.deepEqual(deskPublicTask(snap(end),[codes[0]]).candidates[0].concepts,
+    {day:end,names:['芯片'],source:'东财概念板块'})
 })

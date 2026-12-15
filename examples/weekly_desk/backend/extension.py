@@ -49,6 +49,35 @@ def setup(registrar):
             headers={"Cache-Control": "no-store"},
         )
 
+    @router.get("/plans")
+    def weekly_plans(
+        as_of: date | None = None,
+        alert_weeks: Annotated[int, Query(ge=2, le=8)] = 2,
+        trend_weeks: Annotated[int, Query(ge=4, le=26)] = 13,
+        exit_weeks: Annotated[int, Query(ge=5, le=20)] = 10,
+        cycle_weeks: Annotated[int, Query(ge=12, le=30)] = 24,
+    ):
+        from . import history
+
+        if _context is None:
+            raise HTTPException(503, "观察台尚未启动")
+        try:
+            result = history.plans(
+                Path(_context.data_dir),
+                as_of,
+                alert_weeks=alert_weeks,
+                trend_weeks=trend_weeks,
+                exit_weeks=exit_weeks,
+                cycle_weeks=cycle_weeks,
+            )
+        except (OSError, ValueError, KeyError, pl.exceptions.PolarsError) as exc:
+            raise HTTPException(
+                422, "启动预警和交易建议需要完整周线及 P0 历史股票池。"
+            ) from exc
+        return Response(
+            result, media_type="application/json", headers={"Cache-Control": "no-store"}
+        )
+
     @router.get("/swing")
     def weekly_selection(as_of: date | None = None):
         if _context is None:
@@ -126,11 +155,17 @@ def setup(registrar):
         )
 
     @router.get("/risk")
-    def review(symbol: str, as_of: date | None = None):
+    def review(
+        symbol: str,
+        as_of: date | None = None,
+        peak_drop: Annotated[float, Query(ge=0.05, le=0.5)] = 0.2,
+    ):
         if _context is None:
             raise HTTPException(503, "观察台尚未启动")
         try:
-            result = risk_history(Path(_context.data_dir), symbol, as_of)
+            result = risk_history(
+                Path(_context.data_dir), symbol, as_of, peak_drop=peak_drop
+            )
         except (OSError, ValueError, KeyError, pl.exceptions.PolarsError) as exc:
             raise HTTPException(422, "无法读取风险复核所需的日线及交易日历。") from exc
         return Response(
@@ -238,6 +273,76 @@ def membership(paths, day, ths, latest):
     ), "同花顺 · 当前快照，按简称排除 ST"
 
 
+def concept_snapshot(data, day):
+    """Optional dated display metadata. Never infer past themes from today's constituents."""
+    root = data / "research/p0"
+    try:
+        files = json.loads((root / "current.json").read_bytes())["files"]
+        eligible = [
+            key[10:]
+            for key in files
+            if re.fullmatch(r"dc_member/[0-9]{8}", key)
+            and key[10:] <= day
+            and "dc_index/" + key[10:] in files
+        ]
+        if not eligible:
+            return None
+        stamp = max(eligible)
+        observed = datetime.strptime(stamp, "%Y%m%d").date()
+
+        def read(kind, columns):
+            digest = files[kind + "/" + stamp]["sha256"]
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("invalid concept archive key")
+            return pl.read_parquet(
+                root / "objects" / (digest + ".parquet"), columns=columns
+            ).filter(pl.col("trade_date") == stamp)
+
+        index = read("dc_index", ["trade_date", "ts_code", "idx_type", "name"])
+        members = read("dc_member", ["trade_date", "ts_code", "con_code"])
+        names = (
+            index.filter(pl.col("idx_type") == "概念板块")
+            .select("ts_code", pl.col("name").str.strip_chars().alias("name"))
+            .drop_nulls()
+            .unique()
+        )
+        # Show narrower themes first. Keep style, index and ownership tags
+        # searchable and visible in the expanded list.
+        general = (
+            r"风格|成份|指数|重仓|持股|股权集中|股东户数|百元股|股通|融资融券|"
+            r"大盘|中盘|小盘|背景|昨日|涨停|龙虎榜|AH股|私募|创业板综|深成|市盈率|市净率|季报|年报|半年报|预增|扭亏|"
+            r"高成长股|趋势股|高股息|上证|沪深|中证|央视|北证|深证|富时|MSCI"
+        )
+        joined = (
+            members.join(names, on="ts_code", how="inner", validate="m:1")
+            .filter(
+                pl.col("con_code").str.contains(r"^[0-9]{6}\.(SH|SZ|BJ)$"),
+                pl.col("name") != "",
+            )
+            .select("con_code", "name")
+            .unique()
+            .with_columns(
+                size=pl.len().over("name"), other=pl.col("name").str.contains(general)
+            )
+            .sort(["other", "size", "name"])
+        )
+        if joined.is_empty():
+            return None
+        # Encode names once so large memberships do not dominate the snapshot.
+        labels = joined["name"].unique(maintain_order=True).to_list()
+        codes = pl.DataFrame({"name": labels}).with_row_index("key")
+        groups = (
+            joined.join(codes, on="name", maintain_order="left")
+            .group_by("con_code")
+            .agg("key")
+        )
+        return dict(
+            day=observed.isoformat(), names=labels, members=dict(groups.iter_rows())
+        )
+    except (KeyError, TypeError, OSError, ValueError, pl.exceptions.PolarsError):
+        return None
+
+
 def phase_enabled():
     return os.environ.get("WEEKLY_DESK_PHASE", "1").lower() not in {"0", "false", "off"}
 
@@ -340,21 +445,30 @@ def reclaim_signal(close, volume):
     )
 
 
+def percentile(returns):
+    # Best rank 1 for ties. Exclude missing returns from the denominator.
+    ordered = np.sort(returns[np.isfinite(returns)])
+    rps = np.full_like(returns, np.nan)
+    if len(ordered) > 1:
+        mask = np.isfinite(returns)
+        rps[mask] = (
+            100
+            * (np.searchsorted(ordered, returns[mask], side="right") - 1)
+            / (len(ordered) - 1)
+        )
+    return rps
+
+
+def trend_signal(rps, rising, close, m10, h4):
+    return (rps >= 90) & rising & above(close, m10) & above(close, h4)
+
+
 def indicators(close, high, volume, raw):
 
     c = close[-1]
     m10, m20, m30 = [rolling(close, n) for n in (10, 20, 30)]
     r4, r13, r26 = [c / close[-1 - n] - 1 for n in (4, 13, 26)]
-    # Best rank 1 for ties. Exclude missing returns from the denominator.
-    ordered = np.sort(r13[np.isfinite(r13)])
-    rps = np.full_like(r13, np.nan)
-    if len(ordered) > 1:
-        mask = np.isfinite(r13)
-        rps[mask] = (
-            100
-            * (np.searchsorted(ordered, r13[mask], side="right") - 1)
-            / (len(ordered) - 1)
-        )
+    rps = percentile(r13)
     vol = volume[-1] / volume[-11:-1].mean(axis=0)
     rising = above(m10[-1], m20[-1]) & above(m20[-1], m20[-5])
     reclaim = reclaim_signal(close, volume)
@@ -371,7 +485,7 @@ def indicators(close, high, volume, raw):
     twice = risk.below_twice(close, aligned10)
     setup = risk.return_setup(close, aligned10, risk.aligned_mean(close, 30))
     danger = accel & (c < close[-5:].mean(axis=0))
-    trend = (rps >= 90) & rising & above(c, m10[-1]) & above(c, high[-5:-1].max(axis=0))
+    trend = trend_signal(rps, rising, c, m10[-1], high[-5:-1].max(axis=0))
     pull = (rps >= 95) & rising & (c >= m10[-1]) & (c <= m10[-1] * 1.05)
     retry = (
         (m30[-1] > m30[-5])
@@ -475,6 +589,7 @@ def assemble(pool, arrays, source, day, *, days=None):
 def _singleflight(key, compute):
     with _lock:
         if key in _cache:
+            _cache.move_to_end(key)
             return _cache[key]
         owner = key not in _flights
         task = _flights.setdefault(key, Future())
@@ -535,7 +650,7 @@ def check_dates(data, paths, weeks, cut, *, daily=False):
         raise HTTPException(422, "日线分区与 P0 交易日不一致，请补齐日线和历史状态。")
 
 
-def risk_history(data, symbol, as_of=None, now=None):
+def risk_history(data, symbol, as_of=None, now=None, *, peak_drop=0.2):
     """Keep completed-week decisions separate from subsequent daily marks."""
     if not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", symbol):
         raise HTTPException(422, "需要有效的 A 股代码。")
@@ -585,7 +700,7 @@ def risk_history(data, symbol, as_of=None, now=None):
     prices = dict(quotes.select("date", "close").iter_rows())
     close = np.asarray([prices.get(d, np.nan) for d in days], dtype=float)
     ends = np.cumsum([len(w) for w in weeks]) - 1
-    result = risk.review_sessions(days, close, ends)
+    result = risk.review_sessions(days, close, ends, peak_drop=peak_drop)
     if enabled:
         # Daily guard can include this week. Phase must stop at the last closed week.
         by_day = {
@@ -650,6 +765,7 @@ def snapshot(data, as_of=None):
             days=[w[-1][0].isoformat() for w in weeks] if enabled else None,
         )
         result["swing"] = swing.context(data, cut, weeks, paths, result)
+        result["concepts"] = concept_snapshot(data, day) if paths else None
         result["weeks"] = len(weeks)
         result["lag"] = (cut - last).days
         if (

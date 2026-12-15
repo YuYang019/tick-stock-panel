@@ -11,11 +11,22 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.0.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.1.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.1.0 启动预警与交易规则
+
+四个工作区和原来的三库资源沿用。将新 ZIP 安装到原扩展 ID，重启宿主并刷新。原始归档和排名的定义不变。
+
+「机会发现」支持概念筛选和完整名称或代码跨名单查股，点击「查往期趋势」复用往期追踪。可选的 P0 东财概念取所选周末及以前最近一期，缺失时保留行情和信号。
+
+- `GET /api/extensions/research.weekly-desk/plans` 接受 `as_of` 与四个周数参数。默认 `alert_weeks=2`（2–8）、`trend_weeks=13`（4–26）、`exit_weeks=10`（5–20）、`cycle_weeks=24`（12–30）。`history.py` 从过去 53 个交易周中重建最后 5 个当时股票池，缓存价格矩阵。交易周、输入版本或窗口不一致时，前端停用预警与建议，仍可查看原名单。
+- `alerts.js` 和 `research.js` 复用原筛选、星标、主图和公开任务。`advice.js` 按已核对的账户和星标计算参考数量，`trade-panel.js` 复用图表队列。账户只在最新周的持仓页读取。`risk?symbol=…` 可选 `peak_drop` 为 0.05 至 0.50，默认 0.20。买入日和交易金额不传给行情接口。
+- `rules.js` 将同源浏览器的个人参数存为 `weekly-desk.rules.v1`，仅可导入受支持版本的完整规则文件。账户、股数、星标、逐股退出依据和净值输入不写入此键。跨浏览器迁移请手动导出规则。
+- 变更前端模块要同步更新 `build.py` 和 `desk.test.mjs`。回归命令见上。真实账户与假设成交均不进入名单回放。详见[用户指南](../../docs/research/weekly-desk.md)。
 
 ## 5.0.0 统一工作区
 

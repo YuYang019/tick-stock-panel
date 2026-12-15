@@ -140,7 +140,7 @@ def test_managed_package_scan_holidays_and_cache_invalidation(tmp_path):
     registry.freeze()
     app.state.extension_registry = registry
     start_managed_extensions(app, ExtensionContext(1, tmp_path, SimpleNamespace()))
-    assert app.state.managed_extension_versions == {"research.weekly-desk": "5.0.0"}
+    assert app.state.managed_extension_versions == {"research.weekly-desk": "5.1.0"}
     assert store.runtime_pages(app.state.managed_extension_versions)[0].enabled
     with TestClient(app) as client:
         assert client.get(API).status_code == 422
@@ -192,6 +192,9 @@ def test_weekly_close_history_and_daily_guard():
     assert g["trigger"] == "2025-07-01" and g["peak"] == 160
     assert g["drawdown"] == pytest.approx(155 / 160 - 1)
     assert before["weeks"][:-1] == after["weeks"][:-1]
+    custom = review_sessions(days, close, np.arange(27), peak_drop=0.21)
+    assert custom["weeks"][-1]["guard"]["trigger"] is None
+    assert review_sessions(days, close, np.arange(27)) == after
     close[10] = np.nan
     assert "guard" not in review_sessions(days, close, np.arange(27))["weeks"][-1]
 

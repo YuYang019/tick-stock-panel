@@ -135,3 +135,17 @@ test('only a matched pair can mark the second low on the host, with no hindsight
   assert.equal(el.querySelector('svg'),null)
   stop()
 })
+
+test('an early alert marks the observed week and prior high without claiming a formal pick',t=>{
+  const el=target(t)
+  if(!el)return
+  let chart
+  const ctx={ui:{mountStockChart(target,options){
+    chart=options
+    return {unmount(){}}
+  }}}
+  const stop=mountWeeklyChart(el,ctx,{...state,market:{day},entry:{day,h4:14,label:'预警'}})
+  assert.deepEqual(chart.marker,{date:day,label:'预警'})
+  assert.equal(chart.level,14)
+  stop()
+})

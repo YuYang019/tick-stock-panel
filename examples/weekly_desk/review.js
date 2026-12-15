@@ -1,5 +1,5 @@
 // Keep cohort statistics on the server. Search and pagination only narrow the visible records.
-function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false}){
+function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false,trendSymbol=''}){
   const lists={picks:'三只重点',focus:'独立八只',trend:'趋势突破',reversal:'放量收复',lead:'背离与轮动'}
   const filters={all:'全部',mature:'已到期',before:'先涨',risk:'先跌',neither:'均未触及',pending:'未到期'}
   const liveFilters={all:'全部',strong:'走强',held:'企稳',weak:'走弱',missing:'缺价'}
@@ -43,6 +43,10 @@ function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false}){
   const get=key=>el.querySelector('[data-wr-'+key+']')
   const stats=get('stats'),table=get('table'),input=el.querySelector('input')
   const listSelect=get('bucket'),originSelect=get('origin')
+  if(trendSymbol){
+    listSelect.value=bucket='trend'
+    input.value=trendSymbol
+  }
   function controls(){
     get('dynamic').textContent=dynamic?'返回历史统计':'往期八只动态'
     listSelect.hidden=originSelect.hidden=dynamic

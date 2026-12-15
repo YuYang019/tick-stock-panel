@@ -111,7 +111,12 @@ function deskCharts(container,model,series,mountChart,rows){
         return
       }
       const mode=el.dataset.mode,pair=mode==='pair'
-      const count=mode==='mini'?18:26
+      if(mode==='plan'&&(bars.at(-1)?.date!==model.day||!Number.isFinite(track.expected)||
+        !Number.isFinite(bars.at(-1).close)||Math.abs(bars.at(-1).close-track.expected)>.005)){
+        el.textContent='行情版本不一致，请重新扫描'
+        return
+      }
+      const count=mode==='mini'?18:mode==='plan'?Number(el.dataset.bars):26
       const view=bars.slice(-count)
       el.replaceChildren()
       if(!view.some(r=>r.close)){el.textContent='此区间暂无行情';return}

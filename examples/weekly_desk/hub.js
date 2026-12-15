@@ -1,12 +1,18 @@
 // Preserve the public 2.3 stock table. Optional evidence is a separate
 // columnar table tied to that exact observation, symbol and row order.
 function decodeSnapshot(raw,key){
-  const {columns,rows,phase_v1:phase,...meta}=raw
+  const {columns,rows,phase_v1:phase,concepts,...meta}=raw
   if(key && meta.day>key)throw Error('截面晚于所选日期。')
   const unpack=(names,row)=>Object.fromEntries(names.map((name,i)=>[name,row[i]]))
   const linked=Array.isArray(phase?.columns)&&phase.rows?.length===rows.length
+  const dated=concepts&&swingValidDay(concepts.day)&&concepts.day<=meta.day&&Array.isArray(concepts.names)
+  if(dated)meta.conceptDay=concepts.day
   const stocks=rows.map((row,i)=>{
     const stock=unpack(columns,row)
+    const tags=dated&&concepts.members?.[stock.symbol]
+    if(Array.isArray(tags)){
+      stock.concepts=tags.filter(Number.isSafeInteger).map(i=>concepts.names[i]).filter(t=>typeof t==='string'&&t.trim())
+    }
     if(linked && Array.isArray(phase.rows[i]) && phase.rows[i].length===phase.columns.length){
       const {symbol,...facts}=unpack(phase.columns,phase.rows[i])
       if(symbol===stock.symbol && facts.day===meta.day)stock.phase_v1=facts
@@ -47,7 +53,7 @@ function deskSnapshot(snapshot,board,report,leadFailed=false){
     event:e,name:e.industry,n:e.then.n,now:e.now||{},prev:e.before,route:e.route,
     stocks:e.stocks.map(v=>v.symbol).filter(k=>swingCode(k)&&stocks[k])
   }))
-  return {model,stocks,day:model.day,market:model.market,top:model.picks,extra,track,sec,
+  return {model,stocks,conceptDay:snapshot.conceptDay,day:model.day,market:model.market,top:model.picks,extra,track,sec,
     pool:model.rows.map(r=>r.symbol),summary:report?.market||{},prev:report?.previous_market||{},report,leadReady:ready}
 }
 
@@ -60,10 +66,21 @@ function deskPublicTask(data,keys,event){
   const rows=new Map(task.candidates.map(r=>[r.symbol,r]))
   task.candidates=keys.map(symbol=>{
     const stock=data.stocks[symbol]
-    const r=rows.get(symbol)||{...pickFacts(stock,'symbol name close m10 m24 vol r13 rps'),routes:[],industry:stock.l3_name}
+    const r=rows.get(symbol)||{...pickFacts(stock,'symbol name close m10 m24 vol r13 rps'),routes:[],industry:swingString(stock.l3_name)}
+    if(data.conceptDay&&stock.concepts?.length){
+      r.concepts={source:'东财概念板块',day:data.conceptDay,names:[...stock.concepts]}
+    }
     if(stock.lead)r.divergence=pickFacts(stock.lead,'low1_day low2_day price_change rs_change share4 prior_share4')
-    return {...r,m30:swingNumber(stock.m30),h4:swingNumber(stock.phase_v1?.h4),danger:stock.danger===true,twice:stock.twice===true}
+    if(weeklyAlert(data,stock)){
+      r.alert={weeks:data.settings.alert_weeks,rps:stock.alert_rps,return:stock.alert_return,
+        fresh:typeof stock.alert_fresh==='boolean'?stock.alert_fresh:null}
+    }
+    return {...r,m30:swingNumber(stock.m30),h4:swingNumber(r.alert?stock.h4:stock.phase_v1?.h4),danger:stock.danger===true,twice:stock.twice===true}
   })
+  if(task.candidates.some(r=>r.alert)){
+    task.definitions+=' alert 为独立启动预警，仅作提前观察。'+alertRules(data.settings.alert_weeks)
+    task.questions.push('放量突破是否有同行共振？哪些后续量价变化会否定这次启动预警？')
+  }
   for(const key of ['picks','cap_picks','focus_picks','reversal','shortlist'])task[key]=task[key].filter(k=>selected.has(k))
   task.groups=task.groups.map(g=>({...g,symbols:g.symbols.filter(k=>selected.has(k))})).filter(g=>g.symbols.length)
   task.display_extra=data.extra.filter(k=>selected.has(k))

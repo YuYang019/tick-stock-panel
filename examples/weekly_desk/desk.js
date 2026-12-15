@@ -10,11 +10,11 @@ function mountDesk(el,ctx){
   const series=deskSeries(ctx.api)
   const journal=createWeeklyJournal()
   const research=createResearch(ctx,getSnapshot)
-  const holdingLocks=new Set()
+  const holdingLocks=new Set(),session={}
   const ui={view:0,sub:0,mode:0,sec:0,source:[],stock:'',more:false,period:52,
-    keyword:'',filter:'all',ord:'rank',page:0,watches:new Set(),dynamic:false,
+    rules:wdLoadRules(),industry:'',keyword:'',filter:'all',ord:'rank',page:0,watches:new Set(),dynamic:false,
     plans:[],planNote:'',preset:'',allow:null,canPreview:!!ctx.ui?.openStockPreview}
-  let asOf=latest(),snapshot,board,report,data,weekError,disposed=false
+  let asOf=latest(),snapshot,board,report,observations,data,weekError,disposed=false
   let generation=0,reportToken=0,planToken=0,returnY=0,timer
   let releasePage,releaseCharts,releaseSheet,restoreFocus,restoreScroll
   const target=doc.createElement('div')
@@ -34,7 +34,7 @@ function mountDesk(el,ctx){
       ${btn('guide','','help','btn square guide','使用说明')}
      </div>
     </div></header>
-    <main tabindex="-1"><div id="message"></div><div id="body"></div><footer class="row foot"></footer></main>
+    <main tabindex="-1"><div class="hint amber mb" hidden id="pref-note"></div><div id="message"></div><div id="body"></div><footer class="row foot"></footer></main>
     <div id="drawer"></div><div id="toast" role="status"></div>
   </div>`
   const body=$('#body'),main=$('main'),input=$('#week')
@@ -85,7 +85,9 @@ function mountDesk(el,ctx){
     drawer('周线观察台',`<div class="hint">先核对市场，再看研究重点。所有提示只供复核，不会自动下单。</div>
      <h3 class="gap">研究重点与扩展</h3>
      <p class="mt">过去 13 周里，滚动 13 周涨幅排在市场前 20% 的周数越多越靠前。同分按总市值、代码排序。同一三级行业取一只，前四周已提醒者跳过。</p>
-     <p class="mt">先固定原三只。再从独立八只中排除重复股票和相同三级行业，补充至多五只。完整候选保留原始名次。行业共振不限制个股入选。</p>
+     <p class="mt">先固定原三只。再从独立八只中排除重复股票和相同三级行业，补充至多五只。在「机会发现」查全部候选，输入完整股票名或代码可跨名单查看本周证据并查往期趋势。概念按当时可用的东财快照展示。行业共振不限制个股入选。</p>
+     <h3 class="gap">从预警到持仓</h3>
+     <p class="mt">启动预警只提示量价变化。点星标加入本页研究清单，再到持仓与决策核对账户。先看已有风险，再按星标顺序分配可用现金。持仓默认按趋势复核，可逐只切换到周期反转。</p>
      <h3 class="gap">个股与日期</h3>
      <p class="mt">周五北京时间 16 点后确认本周。短周标注最后交易日。点个股查看当时证据，方向键切换，Esc 返回。完整行情会打开最新行情。星标仅在本页保留。</p>
      <h3 class="gap">数据与个人记录</h3>
@@ -121,8 +123,8 @@ function mountDesk(el,ctx){
   function portfolio(){
     const latestWeek=!(snapshot.lag>=7)&&asOf===latest()&&friday(snapshot.day)===asOf
     body.innerHTML=`<div class="row intro wrap"><div class="flex"><h2 class="pageTitle">持仓与决策</h2>
-      ${tag(latestWeek?'账户只读':'历史回看','blue')}</div></div>
-      ${tabs(['持仓复核','研究清单','判断记录'],ui.sub,'booktab',[null,ui.watches.size,journal.size()])}
+      ${tag(latestWeek?'账户只读':'历史回看','blue')}</div>${btn('rules','交易规则','filter')}</div>
+      ${tabs(['本周买卖建议','研究清单','判断记录'],ui.sub,'booktab',[null,ui.watches.size,journal.size()])}
       <div class="gap" id="personal"></div>`
     const dest=$('#personal')
     if(ui.sub===2)return journal.mount(dest,updateCounts)
@@ -131,7 +133,9 @@ function mountDesk(el,ctx){
         dest.innerHTML=`<div class="hint">历史周不引用当前账户。${btn('latest','切换至最新周','','link')}</div>`
         return
       }
-      return mountHoldings(dest,ctx,{getSnapshot,holdingLocks,tracks:data?.model.tracks,attachCharts:(el,rows)=>deskCharts(el,data.model,series,ctx.ui?.mountStockChart,rows),inspect:openStock,decide:edit})
+      return mountHoldings(dest,ctx,{getSnapshot,holdingLocks,session,data,rules:ui.rules,watch:ui.watches,
+        current:()=>latest()===asOf,tracks:data.model.tracks,
+        attachCharts:(el,rows)=>deskCharts(el,data.model,series,ctx.ui?.mountStockChart,rows),inspect:openStock,decide:edit})
     }
     const list=[...ui.watches].filter(k=>data.stocks[k])
     dest.innerHTML=`<section class="panel">${weeklyUI.block('本页星标',link('rt:0','添加研究标的'))}
@@ -167,13 +171,17 @@ function mountDesk(el,ctx){
   function bigChart(){
     const k=ui.stock,r=data.stocks[k]
     const original=data.model.tracks.get(k)?.entry
-    const entry=r.trend_rank||r.reversal_rank?{day:data.day,h4:r.trend_rank?r.phase_v1?.h4:null,label:'触发'}:r.lead?null:original
+    const entry=weeklyAlert(data,r)?{day:data.day,h4:r.h4,label:'预警'}:r.trend_rank||r.reversal_rank?{day:data.day,h4:r.trend_rank?r.phase_v1?.h4:null,label:'触发'}:r.lead?null:original
     return mountWeeklyChart(target,ctx,{symbol:k,stock:r,day:data.day,market:data.market,
       revision:data.model.revision,series,entry,period:ui.period,lead:r.lead})
   }
   function controlsForWeek(){
     controls()
     const warnings=[]
+    const notice=wdRulesNotice()
+    $('#pref-note').textContent=notice
+    $('#pref-note').hidden=!notice
+    if(data&&!data.planReady)warnings.push('启动预警与买卖建议待核对，请重新加载本周数据。')
     if(snapshot?.lag>=7)warnings.push('行情滞后，暂不使用当前账户。')
     if(ui.reportError)warnings.push('行业或背离数据不可用。')
     $('#message').innerHTML=warnings.length?`<div class="hint amber mb">${warnings.join(' ')}${btn('retry','重新加载','','link')}</div>`:''
@@ -186,7 +194,7 @@ function mountDesk(el,ctx){
       body.innerHTML=screens.detail()
       releasePage=bigChart()
     }else if(ui.view===3&&snapshot&&(data||weekError)){
-      releasePage=mountWeeklyReview(body,ctx,{day:snapshot.day,model:data?.model,dynamic:ui.dynamic,
+      releasePage=mountWeeklyReview(body,ctx,{day:snapshot.day,model:data?.model,dynamic:ui.dynamic,trendSymbol:ui.trendSymbol,
         onDay:(d,k)=>{reset(1);load(friday(d),k)}})
     }else if(!data){
       const market=snapshot?.swing?.market
@@ -218,8 +226,8 @@ function mountDesk(el,ctx){
   function reset(view,mode=0,sub=0){
     close()
     ++planToken
-    Object.assign(ui,{view,mode,sub,stock:'',sec:0,page:0,more:false,dynamic:false,
-      filter:'all',keyword:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
+    Object.assign(ui,{view,mode,sub,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
+      filter:'all',keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
   }
   function openStock(k){
     if(!data?.stocks[k])return toast('当周没有该股票的可用资料')
@@ -266,20 +274,32 @@ function mountDesk(el,ctx){
     if(a==='v')reset(+v)
     else if(a==='prev'||a==='next')return load(reviewFriday(asOf,a==='prev'?-1:1))
     else if(a==='latest')return load(latest())
-    else if(a==='retry'&&data)return fetchReport(generation)
+    else if(a==='retry'&&data?.planReady&&ui.reportError)return fetchReport(generation)
     else if(a==='retry'||a==='refresh')return load(asOf)
     else if(a==='close')return close()
     else if(a==='guide')return guide()
     else if(a==='preview')return preview(v)
     else if(!data)return
+    else if(a==='rules'){
+      const old=ui.rules
+      releaseSheet=wdEditRules(drawer('交易规则',''),old,next=>{
+        close()
+        ui.rules=next
+        if(JSON.stringify(wdWindows(old))!==JSON.stringify(wdWindows(next)))recalculate()
+        else render(box.scrollTop)
+        toast(wdRulesNotice()||'交易规则已保存')
+      })
+      return
+    }
     else if(a==='rt')reset(1,+v)
     else if(a==='ind'){reset(1,4);ui.sec=+v}
     else if(a==='booktab')reset(2,0,+v)
+    else if(a==='past'&&swingCode(v)){reset(3);ui.trendSymbol=v}
     else if(a==='mov'){reset(3);ui.dynamic=true}
     else if(a==='more'){ui.more=!ui.more;y=box.scrollTop}
     else if(a==='market')return drawer('市场判断依据',swingMarket(data.market)+
       '<p class="hint gap">'+esc(data.market.reason||'指数资料不足，暂停新增。')+'</p>'+
-      '<p class="gap">强市复核趋势，过渡期仅在空仓时复核一只放量收复，模拟参考仓位 10%。下跌、震荡或资料不足时暂停新增。账户限制不会过滤研究池。</p>')
+      `<p class="gap">强市复核趋势，过渡期${ui.rules.blockDry?'':'和缩量下跌时'}仅在空仓时复核一只放量收复，试仓上限 ${Math.round(ui.rules.trial*100)}%。其他环境暂停新增。账户限制不会过滤研究池。</p>`)
     else if(a==='stk')return openStock(v)
     else if(a==='quote')return preview(ui.stock)
     else if(a==='export'){
@@ -301,7 +321,7 @@ function mountDesk(el,ctx){
     else if(a==='clear'||a==='reset'){
       ++planToken
       Object.assign(ui,{allow:null,preset:'',planNote:'',page:0})
-      if(a==='reset'){ui.keyword='';ui.filter='all'}
+      if(a==='reset'){ui.keyword='';ui.filter='all';ui.industry=''}
     }
     else if(a==='filter'){ui.filter=v;ui.page=0}
     else if(a==='pg'){ui.page=+v;y=box.scrollTop}
@@ -343,7 +363,7 @@ function mountDesk(el,ctx){
       ui.reportError=true
     }
     if(!data)return
-    data=deskSnapshot(snapshot,board,report,ui.reportError)
+    data=researchData()
     ui.reportError=!data.leadReady
     // Do not tear down a chart, an open form or a read-only account on late arrival.
     if(ui.view>=2||ui.stock||$('#drawer').firstChild)return controlsForWeek()
@@ -356,11 +376,33 @@ function mountDesk(el,ctx){
       $('#query').setSelectionRange(cursor,cursor)
     }
   }
+  function researchData(){
+    return wdPlanSnapshot(deskSnapshot(snapshot,board,report,ui.reportError),
+      observations,wdWindows(ui.rules),snapshot.swing.source_id)
+  }
+  function readPlans(){
+    const params=Object.entries(wdWindows(ui.rules)).map(([k,v])=>'&'+k+'='+v).join('')
+    return request('plans',asOf+params).catch(()=>null)
+  }
+  async function recalculate(){
+    // No new price or industry scan for a preference change. Hide previous
+    // suggestions until the server has confirmed the new windows and source.
+    const token=generation
+    data=null
+    clearPage()
+    body.innerHTML='<div class="hint" role="status">正在按新规则复核周线…</div>'
+    const reply=await readPlans()
+    if(token!==generation)return
+    observations=reply
+    data=researchData()
+    render()
+  }
   async function load(date,symbol){
+    session.account=null
     const token=++generation
     reset(ui.view,ui.mode,ui.sub)
     asOf=date&&date<=latest()?reviewFriday(date):latest()
-    snapshot=board=report=data=weekError=null
+    snapshot=board=report=observations=data=weekError=null
     ui.reportError=false
     series.clear()
     render()
@@ -371,13 +413,14 @@ function mountDesk(el,ctx){
       if(!snap.swing?.ready)throw Error(snap.swing?.reason||'历史成分、市值或行情不足')
       render()
       fetchReport(token)
-      const ranked=await request('swing',asOf)
+      const [ranked,extra]=await Promise.all([request('swing',asOf),readPlans()])
       if(token!==generation)return
       board=ranked
+      observations=extra
       if(!board.ready)throw Error(board.reason||'历史名次不可用')
       if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
         throw Error('行情已更新，请重新扫描')
-      data=deskSnapshot(snap,board,report,ui.reportError)
+      data=researchData()
       if(report&&!data.leadReady)ui.reportError=true
       render()
       if(symbol){
@@ -411,6 +454,7 @@ function mountDesk(el,ctx){
       if(input.value&&input.value!==asOf)return load(input.value)
       return controls()
     }
+    if(e.target.id==='industry'){ui.industry=e.target.value;ui.page=0;render()}
     if(e.target.id==='sort'){ui.ord=e.target.value;ui.page=0;render()}
     if(e.target.id==='preset'){
       ++planToken
@@ -434,6 +478,7 @@ function mountDesk(el,ctx){
   }).catch(()=>{ui.planNote='策略库不可用，仍可查看周线原名单。'})
   load(asOf)
   return ()=>{
+    session.account=null
     disposed=true
     ++generation
     ++planToken

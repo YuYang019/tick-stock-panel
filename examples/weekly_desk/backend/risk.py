@@ -29,8 +29,8 @@ def below_twice(close, ma10):
     return result
 
 
-def guard_hit(price, peak):
-    return price <= 0.8 * peak
+def guard_hit(price, peak, peak_drop=0.2):
+    return price <= (1 - peak_drop) * peak
 
 
 def return_setup(close, ma10, ma30):
@@ -55,7 +55,7 @@ def aligned_mean(close, n):
     return result
 
 
-def review_sessions(days, close, ends):
+def review_sessions(days, close, ends, *, peak_drop=0.2):
     """Public close observations only. Attach dates for each potential anchor.
 
     The browser can choose an anchor locally without disclosing a lot date.
@@ -89,7 +89,7 @@ def review_sessions(days, close, ends):
         if hot[w]:
             path = close[t:]
             peak = np.fmax.accumulate(path)
-            hit = np.flatnonzero(guard_hit(path, peak))
+            hit = np.flatnonzero(guard_hit(path, peak, peak_drop))
             high = int(np.nanargmax(path))
             row["guard"] = dict(
                 high=stamps[t + high],

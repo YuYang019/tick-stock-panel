@@ -40,6 +40,13 @@ function weeklyScreens(ui, s) {
   let page = ui.page,
     uid = 0
   const day = s.day
+  const warning = mode === 5
+  const custom = mode === 1 && s.planReady && s.settings?.trend_weeks && s.settings.trend_weeks !== 13
+  const personal = custom && filter === 'personal'
+  const weeks = s.planReady && Number.isSafeInteger(s.settings?.alert_weeks) ? s.settings.alert_weeks : null
+  const alerts = weeks && view === 1 ? Object.keys(s.stocks).filter((k) => weeklyAlert(s, s.stocks[k])) : []
+  const maxGain = ui.rules?.maxGain ?? 0.5
+  const overLimit = (r) => r.r13 > maxGain + 1e-12
   function notice(fallback) {
     if (reportError)
       return '<div class="hint amber">行业或背离资料暂不可用。' + btn('retry', '重试', '', 'link') + '</div>'
@@ -169,6 +176,23 @@ function weeklyScreens(ui, s) {
       '</section>'
     )
   }
+  function topics(k, full=false) {
+    const names = st(k).concepts || []
+    const stamp = s.conceptDay
+    if (!stamp || !names.length) {
+      if (!full) return ''
+      return '<div class="wd-topics">所属概念 · ' +
+        (stamp ? '东财 ' + esc(stamp) + ' 未匹配标签' : '当时无可用概念快照') + '</div>'
+    }
+    if (full) return '<details class="wd-topics"><summary>所属概念 · ' +
+      esc(names.slice(0,3).join(' / ')) + '　共 ' + names.length + ' 个</summary>' +
+      '<small>东财 ' + esc(stamp) + ' · 分类仅供查证，无法确定涨跌原因。优先展示覆盖较少的题材，风格等标签靠后。</small>' +
+      '<div class="flex wrap mt6">' + names.map(n => tag(esc(n),'blue')).join('') + '</div></details>'
+    const hit = keyword && names.find(n => n.toLowerCase().includes(keyword.toLowerCase()))
+    const shown = hit ? [hit,...names.filter(n => n !== hit)] : names
+    return '<span class="wd-tags" title="' + esc('东财 ' + stamp + ' · ' + names.join(' / ')) +
+      '">' + esc(shown.slice(0,2).join(' · ')) + (names.length>2?'　+'+(names.length-2):'') + '</span>'
+  }
   function card(k, i, peer = false) {
     const r = st(k),
       cr = peer && !rs(k) && !rev(k),
@@ -192,7 +216,7 @@ function weeklyScreens(ui, s) {
       '</span><span class="md"><span class="quiet">本周　</span>' +
       ret(diff(k), 2) +
       '</span></div>' +
-      chart(k) +
+      topics(k) + chart(k) +
       '<div class="grid g4 cardstats">' +
       stat('13 周涨幅', ret(r.r13)) +
       stat('周量比', num(r.vol) + '×') +
@@ -360,21 +384,44 @@ function weeklyScreens(ui, s) {
     code(k) +
     ' · ' +
     esc(st(k).l3_name || '—') +
-    '</small></td>'
+    '</small>' + topics(k) + '</td>'
+  const star = (k) =>
+    btn(
+      'watch:' + k,
+      '',
+      'star',
+      watches.has(k) ? 'teal' : 'quiet',
+      (watches.has(k) ? '取消星标 ' : '加入星标 ') + name(k)
+    )
   function matches(k) {
     const r = st(k)
+    const fresh = warning
+      ? r.alert_fresh === true
+      : mode === 1
+        ? r.first_trend === day
+        : mode === 2
+          ? r.first_reversal === day
+          : isNew(k)
     return (
       (!ui.allow || ui.allow.has(k)) &&
-      (!keyword || [r.name, r.l3_name, k, r.l1_name].join(' ').toLowerCase().includes(keyword.toLowerCase())) &&
-      (filter === 'all' ||
-        (filter === 'fresh' &&
-          (mode === 1 ? r.first_trend === day : mode === 2 ? r.first_reversal === day : isNew(k))) ||
-        (filter === 'risk' && (r.danger || r.twice || r.risk || r.r13 > 0.5)) ||
+      (!warning || !ui.industry || r.l1_name === ui.industry) &&
+      (!keyword ||
+        [r.name, r.l3_name, k, r.l1_name, ...(r.concepts || [])].join(' ').toLowerCase().includes(keyword.toLowerCase())) &&
+      (filter === 'all' || personal ||
+        (filter === 'fresh' && fresh) ||
+        (filter === 'risk' && (r.danger || r.twice || r.risk || overLimit(r))) ||
         (filter === 'watch' && watches.has(k)))
     )
   }
   function listed() {
-    let keys = pool(mode).filter(matches)
+    if (warning) {
+      const metric = ord === 'vol' ? 'vol' : 'alert_rps'
+      return alerts.filter(matches).sort((a, b) => st(b)[metric] - st(a)[metric] || a.localeCompare(b))
+    }
+    let keys = personal
+      ? Object.keys(s.stocks).filter((k) => st(k).plan_trend && matches(k))
+      : pool(mode).filter(matches)
+    if (personal && ord === 'rank') return keys.sort((a,b) => st(b).plan_rps - st(a).plan_rps || a.localeCompare(b))
     if (ord === 'rank')
       keys.sort((a, b) =>
         mode
@@ -387,15 +434,33 @@ function weeklyScreens(ui, s) {
   }
   function results() {
     const keys = listed()
+    // A direct lookup never enters the candidate array, sort order or bulk export.
+    const symbol = keyword && Object.keys(s.stocks).find(k =>
+      k === keyword.toUpperCase() || code(k) === keyword || st(k).name === keyword)
+    if (!symbol) return rowsFor(keys)
+    const outside = !keys.includes(symbol)
+    const route = ids(symbol).map(i => routes[i])
+    if (weeklyAlert(s, st(symbol))) route.push(routes[5])
+    const status = route.join(' · ') || (st(symbol).plan_trend ? '自设突破' : '未在已加载名单中')
+    return '<div class="wd-lookup row wrap"><div>' + name(symbol) + '　' + esc(status) +
+      (outside ? topics(symbol) : '') + '</div><div class="flex wrap">' +
+      (outside ? btn('stk:'+symbol,'看本周证据','stock','link') : '') +
+      btn('past:'+symbol,'查往期趋势','history','link') + '</div></div>' + rowsFor(keys)
+  }
+  function rowsFor(keys) {
+    if (warning && !weeks) return '<div class="hint amber">预警数据暂不可用，请重新扫描。</div>'
+    if (warning && !alerts.length) return '<div class="empty">本周没有符合条件的启动预警。</div>'
     if (!keys.length && mode === 3 && !s.leadReady) return notice('本周无交集候选')
     if (!keys.length)
       return '<div class="empty">当前条件下暂无候选。' + btn('reset', '清空筛选', '', 'link') + '</div>'
     const pg = pager(keys.length)
+    if (warning)
+      return alertTable(weeks, keys.slice(page * 10, page * 10 + 10), st, titleCell, mini, star) + pg
     return (
       table(
         [
-          '标的 / 行业',
-          mode ? '路线排名' : '来源',
+          '标的 / 行业 / 概念',
+          personal ? s.settings.trend_weeks + ' 周 RPS' : mode ? '路线排名' : '来源',
           '近 18 周',
           '周收盘',
           '周涨幅',
@@ -410,9 +475,9 @@ function weeklyScreens(ui, s) {
           .slice(page * 10, page * 10 + 10)
           .map((k) => {
             let r = st(k),
-              flag = s.top.includes(k)
+              flag = personal ? tag('自设突破','teal') : s.top.includes(k)
                 ? tag('研究重点', 'teal')
-                : r.r13 > 0.5
+                : overLimit(r)
                   ? tag('涨幅过高', 'amber')
                   : r.twice || r.danger || r.risk
                     ? tag('复核风险', 'amber')
@@ -427,7 +492,7 @@ function weeklyScreens(ui, s) {
               '">' +
               titleCell(k) +
               '<td class="left">' +
-              (mode
+              (personal ? num(r.plan_rps,1) : mode
                 ? '<b class="' + inks[mode] + '"># ' + [null, rs, rev, ld][mode](k) + '</b>'
                 : rts(k, true)) +
               '</td><td><span class="tiny">' +
@@ -457,7 +522,7 @@ function weeklyScreens(ui, s) {
               '</td><td>' +
               flag +
               '</td><td>' +
-              btn('watch:' + k, '', 'star', watches.has(k) ? 'teal' : 'quiet', '加入或移出研究清单') +
+              star(k) +
               '</td></tr>'
             )
           })
@@ -467,8 +532,24 @@ function weeklyScreens(ui, s) {
     )
   }
   function find() {
-    let captions = [
-      '合并同一标的，保留全部信号来源。未入重点的股票也能按名称、代码或行业检索。',
+    const filters = warning
+      ? [['fresh', '四周内新出现']]
+      : [...(mode === 3 ? [] : [['fresh', '首次出现']]), ['risk', '有风险']]
+    if (custom) filters.push(['personal', '自设 ' + s.settings.trend_weeks + ' 周突破'])
+    const sorting = warning
+      ? [
+          ['rank', weeks ? '按 ' + weeks + ' 周 RPS' : '按短期 RPS'],
+          ['vol', '按周量比']
+        ]
+      : [
+          ['rank', personal ? '按自设强度' : mode ? '按路线排名' : '原名单顺序'],
+          ['r13', '按 13 周涨幅'],
+          ['vol', '按周量比'],
+          ['strong_weeks', '按强势周数'],
+          ['cap', '趋势市值排名']
+        ]
+    const captions = [
+      '合并趋势、收复和背离三池，保留全部信号来源。启动预警单独展示。',
       '按强势周数排序，同分比较市值。行业去重和四周提醒间隔只影响研究重点。',
       '连续 12 周收在 24 周线下，本周放量收复。独立入池，单只触发也可见。',
       '价格低点未抬高、相对中证全指的强度低点抬高，同时行业轮动改善。仅作提前观察。',
@@ -485,43 +566,37 @@ function weeklyScreens(ui, s) {
         pool(1).length,
         pool(2).length,
         s.leadReady ? pool(3).length : '—',
-        s.report ? s.sec.length : '—'
+        s.report ? s.sec.length : '—',
+        weeks ? alerts.length : '—'
       ]) +
-      '<div class="flex secondary md gap mb">' +
-      ic('help') +
-      captions[mode] +
-      '</div>' +
-      (mode === 4
-        ? sector()
-        : '<div class="panel found"><div class="row control wrap">' +
-          search(keyword) +
-          options(
-            [
-              ['all', '全部'],
-              ...(mode === 3 ? [] : [['fresh', '首次出现']]),
-              ['risk', '有风险'],
-              ['watch', '已关注']
-            ],
-            'filter',
-            filter
-          ) +
-          '<select class="select" id="sort">' +
-          [
-            ['rank', mode ? '按路线排名' : '原名单顺序'],
-            ['r13', '按 13 周涨幅'],
-            ['vol', '按周量比'],
-            ['strong_weeks', '按强势周数'],
-            ['cap', '趋势市值排名']
-          ]
-            .map(
-              ([v, n]) => '<option value="' + v + '" ' + (ord === v ? 'selected' : '') + '>' + n + '</option>'
-            )
-            .join('') +
-          '</select></div>' +
-          strategy() +
-          '<div id="results">' +
-          results() +
-          '</div></div>')
+      (warning
+        ? weeks
+          ? alertIntro(weeks)
+          : ''
+        : '<div class="flex secondary md gap mb">' + ic('help') + (personal ? '按个人强度窗口筛选。原有排名、首次入选和强势周数沿用正式名单。' : captions[mode]) + '</div>') +
+      (warning && !weeks
+        ? results()
+        : mode === 4
+          ? sector()
+          : '<div class="panel found"><div class="row control wrap">' +
+            search(keyword, '名称、代码、行业或概念') +
+            options([['all', '全部'], ...filters, ['watch', '已关注']], 'filter', filter) +
+            '<div class="flex">' +
+            (warning ? alertIndustry(ui, alerts, st) : '') +
+            '<select class="select" id="sort" aria-label="排列顺序">' +
+            sorting
+              .map(
+                ([v, n]) =>
+                  '<option value="' + v + '" ' + (ord === v ? 'selected' : '') + '>' + n + '</option>'
+              )
+              .join('') +
+            '</select></div></div>' +
+            '<div class="wd-source">' + (s.conceptDay ? '东财概念 · ' + esc(s.conceptDay) + ' 快照' : '当时无可用概念快照') +
+            '　输入全名或完整代码可跨名单查个股</div>' +
+            strategy() +
+            '<div id="results">' +
+            results() +
+            '</div></div>')
     )
   }
   function sector() {
@@ -609,7 +684,7 @@ function weeklyScreens(ui, s) {
       ]
     return [
       '本周结构',
-      '周收 ' + num(r.close) + '，' + (r.close < r.m10 ? '低于' : '高于') + '十周线 ' + num(r.m10) + '。',
+      '周收 ' + num(r.close) + '，十周线 ' + num(r.m10) + '。',
       '距三十周线 ' + pct(ratio(r.close, r.m30)) + '。'
     ]
   }
@@ -617,6 +692,7 @@ function weeklyScreens(ui, s) {
     const k = stock,
       r = st(k),
       a = r.lead,
+      alert = weeklyAlert(s, r),
       revOnly = (!!rev(k) || (view === 1 && mode === 4 && s.sec[sec]?.route === 'reclaim')) && !a,
       line = revOnly ? 24 : 30,
       first = revOnly ? r.first_reversal : r.first_trend,
@@ -648,9 +724,58 @@ function weeklyScreens(ui, s) {
         kv('相对强度低点', ret(a.rs_change, 2)) +
         '</div>'
       : ''
+    function notes() {
+      if (alert) return alertEvidence(weeks, r, facts) + (a ? facts('同时出现背离与轮动', early, 'lead') : '')
+      return (
+        (custom && r.plan_trend ? facts('自设突破', s.settings.trend_weeks + ' 周 RPS ' + num(r.plan_rps,1) + '，仓位另按账户复核。', 'trend') : '') +
+        facts(b[0], b[1] + '<div class="mt6">' + b[2] + '</div>' + early, 'stock') +
+        facts(
+          '名单位置',
+          ids(k)
+            .map((i) => kv(routes[i], '第 ' + [null, rs, rev, ld][i](k) + ' / ' + pool(i).length + ' 只'))
+            .join('') +
+            (a
+              ? kv('该路线首次入选', '暂无历史')
+              : first
+                ? kv('本路线首次入选', esc(first))
+                : tr
+                  ? kv('最近入选八只', tr.day)
+                  : '') +
+            '<div class="mt6">' +
+            esc(why) +
+            '</div>',
+          'list',
+          'blue'
+        ) +
+        facts(
+          '风险与许可',
+          '<b>' +
+            m[0] +
+            ' · ' +
+            m[1] +
+            '</b><div class="mt6">' +
+            (rs(k) && overLimit(r)
+              ? '近 13 周涨幅超过个人上限 ' + pct(maxGain, 0, false) + '，跳过趋势开仓复核。'
+              : r.twice
+                ? '连续两周收在十周线下，优先复核持仓。'
+                : r.danger || r.risk
+                  ? '有转弱信号，注意回落风险。'
+                  : a
+                    ? '背离可持续多周，尚无突破确认。'
+                    : revOnly
+                      ? '收复均线后仍可能回落，需等待后续验证。'
+                      : '仍需核对持仓空位、回撤和成交额。') +
+            '</div>' +
+            (r.adv20 ? kv('近 20 日日均成交额的 1%', num(r.adv20 / 1e6, 1) + ' 万元') : ''),
+          'shield',
+          'amber'
+        ) +
+        facts('下周复核', test, 'date')
+      )
+    }
     return (
       '<div class="row intro wrap"><div class="flex">' +
-      btn('back', '返回' + nav[view], 'back') +
+      btn('back', '返回' + (warning ? routes[5] : nav[view]), 'back') +
       '<span class="rule"></span>' +
       btn('switch:-1', '', 'prev', 'btn square', '上一只') +
       btn('switch:1', '', 'next', 'btn square', '下一只') +
@@ -660,9 +785,9 @@ function weeklyScreens(ui, s) {
       source.length +
       '</span></div><div class="flex wrap">' +
       (canPreview ? btn('quote', '完整行情', 'stock') : '') +
-      btn('watch:' + k, watches.has(k) ? '已加入研究' : '加入研究', watches.has(k) ? 'check' : 'star') +
-      btn('export', '交给金融 Agent', 'agent') +
-      btn('edit:' + k, '记录判断', 'edit', 'btn primary') +
+      btn('watch:' + k, watches.has(k) ? '已星标' : '加入星标', watches.has(k) ? 'check' : 'star') +
+      btn('export', '交给金融 Agent', 'agent', alert ? 'btn primary' : 'btn') +
+      (alert ? '' : btn('edit:' + k, '记录判断', 'edit', 'btn primary')) +
       '</div></div>' +
       '<div class="grid details"><div><section class="panel"><div class="row cap cut wrap"><div class="flex wrap"><h2 class="pageTitle">' +
       esc(r.name) +
@@ -671,12 +796,13 @@ function weeklyScreens(ui, s) {
       '　' +
       esc(r.l3_name) +
       '</div>' +
+      (alert ? tag(routes[5], inks[5]) : '') +
       rts(k) +
       '</div><div class="flex"><b class="big">' +
       num(r.close) +
       '</b>' +
       ret(diff(k), 2) +
-      '</div></div><div class="row cap wrap"><div class="legend flex"><span class="amber">MA10　' +
+      '</div></div>' + topics(k,true) + '<div class="row cap wrap"><div class="legend flex"><span class="amber">MA10　' +
       num(r.m10) +
       '</span><span class="blue">MA' +
       line +
@@ -693,60 +819,31 @@ function weeklyScreens(ui, s) {
       ) +
       '</div><div class="chartwrap">' +
       '<slot name="native-chart"></slot></div></section><section class="panel grid g4 deskStats pad gap">' +
-      [
-        ['13 周涨幅', ret(r.r13)],
-        ['周量比', num(r.vol) + '×'],
-        ['距十周线', pct(ratio(r.close, r.m10))],
-        ['距前四周高点', pct(ratio(r.close, r.h4))]
-      ]
+      (alert
+        ? [
+            [weeks + ' 周涨幅', ret(r.alert_return)],
+            [weeks + ' 周 RPS', num(r.alert_rps, 1)],
+            ['周量比', num(r.vol) + '×'],
+            ['13 周涨幅', ret(r.r13)]
+          ]
+        : [
+            ['13 周涨幅', ret(r.r13)],
+            ['周量比', num(r.vol) + '×'],
+            ['距十周线', pct(ratio(r.close, r.m10))],
+            ['距前四周高点', pct(ratio(r.close, r.h4))]
+          ]
+      )
         .map(([l, v]) => '<div><small>' + l + '</small><h2 class="mt6">' + v + '</h2></div>')
         .join('') +
       '</section></div>' +
       '<section class="panel">' +
       block('本周证据', tag(day), 'cut') +
-      facts(b[0], b[1] + '<div class="mt6">' + b[2] + '</div>' + early, 'stock') +
-      facts(
-        '名单位置',
-        ids(k)
-          .map((i) => kv(routes[i], '第 ' + [null, rs, rev, ld][i](k) + ' / ' + pool(i).length + ' 只'))
-          .join('') +
-          (a
-            ? kv('该路线首次入选', '暂无历史')
-            : first
-              ? kv('本路线首次入选', esc(first))
-              : tr
-                ? kv('最近入选八只', tr.day)
-                : '') +
-          '<div class="mt6">' +
-          esc(why) +
-          '</div>',
-        'list',
-        'blue'
-      ) +
-      facts(
-        '风险与许可',
-        '<b>' +
-          m[0] +
-          ' · ' +
-          m[1] +
-          '</b><div class="mt6">' +
-          (rs(k) && r.r13 > 0.5
-            ? '近 13 周涨幅超过 50%，跳过趋势开仓复核。'
-            : r.twice
-              ? '连续两周收在十周线下，优先复核持仓。'
-              : r.danger || r.risk
-                ? '有转弱信号，注意回落风险。'
-                : a
-                  ? '背离可持续多周，尚无突破确认。'
-                  : revOnly
-                    ? '收复均线后仍可能回落，需等待后续验证。'
-                    : '仍需核对持仓空位、回撤和成交额。') +
-          '</div>' +
-          (r.adv20 ? kv('近 20 日日均成交额的 1%', num(r.adv20 / 1e6, 1) + ' 万元') : ''),
-        'shield',
-        'amber'
-      ) +
-      facts('下周复核', test, 'date') +
+      notes() + '<div class="insight">' + btn('past:'+k,'查往期趋势','history','link') + '</div>' +
+      '<div class="insight">' +
+      (watches.has(k)
+        ? link('v:2', '查看买卖与仓位建议')
+        : '加入星标后，在「持仓与决策」查看买卖与仓位建议。') +
+      '</div>' +
       '</section></div>' +
       evidence(k)
     )

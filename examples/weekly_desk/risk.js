@@ -37,11 +37,12 @@ function riskWindow(history, start) {
   const warm=anchor<26 || missing.some(d=>d>=(bars[anchor-26]?.day||prior))
   return {weak,confirmation,hot,setup,hit,warm,trend,cycle}
 }
-function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf}) {
+function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf,peakDrop=.2}) {
   let closed=false
   el.innerHTML='<small role="status">正在核对收盘路径…</small>'
   async function load(){
-    const path='risk?symbol='+encodeURIComponent(symbol)+(asOf?'&as_of='+encodeURIComponent(asOf):'')
+    const path='risk?symbol='+encodeURIComponent(symbol)+(asOf?'&as_of='+encodeURIComponent(asOf):'')+
+      (peakDrop===.2?'':'&peak_drop='+encodeURIComponent(peakDrop))
     const h=await ctx.api.extensionRequest('research.weekly-desk',path,{timeoutMs:60000})
     if(closed)return
     if(h.symbol!==symbol||(weekDay&&h.week!==weekDay)||!h.sessions.length||(asOf&&h.last>asOf)){
@@ -58,7 +59,7 @@ function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf}) {
       <small>周线截至 ${esc(h.week)} · 日收截至 ${esc(h.last)} · 前复权，含起点前一交易日的周末加速信号</small>
       <div data-risk-body role="status"></div>
       ${phase?'<h3 style="margin-top:12px">最新完整周 · 公开形态</h3>'+phaseSummary(phase)+phaseDetail(phase):''}
-      <details><summary>触发规则与限制</summary><small>加速要求周收创前 26 周新高，26 周涨幅至少 30%，4 周至少 25%，且复合周涨速高于此前 8 周。首次加速开启观察，之后创日收新高就上调峰值。日收回撤达到 20% 时提示复核，同日确认破位时以周线为先。“破位后收复 · 观察”要求此前 13 周出现过连续两周低于十周线的确认，现收于十周线和上行的三十周线上，并超过前四周最高周收。公开形态不代表本人已卖出或回补。</small></details>
+      <details><summary>触发规则与限制</summary><small>加速要求周收创前 26 周新高，26 周涨幅至少 30%，4 周至少 25%，且复合周涨速高于此前 8 周。首次加速开启观察，之后创日收新高就上调峰值。日收回撤达到 ${Math.round(peakDrop*100)}% 时提示复核，同日确认破位时以周线为先。“破位后收复 · 观察”要求此前 13 周出现过连续两周低于十周线的确认，现收于十周线和上行的三十周线上，并超过前四周最高周收。公开形态不代表本人已卖出或回补。</small></details>
       </div>`
     const input=el.querySelector('[data-risk-date]')
     const body=el.querySelector('[data-risk-body]')
@@ -84,7 +85,7 @@ function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf}) {
         ${point('首次周收破十周线',weak?.day,weak?'周收 '+money(weak.close)+' / 线 '+money(weak.ma10):'观察期内')}
         ${point('首次连续两周线下',confirmation?.day,confirmation?'周收 '+money(confirmation.close)+' / 线 '+money(confirmation.ma10):'按每周各自均线')}
         ${point('首次加速',hot?.day,hot?(prior?'开启回撤观察':'在首次连续破位后'):'未确认加速')}
-        ${point('先于连续破位的回撤提醒',hit?g.trigger:null,'按日收盘回撤 20%')}
+        ${point('先于连续破位的回撤提醒',hit?g.trigger:null,'按日收盘回撤 '+Math.round(peakDrop*100)+'%')}
         </div>
         ${g?`<small>假设继续持有，首次加速以来最高日收 ${money(g.peak)}（${esc(g.high)}），最新 ${money(h.price)}，距高点 ${g.drawdown==null?'—':pct(g.drawdown)}。</small>`:''}
         ${setup?`<p><span class="tag soft">破位后收复 · 观察</span>　${esc(setup.day)} 首次满足。仅记录公开形态，仍需复核此前的破位。</p>`:''}`

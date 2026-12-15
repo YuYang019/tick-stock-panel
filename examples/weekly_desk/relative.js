@@ -80,7 +80,7 @@ function mountWeeklyChart(el,ctx,options){
   panel.setAttribute('role','status')
   el.replaceChildren(target,panel)
   const marked=swingValidDay(entry?.day)&&entry.day<=day
-  const marker=marked?{date:entry.day,label:entry.label==='触发'?'触发':'入选'}:undefined
+  const marker=marked?{date:entry.day,label:['触发','预警'].includes(entry.label)?entry.label:'入选'}:undefined
   const native={
     mode:'detail',symbol,asOf:day,period:'weekly',visibleBars:period===26?26:52,
     expectedClose:stock?.close,level:marked?entry.h4:undefined,marker

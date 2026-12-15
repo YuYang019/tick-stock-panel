@@ -34,7 +34,7 @@ function holdingWeek(q) {
 
 // Account-level review only. Market data never supplies a personal high-water
 // mark, and a favourable market cannot clear a drawdown lock.
-function holdingBudget({day,swing,count,cap,assets,peak,cash,verified,locked,problem}) {
+function holdingBudget({day,swing,count,cap,assets,peak,cash,verified,locked,problem,rules}) {
   const positive=x=>Number.isFinite(x)&&x>0
   const market=swing?.market
   const names={up:'强市',dry:'缩量下跌',down:'下跌',transition:'过渡',side:'震荡'}
@@ -45,37 +45,41 @@ function holdingBudget({day,swing,count,cap,assets,peak,cash,verified,locked,pro
     && Number.isFinite(market.return4)
   const state=known?market.state:'missing'
   const marketLabel=known?names[state]:'同周大盘数据不足'
-  const limit=cap===3?3:2
+  const limit=rules?.slots??(cap===3?3:2)
   const free=Math.max(0,limit-count)
-  const target=positive(assets)?assets*.2:NaN
+  const target=positive(assets)?assets*(rules?.entry??.2):NaN
   const drawdown=verified===true && positive(assets) && positive(peak) && peak>=assets ? 1-assets/peak : NaN
-  const lock=locked===true || drawdown>=.4-1e-12
+  const pause=rules?.pause??.3,stop=rules?.lock??.4
+  const lock=locked===true || drawdown>=stop-1e-12
   const reasons=[]
-  if (lock) reasons.push('已触及 40% 回撤线，本页持续锁定')
-  else if (drawdown>=.3-1e-12) reasons.push('回撤达到 30%，暂停新增并复核')
+  if (lock) reasons.push('已触及回撤线，本页持续锁定')
+  else if (drawdown>=pause-1e-12) reasons.push('回撤达到 '+Math.round(100*pause)+'%，暂停新增并复核')
   if (swing?.ready!==true || swing.day!==day) reasons.push('同周候选名单待核对')
   if (problem) reasons.push(problem)
   if (!positive(assets) || !positive(peak)) reasons.push('缺少含现金总资产或历史净值高点')
   else if (peak<assets) reasons.push('历史高点不能低于当前总资产')
   else if (verified!==true) reasons.push('请先核对同一账户的净值口径')
   if (!free) reasons.push(count>limit?'已超过持仓上限':'没有持仓空位')
-  if (state==='transition') {
+  const transitional=state==='transition'||state==='dry'&&rules?.blockDry===false
+  if (transitional) {
     if (count) reasons.push('过渡期仅跟踪空仓试验')
     else if (!Array.isArray(swing.reversal) || !swing.reversal.some(s=>typeof s==='string' && /^\d{6}\.(SH|SZ|BJ)$/.test(s))) {
       reasons.push('未确认符合条件的放量收复信号')
     }
   } else if (state!=='up') reasons.push('仅观察，继续复核已有持仓')
   if (!Number.isFinite(cash)||cash<0) reasons.push('现金与持仓待核对')
-  else if (cash+1e-8<target*(state==='transition' ? .5 : 1)) reasons.push('现金低于单股目标金额')
-  const trial=!reasons.length && state==='transition'
+  else if (!rules&&cash+1e-8<target*(transitional ? .5 : 1)) reasons.push('现金低于单股目标金额')
+  const trial=!reasons.length && transitional
   const review=!reasons.length && state==='up'
-  return {marketLabel,limit,free,target,drawdown,lock,reasons,trial,review}
+  return {state,marketLabel,limit,free,target,drawdown,lock,reasons,trial,review}
 }
 
 // One account at a time. Never persist holdings or send orders from this view.
 function mountHoldings(el, ctx, tools) {
   const demo = !!(ctx.demo || tools.demo)
   const locks=tools.holdingLocks || new Set()
+  const {rules,session={}}=tools
+  let releaseTrades
   el.innerHTML = `
     <style>
       .wd-book {
@@ -177,6 +181,8 @@ function mountHoldings(el, ctx, tools) {
       }
     </style>
     <section class="wd-book">
+      <details data-account open>
+      <summary>账户详情 · <span data-account-name>先核对总资产与历史净值高点</span></summary>
       <div class="wb-head">
         <div class="wb-flex"><label>来源 <select data-book><option value="">持仓提醒 · 登记批次</option></select></label>
           <button data-reload>刷新</button>${demo ? '<span class="tag hot">虚构持仓示例</span>' : '<a href="/lots">持仓提醒 ↗</a><a href="/paper">模拟盘 ↗</a>'}
@@ -185,7 +191,10 @@ function mountHoldings(el, ctx, tools) {
       </div>
       <small role="status" data-status></small>
       <div data-budget></div>
-      <div data-review></div>
+      </details>
+      <div data-trades></div>
+      <details data-evidence open><summary>持仓明细、退出复核与压力测试 · 标准周线口径</summary>
+      <div data-review></div></details>
     </section>`
   const $ = selector => el.querySelector(selector)
   const book = $('[data-book]')
@@ -220,13 +229,15 @@ function mountHoldings(el, ctx, tools) {
     panel.hidden=false
     button.setAttribute('aria-expanded','true')
     try {
-      active.dispose=mountRiskReview(panel,ctx,{symbol,name,buyDate,weekDay})
+      active.dispose=mountRiskReview(panel,ctx,{symbol,name,buyDate,weekDay,...(rules?{peakDrop:rules.peakDrop}:{})})
     } catch {
       panel.textContent='退出复核暂不可用。请核对扩展版本，或收起后重试。'
     }
   }
 
   function showBudget(snapshot,payload,paper,rows,incomplete) {
+    const entryPct=Math.round(100*(rules?.entry??.2))
+    const pause=Math.round(100*(rules?.pause??.3)),stop=Math.round(100*(rules?.lock??.4))
     const key=paper?'paper:'+book.value:'lots'
     const invested=sum(rows)
     const day=esc(snapshot.day||'日期待核')
@@ -238,12 +249,12 @@ function mountHoldings(el, ctx, tools) {
       && Math.abs(payload.total-payload.cash-invested)<=.01*(rows.length+1)
       && rows.every(r=>positive(r.quote?.raw_close) && Math.abs(r.qty*r.quote.raw_close-r.value)<=.011))
     const problem=!paperMatch?'模拟盘状态、现金或同周收盘估值未核实':
-      incomplete||rows.some(r=>!r.complete || !positive(r.value))?'持仓日期、价格或周线依据不全':''
+      incomplete||rows.some(r=>!r.complete || !positive(r.value) || !Number.isSafeInteger(r.qty))?'持仓日期、价格或周线依据不全':''
     const entry='type="text" inputmode="decimal" autocomplete="off" placeholder="待核对"'
     budget.innerHTML=`<section class="wd-budget">
       <div class="wb-panel">
         <div class="wb-head"><div class="wb-flex"><h3>账户概况</h3><small>周线截至 ${day}</small></div>
-          <label>持仓上限 <select data-budget-limit><option value="2">2 只</option><option value="3">3 只</option></select></label>
+          ${rules?'<small>持仓上限 '+rules.slots+' 只 · 可在交易规则修改</small>':'<label>持仓上限 <select data-budget-limit><option value="2">2 只</option><option value="3">3 只</option></select></label>'}
         </div>
         <div class="wb-flex">
           ${paper?'':'<label>含现金总资产 / 元 <input data-budget-assets '+entry+'></label>'}
@@ -253,17 +264,21 @@ function mountHoldings(el, ctx, tools) {
         <div data-budget-status role="status"></div>
         <details>
           <summary>仓位与净值口径</summary>
-          <small>回撤 30% 暂停新增，40% 锁定本账户至离开观察台。该提示无法保证实际亏损上限。切换来源或刷新后需重新核对，输入仅留在本页。</small>
-          <small>20% 是总资产中的单股参考目标，实际仓位可随价格漂移。个股还需核对涨幅、可用现金和近 20 日均成交额的 1% 上限。仅复盘，不自动调仓。</small>
+          <small>回撤 ${pause}% 暂停新增，${stop}% 锁定本账户至离开观察台。该提示无法保证实际亏损上限。切换来源或刷新后需重新核对，输入仅留在本页。</small>
+          <small>${entryPct}% 是总资产中的首次建仓参考目标，实际仓位可随价格漂移。个股还需核对涨幅、可用现金和近 20 日均成交额的 1% 上限。仅复盘，不自动调仓。</small>
         </details>
       </div>
     </section>`
     const limit=$('[data-budget-limit]'),peak=$('[data-budget-peak]'),verified=$('[data-budget-verified]')
     const nav=paper?null:$('[data-budget-assets]')
-    limit.value='2'
-    peak.value=''
-    verified.checked=false
-    if (nav) nav.value=''
+    const fingerprint=JSON.stringify([key,snapshot.day,snapshot.swing?.source_id,payload.cash,payload.total,problem,
+      rows.map(r=>[r.symbol,r.buyDate,r.qty,r.cost,r.value])])
+    const saved=session.account?.fingerprint===fingerprint?session.account:null
+    const cycles=saved?.cycles||new Set()
+    if(limit)limit.value='2'
+    peak.value=saved?.peak||''
+    verified.checked=saved?.verified||false
+    if (nav) nav.value=saved?.nav||''
     const read=input=>{
       const value=input.value.trim()
       return /^\d+(?:\.\d{1,2})?$/.test(value)&&Number(value)<=Number.MAX_SAFE_INTEGER/100 ? Number(value) : NaN
@@ -271,13 +286,33 @@ function mountHoldings(el, ctx, tools) {
     function update() {
       const assets=paper?payload.total:read(nav)
       const cash=paper?payload.cash:incomplete?NaN:Math.round((assets-invested)*100)/100
-      const b=holdingBudget({
-        day:snapshot.day,swing:snapshot.swing,count:rows.length,cap:Number(limit.value),
-        assets,peak:read(peak),cash,verified:verified.checked && paperMatch,locked:locks.has(key),problem
-      })
+      const inputs={day:snapshot.day,swing:snapshot.swing,count:rows.length,cap:Number(limit?.value),
+        assets,peak:read(peak),cash,verified:verified.checked && paperMatch,locked:locks.has(key),rules,
+        problem:tools.current&&!tools.current()?'已跨周，请重新扫描':problem}
+      const plan=rules&&wdAdvice({...inputs,rows,cycles,data:tools.data,watch:tools.watch})
+      const b=plan?plan.budget:holdingBudget(inputs)
+      if(plan){
+        session.account={fingerprint,id:book.value,peak:peak.value,nav:nav?.value,verified:verified.checked,cycles}
+        releaseTrades?.()
+        releaseTrades=null
+        const view=$('[data-trades]')
+        view.replaceChildren()
+        const confirmed=plan.ready&&tools.data.planReady
+        $('[data-evidence]').open=!confirmed
+        $('[data-evidence]').hidden=!rows.length&&!incomplete
+        $('[data-account]').open=!confirmed
+        $('[data-account-name]').textContent=(paper?book.selectedOptions[0].textContent:'登记批次')+
+          (confirmed?' · 已核对 · 净值回撤 '+share(b.drawdown):' · 请核对全部持仓与净值')
+        if(confirmed)releaseTrades=wdTradePanel(view,plan,tools,symbol=>{
+          if(cycles.has(symbol))cycles.delete(symbol)
+          else cycles.add(symbol)
+          session.selected=symbol
+          update()
+        })
+      }
       if (b.lock) locks.add(key)
-      const title=b.lock?'风险锁定':b.review?'仅复核趋势候选':b.trial?'空仓过渡 · 仅模拟观察':'暂停新增'
-      const detail=b.trial?'放量收复仅模拟 1 只，10% 参考金额 '+amount(b.target/2)+' 元。':
+      const title=b.lock?'风险锁定':plan?(plan.blocked?'暂停新增':'账户核对完成'):b.review?'仅复核趋势候选':b.trial?'空仓过渡 · 仅模拟观察':'暂停新增'
+      const detail=plan?(inputs.problem||plan.blocked||'每只股票的买卖条件见下方建议。'):b.trial?'放量收复仅模拟 1 只，'+Math.round(100*(rules?.trial??.1))+'% 参考金额 '+amount(assets*(rules?.trial??.1))+' 元。':
         b.review?'账户与大盘条件已核对，仍需单独检查个股。':b.reasons.join(' · ')
       // Do not round a value just below a threshold onto that threshold.
       const loss=Number.isFinite(b.drawdown)?(Math.floor(b.drawdown*1e4+1e-8)/100).toFixed(2)+'%':'—'
@@ -285,11 +320,11 @@ function mountHoldings(el, ctx, tools) {
       currentAssets=usable?assets:NaN
       showWeights()
       const drift=usable?rows.map(r=>{
-        const w=r.value/assets,delta=Math.round((w-.2)*1000)/10
+        const w=r.value/assets,delta=Math.round((w-entryPct/100)*1000)/10
         return '<span>'+esc(r.name)+' '+share(w)+'（'+(delta>0?'+':'')+delta.toFixed(1)+' 个百分点）</span>'
       }).join(''):''
-      const warning=b.reasons.length>0
-      const width=Number.isFinite(b.drawdown)?Math.min(100,b.drawdown*200):0
+      const warning=plan?!!plan.blocked:b.reasons.length>0
+      const width=Number.isFinite(b.drawdown)?Math.min(100,b.drawdown*100):0
       $('[data-budget-status]').innerHTML=`
         <div class="wb-group wb-hint ${warning?'wb-alert':''}">
           <b>${title}　·　中证全指${b.marketLabel}</b>　${detail}
@@ -305,12 +340,12 @@ function mountHoldings(el, ctx, tools) {
             <div class="wb-key">距净值高点回撤　<b>${loss}</b><small>净值高点 ${amount(read(peak))} 元</small></div>
             <div class="wb-gauge" aria-hidden="true">
               ${Number.isFinite(b.drawdown)?'<i style="width:'+width+'%"></i>':''}
-              <span style="left:60%"><small>30% 暂停新增</small></span>
-              <span style="left:80%"><small>40% 锁定</small></span>
+              <span style="left:${pause}%"></span><span style="left:${stop}%"></span>
+              <small style="transform:none;left:0">回撤 ${pause}% 暂停新增 · ${stop}% 锁定</small>
             </div>
           </div>
           <div class="wb-hint">
-            常规单股参考目标　<b>${amount(b.target)} 元</b>（总资产的 20%）
+            常规单股参考目标　<b>${amount(b.target)} 元</b>（总资产的 ${entryPct}%）
             ${drift?'<details><summary>各股占比与目标偏差</summary><div class="wb-flex">'+drift+'</div></details>':''}
           </div>
         </div>`
@@ -318,7 +353,8 @@ function mountHoldings(el, ctx, tools) {
     const edited=()=>{verified.checked=false;update()}
     if (nav) nav.oninput=edited
     peak.oninput=edited
-    limit.onchange=verified.onchange=update
+    if(limit)limit.onchange=update
+    verified.onchange=update
     update()
   }
 
@@ -537,6 +573,14 @@ function mountHoldings(el, ctx, tools) {
   }
 
   function clearAccount() {
+    releaseTrades?.()
+    releaseTrades=null
+    if(rules){
+      $('[data-trades]').replaceChildren()
+      $('[data-account]').open=true
+      $('[data-account-name]').textContent='待核对'
+      $('[data-evidence]').hidden=true
+    }
     currentAssets=NaN
     showWeights=()=>{}
     releaseCharts?.()
@@ -571,8 +615,8 @@ function mountHoldings(el, ctx, tools) {
       status.textContent='无法读取所选持仓或周线，请核对账户权限、行情和行业归档，或切换来源。'
     }
   }
-  async function refresh() {
-    const id=book.value
+  async function refresh(restore=false) {
+    const id=restore&&session.account?session.account.id:book.value
     const ticket=++generation
     book.disabled=true
     clearAccount()
@@ -594,8 +638,8 @@ function mountHoldings(el, ctx, tools) {
     await load()
     if (!disposed && generation===ticket+1 && !accounts) status.textContent+=' 模拟盘账户列表不可用。'
   }
-  $('[data-reload]').onclick=refresh
-  book.onchange=load
-  refresh()
+  $('[data-reload]').onclick=()=>{session.account=null;return refresh()}
+  book.onchange=()=>{session.account=null;return load()}
+  refresh(true)
   return ()=>{disposed=true; generation++;clearAccount();el.replaceChildren()}
 }
