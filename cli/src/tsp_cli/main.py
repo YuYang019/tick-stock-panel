@@ -65,6 +65,9 @@ def _parser():
         for field in fields:
             if field == 'group_by':
                 parser.add_argument('--group-by', required=True, choices=GROUPS)
+            elif field == 'compact':
+                parser.add_argument('--compact', action='store_const', const='true',
+                                    help='Omit long series and rule evidence lists.')
             elif field == 'closed':
                 parser.add_argument('--closed', nargs='?', const='true', choices=('true', 'false'),
                                     help='Only closed (true) or only open (false) cycles.')
@@ -80,12 +83,20 @@ def _parser():
     subcommands = {}
     add('catalog list', '/catalog')
     add('schema show', '/schema/{dataset}').add_argument('dataset', type=_dataset)
-    add('snapshot create', '/snapshots', fields=('start', 'end', 'account_id'), post=True)
+    filters = ('start', 'end', 'account_id', 'symbol', 'market', 'status', 'outcome')
+    scope = (*filters, 'snapshot_id')
+    add('snapshot create', '/snapshots', fields=filters, post=True)
     add('snapshot list', '/snapshots', paginate=True)
     add('snapshot show', '/snapshots/{snapshot_id}').add_argument('snapshot_id', type=_snapshot_id)
-    add('ledger summary', '/ledger/summary', fields=('group_by', 'snapshot_id'))
-    add('ledger cycles', '/ledger/cycles', fields=('closed', 'snapshot_id'), paginate=True)
-    add('ledger fills', '/ledger/fills', fields=('closed', 'snapshot_id'), paginate=True)
+    add('ledger summary', '/ledger/summary', fields=('group_by', *scope))
+    add('ledger performance', '/ledger/performance', fields=('compact', *scope))
+    add('ledger behaviors', '/ledger/behaviors', fields=('compact', *scope))
+    add('ledger equity', '/ledger/equity', fields=('account_id', 'start', 'end', 'snapshot_id'), paginate=True)
+    add('ledger strategy-matches', '/ledger/strategy-matches', fields=('strategy_id', 'compact', *scope))
+    add('ledger features', '/ledger/features', fields=('closed', 'cycle_id', *scope), paginate=True)
+    add('ledger cycles', '/ledger/cycles', fields=('closed', 'cycle_id', *scope), paginate=True)
+    add('ledger fills', '/ledger/fills', fields=('closed', 'cycle_id', *scope), paginate=True)
+    add('ledger executions', '/ledger/executions', fields=('closed', 'cycle_id', *filters), paginate=True)
     add('market align', '/market/align', fields=('snapshot_id',), paginate=True)
     add('quality gaps', '/quality/gaps', fields=('snapshot_id', 'dataset'), paginate=True)
     add('instruments', '/instruments', fields=('symbol', 'asset_type', 'snapshot_id'), paginate=True)

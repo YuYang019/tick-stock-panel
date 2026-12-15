@@ -5,10 +5,10 @@ from decimal import Decimal
 
 from app.services.trade_review_import import digest
 from app.services.trade_review_store import LedgerNotFoundError
-from app.services.trade_review_summary import cash_totals, summarize
+from app.services.trade_review_summary import cash_totals, cycle_totals, performance, summarize
 
 ZERO = Decimal(0)
-VERSION = 'ledger-v4'
+VERSION = 'ledger-v5'
 
 
 def _before(row):
@@ -185,24 +185,18 @@ def _public_trade(trade):
     fills = trade['fills']
     result = {k: v for k, v in trade.items() if not k.startswith('_') and k != 'fills'}
     result['fills'] = [{k: v for k, v in f.items() if not k.startswith('_')} for f in fills]
+    _, _, result['net_outcome'], unit_return = cash_totals(trade)
     if trade['status'] != 'closed':
         return result
     buys = [f for f in fills if f['side'] == 'buy']
     capital = -sum((f['_net'] for f in buys), ZERO)
-    result.update(buy_capital=float(capital), buy_capital_return_pct=float(trade['_net'] / capital * 100),
+    result.update(buy_capital=float(capital), buy_capital_return_pct=float(unit_return * 100) if unit_return is not None else None,
                   gross_pnl=float(trade['_net'] + trade['_fees']))
     return result
 
 
 def _realized_groups(trades):
-    totals = []
-    for trade in trades:
-        net, fees, outcome, unit_return = cash_totals(trade)
-        if outcome is None:
-            continue
-        cycle = dict(closed=True, currency=trade['cash_currency'], net_outcome=outcome,
-                     account_id=trade['account_id'])
-        totals.append((cycle, trade['end'], None, net, fees, unit_return))
+    totals = [cycle_totals(t) for t in trades if t['status'] == 'closed' and t['cash_currency'] == 'CNY']
     return {
         name: [dict(key=row['group'], count=row['realized_cycles'], realized_pnl=row['realized_pnl'])
                for row in summarize(totals, name, split_date_basis=False)]
@@ -210,18 +204,16 @@ def _realized_groups(trades):
     }
 
 
-def overview(ledger, account_id=None, batch_id=None, start=None, end=None, *, batch_ids=None):
-    if batch_ids is not None and (batch_id or not batch_ids or len(batch_ids) > 100 or not all(batch_ids)):
-        raise ValueError("请提供 1 至 100 个批次，且不要与单批次同时使用")
-    group = tuple(sorted(set(batch_ids or ())))
-    selection = set(group or ((batch_id,) if batch_id else ()))
-    start = start.isoformat() if start else None
-    end = end.isoformat() if end else None
-    if start and end and start > end:
-        raise ValueError('起始日期须不晚于结束日期')
-    _, raw, batch = ledger.snapshot(account_id, batch_id, batch_ids=group)
-    rows = [r for r in raw if not end or r['date'] <= end]
-    all_trades = rebuild(rows)
+def select_cycles(raw, start=None, end=None, *, selection=(), batch=None,
+                  symbol=None, market=None, status=None, outcome=None):
+    """Rebuild through the upper bound before applying the lower bound or cycle filters."""
+    def matches_symbol(code):
+        return ((not symbol or symbol in (code, code.partition('.')[0]))
+                and (not market or code.endswith('.' + market)))
+
+    rows = [r for r in raw if (not end or r['date'] <= end) and matches_symbol(r['symbol'])]
+    all_trades = [t for t in rebuild(rows) if (not status or t['status'] == status)
+                  and (not outcome or cash_totals(t)[2] == outcome)]
 
     def in_range(day):
         return (not start or day >= start) and (not end or day <= end)
@@ -235,10 +227,15 @@ def overview(ledger, account_id=None, batch_id=None, start=None, end=None, *, ba
     bounds = [d for d in (start, batch['start'] if batch else None) if d]
     cutoff = max(bounds) if bounds else None
     selected_ids = {t['id'] for t in selected}
-    settled_cny = [t for t in selected if t['cash_currency'] == 'CNY']
     previous = [t for t in all_trades if cutoff and t['end'] < cutoff and t['id'] not in selected_ids
                 and t['cash_currency'] == 'CNY']
-    findings = [
+    relevant = [r for r in rows if selected_entry(r)]
+    return selected, previous, cutoff, relevant
+
+
+def behaviors(selected, previous):
+    settled_cny = [t for t in selected if t['cash_currency'] == 'CNY']
+    return [
         _finding('net-loss', '净亏损周期', '对照：同范围已完成且成本可核算的非亏损周期。',
                  lambda t: t['_net'] < 0, settled_cny, previous),
         _finding('net-win', '净盈利周期', '对照：同范围已完成且成本可核算的非盈利周期。',
@@ -251,10 +248,34 @@ def overview(ledger, account_id=None, batch_id=None, start=None, end=None, *, ba
         _finding('fees-over-gross-profit', '费用吞噬毛利', '毛利大于零但扣费用后不盈利；其余可核算周期为对照。',
                  lambda t: t['_net'] <= 0 < t['_net'] + t['_fees'], settled_cny, previous),
     ]
-    net = sum((t['_net'] for t in settled_cny), ZERO)
+
+
+def review_selection(ledger, account_id=None, batch_id=None, start=None, end=None, *, batch_ids=None, **filters):
+    if batch_ids is not None and (batch_id or not batch_ids or len(batch_ids) > 100 or not all(batch_ids)):
+        raise ValueError("请提供 1 至 100 个批次，且不要与单批次同时使用")
+    group = tuple(sorted(set(batch_ids or ())))
+    selection = set(group or ((batch_id,) if batch_id else ()))
+    start = start.isoformat() if start else None
+    end = end.isoformat() if end else None
+    if start and end and start > end:
+        raise ValueError('起始日期须不晚于结束日期')
+    _, raw, batch = ledger.snapshot(account_id, batch_id, batch_ids=group)
+    selected, previous, cutoff, relevant = select_cycles(
+        raw, start, end, selection=selection, batch=batch, **filters,
+    )
+    evidence = digest([VERSION, account_id, group or batch_id, start, end, filters,
+                       [r['id'] for r in raw if not end or r['date'] <= end]])
+    return selected, previous, cutoff, relevant, evidence
+
+
+def overview(ledger, account_id=None, batch_id=None, start=None, end=None, *, batch_ids=None, **filters):
+    selected, previous, cutoff, relevant, evidence = review_selection(
+        ledger, account_id, batch_id, start, end, batch_ids=batch_ids, **filters,
+    )
+    metrics = performance(selected)
+    net = metrics['realized_pnl']
     for t in selected:
-        t['pnl_contribution'] = float(t['_net'] / net) if t['cash_currency'] == 'CNY' and t['status'] == 'closed' and net else None
-    relevant = [r for r in rows if selected_entry(r)]
+        t['pnl_contribution'] = t['pnl'] / net if t['cash_currency'] == 'CNY' and t['status'] == 'closed' and net else None
     transfers = [{**{k: r[k] for k in ('id', 'account_id', 'batch_id', 'date', 'operation')}, 'amount': float(r['net'])}
                  for r in relevant if r['side'] == 'transfer']
     actions = [{k: r[k] for k in ('id', 'account_id', 'batch_id', 'date', 'symbol', 'operation')}
@@ -272,19 +293,18 @@ def overview(ledger, account_id=None, batch_id=None, start=None, end=None, *, ba
     if any(r['side'] == 'other' for r in relevant):
         warnings.append('回购、冻结、利息等其他交易已单独记录，不计入股票周期。')
     return dict(
-        summary=dict(count=len(selected), realized_pnl=float(net), fees=float(sum((t['_fees'] for t in settled_cny), ZERO)),
-                     open_count=sum(t['status'] == 'open' for t in selected),
-                     unknown_count=sum(t['status'] == 'unknown' for t in selected)),
+        performance=metrics,
+        summary=dict(count=metrics['cycles'], realized_pnl=net or 0, fees=metrics['all_cycle_fees'] or 0,
+                     open_count=metrics['open_cycles'], unknown_count=metrics['unknown_cycles']),
         realized_groups=_realized_groups(selected),
         trades=[_public_trade(t) for t in selected],
-        findings=findings, transfers=transfers, corporate_actions=actions, warnings=warnings,
+        findings=behaviors(selected, previous), transfers=transfers, corporate_actions=actions, warnings=warnings,
         finding_version=VERSION, history_before=cutoff,
-        evidence_version=digest([VERSION, account_id, group or batch_id, start, end,
-                                 [r['id'] for r in rows]]),
+        evidence_version=evidence,
     )
 
 
-def get_trade(ledger, trade_id):
+def get_trade(ledger, trade_id, end=None):
     # IDs are based on the first fill. Restrict the rebuild to that fill's account.
     fill_id = trade_id.removeprefix('tr-')
     if trade_id.startswith('tr-') and fill_id.isascii() and fill_id.isdigit() and len(fill_id) < 19:
@@ -292,6 +312,8 @@ def get_trade(ledger, trade_id):
             row = db.execute('SELECT account_id FROM entry WHERE id=?', (int(fill_id),)).fetchone()
         if row:
             _, rows, _ = ledger.snapshot(row['account_id'])
+            if end:
+                rows = [r for r in rows if r['date'] <= end.isoformat()]
             for t in rebuild(rows):
                 if t['id'] == trade_id:
                     return t

@@ -14,6 +14,13 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS account (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, dates_confirmed INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS opening_cash (
+    account_id TEXT PRIMARY KEY REFERENCES account(id), first_day TEXT NOT NULL, amount TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS equity_mark (
+    account_id TEXT NOT NULL REFERENCES account(id), day TEXT NOT NULL, equity TEXT NOT NULL,
+    PRIMARY KEY(account_id, day)
+);
 CREATE TABLE IF NOT EXISTS batch (
     id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES account(id),
     filename TEXT NOT NULL, created_at TEXT NOT NULL, count INTEGER NOT NULL,
@@ -92,8 +99,10 @@ class Ledger:
     def accounts(self):
         with self.connection() as db:
             return [_account(row) for row in db.execute('''
-                SELECT a.*, min(e.day) AS start, max(e.day) AS end
-                FROM account a LEFT JOIN entry e ON a.id=e.account_id GROUP BY a.id ORDER BY a.rowid
+                SELECT a.*, min(e.day) AS start, max(e.day) AS end, c.amount AS opening_cash,
+                       c.first_day AS opening_day
+                FROM account a LEFT JOIN entry e ON a.id=e.account_id
+                LEFT JOIN opening_cash c ON a.id=c.account_id GROUP BY a.id ORDER BY a.rowid
             ''')]
 
     def create_account(self, name):
@@ -108,6 +117,37 @@ class Ledger:
             if not result:
                 raise LedgerNotFoundError('账户不存在')
             return _account(result)
+
+    def set_opening_cash(self, aid, amount):
+        with self.connection(write=True) as db:
+            if not db.execute('SELECT 1 FROM account WHERE id=?', (aid,)).fetchone():
+                raise LedgerNotFoundError('账户不存在')
+            if amount is None:
+                db.execute('DELETE FROM opening_cash WHERE account_id=?', (aid,))
+                return
+            first = db.execute('SELECT min(day) FROM entry WHERE account_id=?', (aid,)).fetchone()[0]
+            if first is None:
+                raise ValueError('请先导入交割单')
+            db.execute("""
+                INSERT INTO opening_cash(account_id, first_day, amount) VALUES (?, ?, ?)
+                ON CONFLICT(account_id) DO UPDATE SET first_day=excluded.first_day, amount=excluded.amount
+            """, (aid, first, str(amount)))
+
+    def set_equity_marks(self, aid, marks):
+        if len({m.date for m in marks}) != len(marks):
+            raise ValueError('同一日期只能提供一个总资产值')
+        with self.connection(write=True) as db:
+            if not db.execute('SELECT 1 FROM account WHERE id=?', (aid,)).fetchone():
+                raise LedgerNotFoundError('账户不存在')
+            first = db.execute('SELECT min(day) FROM entry WHERE account_id=?', (aid,)).fetchone()[0]
+            if any(m.equity is not None and (first is None or m.date.isoformat() < first) for m in marks):
+                raise ValueError('补录日期不能早于账户首条流水')
+            db.executemany("""
+                INSERT INTO equity_mark(account_id, day, equity) VALUES (?, ?, ?)
+                ON CONFLICT(account_id, day) DO UPDATE SET equity=excluded.equity
+            """, [(aid, m.date.isoformat(), str(m.equity)) for m in marks if m.equity is not None])
+            db.executemany('DELETE FROM equity_mark WHERE account_id=? AND day=?',
+                           [(aid, m.date.isoformat()) for m in marks if m.equity is None])
 
     def batches(self):
         with self.connection() as db:
@@ -243,6 +283,13 @@ class Ledger:
                 group_accounts = {b["account_id"] for b in picks}
                 batch = {"start": min((b["start"] for b in picks if b["start"]), default=None)}
             accounts = {r['id']: _account(r) for r in db.execute('SELECT * FROM account')}
+            # An older read-only ledger may not yet have the optional opening cash table.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='opening_cash'").fetchone():
+                for item in db.execute('SELECT account_id, first_day, amount FROM opening_cash'):
+                    accounts[item['account_id']].update(opening_day=item['first_day'], opening_cash=item['amount'])
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='equity_mark'").fetchone():
+                for item in db.execute('SELECT account_id, day, equity FROM equity_mark'):
+                    accounts[item['account_id']].setdefault('marks', {})[item['day']] = item['equity']
             if account_id and account_id not in accounts:
                 raise LedgerNotFoundError('账户不存在')
             query = 'SELECT id, account_id, batch_id, data FROM entry'

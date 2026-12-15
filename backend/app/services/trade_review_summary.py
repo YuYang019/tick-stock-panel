@@ -1,6 +1,8 @@
 """Shared ledger aggregation for the panel and Core research API."""
 
+from datetime import date
 from decimal import Decimal
+from statistics import median
 
 ZERO = Decimal(0)
 SUMMARY_OUTCOMES = dict(net_win_cycles=0, net_loss_cycles=0, net_flat_cycles=0, avg_net_win=None, avg_net_loss=None,
@@ -60,3 +62,75 @@ def summarize(totals, group_by, *, split_date_basis=True):
                 row[f'avg_{outcome}_unit_capital_return'] = sum(ratios) / len(ratios)
     return [{key: float(val) if isinstance(val, Decimal) else val for key, val in groups[group].items()}
             for group in sorted(groups)]
+
+
+def holding_days(trade):
+    if trade['status'] != 'closed' or trade['review_basis'] == 'mixed':
+        return None
+    return (date.fromisoformat(trade['end']) - date.fromisoformat(trade['start'])).days
+
+
+def cycle_totals(trade):
+    """The same input to all grouping queries, independent of the caller's ID namespace."""
+    net, fees, outcome, unit_return = cash_totals(trade)
+    cycle = dict(closed=trade['position_status'] == 'flat', currency=trade['cash_currency'],
+                 net_outcome=outcome, account_id=trade['account_id'], symbol=trade['symbol'],
+                 market=trade['symbol'].rsplit('.', 1)[-1])
+    return cycle, trade['end'], trade['fills'][-1]['review_basis'], net, fees, unit_return
+
+
+def _ratio(numerator, denominator):
+    return float(numerator / denominator) if numerator is not None and denominator else None
+
+
+def performance(trades):
+    """Realized CNY only. Missing cash observations must remain distinct from zero P&L."""
+    cny = [t for t in trades if t['cash_currency'] == 'CNY']
+    realized = sorted((t for t in cny if t['status'] == 'closed'),
+                      key=lambda t: (t['end'], int(t['fills'][-1]['id'])))
+    count = len(realized)
+    wins = [t['_net'] for t in realized if t['_net'] > 0]
+    losses = [t['_net'] for t in realized if t['_net'] < 0]
+    gains, loss = sum(wins, ZERO), -sum(losses, ZERO)
+    net = gains - loss
+    fees = sum((t['_fees'] for t in realized), ZERO)
+    days = [n for t in realized if (n := holding_days(t)) is not None]
+    daily, monthly, symbols = {}, {}, {}
+    streak = longest = 0
+    for t in realized:
+        streak = streak + 1 if t['_net'] < 0 else 0
+        longest = max(streak, longest)
+        for groups, key in ((daily, t['end']), (monthly, t['end'][:7]), (symbols, t['symbol'])):
+            row = groups.setdefault(key, dict(cycles=0, realized_pnl=ZERO))
+            row['cycles'] += 1
+            row['realized_pnl'] += t['_net']
+
+    def series(groups, field):
+        return [{field: key, 'cycles': row['cycles'], 'realized_pnl': float(row['realized_pnl'])}
+                for key, row in groups.items()]
+
+    cumulative = ZERO
+    points = series(daily, 'date')
+    for point in points:
+        cumulative += daily[point['date']]['realized_pnl']
+        point['cumulative_pnl'] = float(cumulative)
+    return dict(
+        currency='CNY', cycles=len(trades), realized_cycles=count, realized_ratio=_ratio(count, len(trades)),
+        open_cycles=sum(t['status'] == 'open' for t in trades),
+        unknown_cycles=sum(t['status'] == 'unknown' for t in trades),
+        unverified_currency_cycles=sum(t['status'] == 'closed' and t['cash_currency'] is None for t in trades),
+        proxy_cycles=sum(t['review_basis'] != 'trade_date' for t in realized),
+        realized_pnl=float(net) if count else None, fees=float(fees) if count else None,
+        all_cycle_fees=float(sum(t['_fees'] for t in cny)) if cny else None,
+        fee_to_gross_profit=_ratio(fees, net + fees) if net + fees > 0 else None,
+        win_cycles=len(wins), loss_cycles=len(losses), flat_cycles=count - len(wins) - len(losses),
+        win_rate=_ratio(len(wins), count), avg_net_win=_ratio(gains, len(wins)),
+        avg_net_loss=_ratio(-loss, len(losses)), expectancy=_ratio(net, count),
+        payoff_ratio=_ratio(gains * len(losses), loss * len(wins)), profit_factor=_ratio(gains, loss),
+        largest_win_share=_ratio(max(wins, default=None), gains),
+        max_consecutive_losses=longest if count else None,
+        median_holding_calendar_days=median(days) if days else None, holding_samples=len(days),
+        close_days=len(daily), avg_cycles_per_close_day=_ratio(count, len(daily)),
+        daily=points, monthly=series(monthly, 'month'),
+        by_symbol=sorted(series(symbols, 'symbol'), key=lambda r: (-abs(r['realized_pnl']), r['symbol'])),
+    )

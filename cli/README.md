@@ -41,7 +41,13 @@ CLI 默认直连 `http://127.0.0.1:3018`，不是前端预览端口 `3011`。POS
 | `tsp snapshot create` | `/snapshots` | POST JSON：`--start`、`--end`、`--account-id` 均可省略；成功返回 `snapshot_id` |
 | `tsp snapshot list` | `/snapshots` | 只读分页，查看已有快照的范围和状态 |
 | `tsp snapshot show ID` | `/snapshots/{snapshot_id}` | 只读元数据与数据集指纹，不输出账本明细 |
+| `tsp ledger performance` | `/ledger/performance` | 绩效、按日累计、月度盈亏与标的贡献，可选 `--compact` 仅查看指标 |
+| `tsp ledger behaviors` | `/ledger/behaviors` | 规则分组与对照，可选 `--compact` 省略账户与样本清单 |
+| `tsp ledger executions` | `/ledger/executions` | 单独授予 `read:executions` 后读取成交价、数量、费用、净收付。仅实时，支持分页 |
 | `tsp ledger summary` | `/ledger/summary` | 必填 `--group-by`，取 `close_year`、`close_quarter`、`account`、`market` 或 `symbol`；可选 `--snapshot-id` |
+| `tsp ledger equity` | `/ledger/equity` | 单独授予 `read:equity` 后读取账户现金、净值和回撤，支持分页，只接受账户与日期或整账户快照 |
+| `tsp ledger strategy-matches` | `/ledger/strategy-matches` | 入场匹配与对照，支持 `--strategy-id`、`--compact` 和快照 |
+| `tsp ledger features` | `/ledger/features` | 入场前特征、持仓极值与买卖后涨跌，支持快照、周期筛选和分页。见[计算口径](../docs/tsp-core-research.md#交易特征观察期与基准) |
 | `tsp ledger cycles` | `/ledger/cycles` | `--snapshot-id`、`--closed [true\|false]`、分页；省略 `--closed` 则不发送该筛选项 |
 | `tsp ledger fills` | `/ledger/fills` | `--snapshot-id`、`--closed [true\|false]`、分页 |
 | `tsp market align` | `/market/align` | `--snapshot-id`、分页 |
@@ -50,6 +56,8 @@ CLI 默认直连 `http://127.0.0.1:3018`，不是前端预览端口 `3011`。POS
 | `tsp bars daily` | `/bars/daily` | `--symbol`、`--asset-type`、`--start`、`--end`、分页；只读当前行情，不随研究快照冻结 |
 | `tsp financial history` | `/financial/history` | `--symbol`、`--table`、`--start`、`--end`、`--disclosed-before`、分页；披露日期为本地存档字段，财务值不代表该历史时点已知 |
 | `tsp industry history` | `/industry/history` | `--symbol`、`--start`、`--end`、分页；查询实际归档的分类观察，不推定归档日之间的成分 |
+
+除 `ledger equity` 外，`ledger` 实时查询及 `snapshot create` 共用 `--account-id`、`--start`、`--end`、`--symbol`、`--market SH|SZ|BJ|HK`、`--status closed|open|unknown`、`--outcome win|loss|flat`。读取既有快照时只传 `--snapshot-id`，不再附加这些条件。`cycles`、`features`、`fills`、`executions` 支持 `--cycle-id` 和 `--closed`。详见[绩效口径与示例](../docs/tsp-core-research.md#实盘复盘与交易研究)。
 
 在「设置 → 开放接口」为研究进程授予 `read:ledger`；如需读公开行情、证券主表或质量报告，同时授予 `read:market`。`read:ledger` 可创建研究快照，不能修改原始账本。Token scope 不是账户级权限；`--account-id` 只是查询筛选。
 

@@ -155,6 +155,15 @@ def normalize(raw):
     fingerprint = digest(stable_fields)
     # Preserve the broker's explicit cash currency without changing historical deduplication keys.
     row['cash_currency'] = 'CNY' if currency else None
+    # Optional evidence for account valuation. Never alter an existing broker deduplication key.
+    if kind == 'corporate_action' and balance_text:
+        with suppress(ValueError, InvalidOperation):
+            if (after := number(balance_text)) >= 0:
+                row['action_balance'] = decimal_text(after)
+    cash_balance = val('资金本次余额', '资金余额')
+    if cash_balance:
+        with suppress(ValueError, InvalidOperation):
+            row['cash_balance'] = decimal_text(number(cash_balance))
     broker_id = val('成交编号', '合同编号', '合同序号')
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', broker_id) or not broker_id.strip('0'):
         broker_id = ''

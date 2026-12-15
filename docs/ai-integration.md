@@ -6,6 +6,7 @@
 | :--- | :--- | :--- |
 | 在面板里问行情、分析持仓或生成策略草稿 | 「设置 → AI 设置」测试模型连接，再打开工作台的 AI 助手 | 能读到本机工作台的数据并核对引用 |
 | 在外部 AI 客户端查行情、读策略或提交回测 | [MCP stdio](../mcp-server/README.md) | 客户端能列出并调用已授权工具 |
+| 让 Agent 复盘交割单、比较买卖时点 | [实盘复盘与交易研究](./tsp-core-research.md#实盘复盘与交易研究) | 以 `read:ledger` 用同一快照核对绩效、交易特征和样本量 |
 | 用 Agent 查周线候选、预警、概念和风险 | [周线观察台 5.2](./research/weekly-agent.md) | 以 `read:weekly` 运行周线自检。需要虚拟仓位试算时再加 `read:advice` |
 | 让脚本按固定参数读取、写表或执行回测 | [Open API 的 Tier A 契约](./features.md#-开放接口open-api--tier-a) | 能用对应 scope 的 Token 调通一个最小请求 |
 | 让 AI 做新指标、接入数据源或定制页面 | [开发并导入扩展](#开发并导入扩展) | 交付物能在同版工作台预览、导入并生效 |
@@ -43,6 +44,14 @@ curl -fsS -H "Authorization: Bearer ${TSP_TOKEN}" \
 可以这样给 AI 交代任务：
 
 > 使用已配置的 TSP MCP 查询 600519 对应的标的和最近 10 根日 K。请返回实际查询到的代码、最后一根日期、是否缺数及收盘价。优先调用搜索，再用返回的代码取数。遇到接口错误时保留报错和已成功读到的数据。
+
+### 用 Agent 复盘交割单
+
+给可信客户端单独授予 `read:ledger` 并将它加入 `TSP_SCOPES`。该权限覆盖全部账户，账户筛选与快照 ID 仅指定查询范围。日终现金和总资产需要另授 `read:equity`，逐笔成交价和数量需要另授 `read:executions`，通常可以省略这两种敏感权限。先在「实盘复盘」应用筛选，创建研究快照，再给客户端以下任务。
+
+> 复用我提供的 snapshot_id。先用 get_trade_performance(compact=true) 核对可核算样本，再用 get_trade_features(limit=1) 读取 coverage.summary，比较首买与清仓后 1、3、5、10 个交易日的平均超额和配对样本数。按需用同一个 cycle_id 关联 get_trade_cycles 和 get_trade_features。说明缺失与样本偏差。只返回汇总，不披露逐笔记录。入场前只看 entry_context，事后涨跌仅作复盘。
+
+如需回撤分析，对整账户快照调用 `get_ledger_equity(limit=1)`，先核对 `coverage.accounts` 的可估值天数和缺口。调用 `get_strategy_matches(compact=true)` 检查分组样本量。查询自有策略需使用「策略匹配」中生成的重放快照 ID，并传 `strategy_id=library_entry`。账本权限包含所有账户的每日现金与资产值。
 
 ## 开发并导入扩展
 

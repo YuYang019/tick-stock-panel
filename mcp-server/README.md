@@ -65,6 +65,15 @@ uv --directory mcp-server run --frozen python weekly_smoke.py --as-of 2025-12-26
 | | `get_kline` | 标的日K (前复权) |
 | | `get_index_kline` | 指数日K |
 | | `get_market_overview` | 涨跌家数/成交额/涨停连板/情绪 |
+| `read:ledger`、`read:equity` 或 `read:executions` | `get_ledger_catalog` | 查询字段、口径与权限 |
+| `read:ledger` | `get_trade_performance` / `get_ledger_summary` | 复盘绩效与分组统计 |
+| | `get_behavior_analysis` | 行为规则、命中样本与对照 |
+| | `get_strategy_matches` | 入场参考规则与对照。使用重放快照可查 library_entry |
+| | `get_trade_features` | 入场前特征、持仓极值与买卖后表现，按 cycle_id 下钻，支持快照 |
+| | `get_trade_cycles` / `get_trade_fills` | 脱敏周期与成交标记，支持按 cycle_id 下钻 |
+| | `get_trade_market_context` / `list_ledger_snapshots` | 行情对齐与已有研究快照 |
+| `read:equity` | `get_ledger_equity` | 全部账户每日现金、资产、净值与回撤，支持分页。敏感，默认关闭 |
+| `read:executions` | `get_trade_executions` | 所有账户的逐笔价格、数量、费用、净收付。敏感，默认关闭 |
 | `read:analysis` | `get_regime_state` | 最新市场环境阶段 |
 | | `list_strategies` / `get_strategy_detail` | 策略清单与定义 |
 | | `get_recent_alerts` | 最近告警 |
@@ -76,6 +85,10 @@ uv --directory mcp-server run --frozen python weekly_smoke.py --as-of 2025-12-26
 | `run:backtest` | `run_backtest` | 通过 Tivelo 运行普通策略回测，沿用默认前复权 |
 
 先让客户端成功调用 `search_instrument`，再把返回的代码交给 `get_kline`。需要回测时从 `list_strategies` 获取本机策略 ID。MCP 回测使用默认前复权。要使用后复权或动态复权，可在面板的「复权方式」选择，或通过 [Open API](../examples/open-api/README.md) 的 `price_basis` 指定。
+
+### 实盘复盘
+
+为客户端单独创建 `read:ledger` Token，配置 `TSP_SCOPES=read:ledger` 后重启 MCP。先调用 `get_ledger_catalog`，再用 `get_trade_performance(compact=true)` 检查样本量。用 `get_behavior_analysis` 返回的 `cycle_ids` 查询 `get_trade_cycles`、`get_trade_fills`。需要固定范围时，先在「实盘复盘」页面应用筛选并创建研究快照，再将同一个 `snapshot_id` 传给各工具。授权覆盖所有账户，快照 ID 和账户筛选不能缩小权限。查询每日资金和净值另需 `read:equity`，读取快照中的净值也需要该权限。只有在信任客户端且确需原始成交经济信息时，才另行授予 `read:executions` 并加入 `TSP_SCOPES`。见[口径说明](../docs/tsp-core-research.md#实盘复盘与交易研究)。
 
 ## 设计说明
 

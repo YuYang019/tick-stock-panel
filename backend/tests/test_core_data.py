@@ -37,7 +37,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, 'data_dir', tmp_path)
     monkeypatch.setattr(app.state, 'repo', market, raising=False)
     monkeypatch.setenv('API_TOKEN_LOCAL_ONLY', '0')
-    _, token = api_tokens.create_token(tmp_path, 'test', ['read:ledger', 'read:market'])
+    _, token = api_tokens.create_token(tmp_path, 'test', ['read:ledger', 'read:market', 'read:equity'])
     return TestClient(app, headers={'Authorization': f'Bearer {token}'}), market
 
 
@@ -221,3 +221,96 @@ def test_market_page_and_cursor_binding(tmp_path, monkeypatch):
     assert second['next_cursor'] is None
     market.sessions.add(date(2025, 2, 4))
     assert http.get(BASE + '/bars/daily', params=params).json()['code'] == 'stale_cursor'
+
+
+def test_performance_matches_panel_and_frozen_selection(tmp_path, monkeypatch):
+    import pytest
+    from test_trade_review import client as web_client
+
+    http, _ = client(tmp_path, monkeypatch)
+    web = web_client(tmp_path)
+    ledger = Ledger(tmp_path)
+    aid = ledger.create_account('Private Account')['id']
+    buy, sell = dated_rows()
+    ledger.ingest(aid, 'private.xls', dated_statement(
+        buy, sell,
+        ('20250210', *buy[1:-2], 'B2', '20250211'),
+        ('20250212', *sell[1:6], 90, 0, 89, 'S2', '20250213'),
+        ('20250314', *buy[1:-2], 'B3', '20250317'),
+        ('20250318', *sell[1:6], 102, 0, 101, 'S3', '20250319'),
+        ('20250401', *buy[1:-2], 'B4', '20250402'),
+    ), commit=True)
+    filters = dict(symbol='600000.sh', market='SH', start='2025-02-04', account_id=aid)
+    path = BASE + '/ledger/performance'
+    response = http.get(path, params=filters)
+    assert response.status_code == 200, response.text
+    assert aid not in response.text
+    perf = response.json()['performance']
+    panel = web.get('/api/trade-review/overview', params=filters).json()
+    assert perf == panel['performance']
+    assert perf['avg_cycles_per_close_day'] == 1
+    compact = http.get(path, params={**filters, 'compact': True}).json()['performance']
+    assert compact == {k: v for k, v in perf.items() if k not in ('daily', 'monthly', 'by_symbol')}
+    assert set(perf) == {f['name'] for f in http.get(BASE + '/schema/ledger.performance').json()['fields']}
+    assert (perf['cycles'], perf['realized_cycles'], perf['realized_pnl']) == (4, 3, 5)
+    assert perf['win_rate'] == pytest.approx(1 / 3)
+    assert perf['payoff_ratio'] == perf['profit_factor'] == pytest.approx(17 / 12)
+    assert perf['expectancy'] == pytest.approx(5 / 3)
+    assert perf['fees'] == 7 and perf['all_cycle_fees'] == 8
+    assert perf['median_holding_calendar_days'] == 2
+    assert [r['cumulative_pnl'] for r in perf['daily']] == [17, 5, 5]
+    assert [(r['month'], r['realized_pnl']) for r in perf['monthly']] == [('2025-02', 5), ('2025-03', 0)]
+    assert perf['max_consecutive_losses'] == 1
+    assert perf['realized_ratio'] == .75
+    assert http.get(path, params={'market': 'SZ'}).json()['performance']['realized_pnl'] is None
+    assert http.get(path, params={'status': 'open'}).json()['performance']['fees'] is None
+    assert http.get(path, params={'outcome': 'win'}).json()['performance']['profit_factor'] is None
+    assert http.get(path, params={'status': 'bad'}).status_code == 422
+    assert http.get(path, params={'start': '2026-01-01', 'end': '2025-01-01'}).status_code == 422
+    assert web.get('/api/trade-review/overview', params={'symbol': '600000', 'outcome': 'loss'}).json()[
+        'performance']['realized_pnl'] == -12
+    subset = dict(filters, outcome='loss')
+    cycle, = http.get(BASE + '/ledger/cycles', params=subset).json()['rows']
+    assert cycle['net_outcome'] == 'loss'
+    assert http.get(BASE + '/ledger/summary', params=subset).json()['rows'][0]['realized_pnl'] == -12
+    assert len(http.get(BASE + '/ledger/fills', params=subset).json()['rows']) == 2
+    res = http.get(BASE + '/ledger/behaviors', params=filters)
+    assert aid not in res.text and 'tr-' not in res.text and 'private.xls' not in res.text
+    loss = next(r for r in res.json()['rows'] if r['id'] == 'net-loss')
+    assert loss['cycle_ids'] == [cycle['cycle_id']] and loss['count'] == 1
+    by_cycle = http.get(BASE + '/ledger/fills', params={'cycle_id': cycle['cycle_id']}).json()['rows']
+    assert len(by_cycle) == 2 and all(r['cycle_id'] == cycle['cycle_id'] for r in by_cycle)
+    compact_rows = http.get(BASE + '/ledger/behaviors', params={'compact': True}).json()['rows']
+    assert all(not {'by_account', 'cycle_ids'} & r.keys() for r in compact_rows)
+    assert loss['matched_mean_pnl'] == panel['findings'][0]['matched_mean_pnl']
+    assert http.get(BASE + '/schema/ledger.performance').json()['scope'] == 'read:ledger'
+    snapshot = http.post(BASE + '/snapshots', json=filters).json()
+    assert 'ledger.executions' not in snapshot['datasets']
+    frozen = dict(snapshot_id=snapshot['snapshot_id'])
+    ledger.ingest(aid, 'later.xls', dated_statement(('20250402', *sell[1:-2], 'S4', '20250403')), commit=True)
+    assert http.get(path, params=frozen).json()['performance'] == perf
+    assert http.get(path, params=filters).json()['performance']['realized_pnl'] == 22
+    assert http.get(BASE + '/ledger/behaviors', params=frozen).json()['rows'] == res.json()['rows']
+    assert http.get(path, params={**frozen, 'symbol': '600000'}).status_code == 422
+
+
+def test_execution_details_require_explicit_scope(tmp_path, monkeypatch):
+    http, _ = client(tmp_path, monkeypatch)
+    ledger = Ledger(tmp_path)
+    aid = ledger.create_account('Private Account')['id']
+    ledger.ingest(aid, 'private.xls', dated_statement(*dated_rows()), commit=True)
+    path = BASE + '/ledger/executions'
+    assert http.get(path).status_code == 403
+    _, token = api_tokens.create_token(tmp_path, 'execution', ['read:executions'])
+    headers = {'Authorization': 'Bearer ' + token}
+    assert http.get(BASE + '/ledger/performance', headers=headers).status_code == 403
+    res = http.get(path, params={'limit': 1, 'symbol': '600000'}, headers=headers)
+    assert res.status_code == 200 and aid not in res.text
+    fill, = res.json()['rows']
+    assert fill['currency'] == 'CNY'
+    assert (fill['price'], fill['qty'], fill['fees'], fill['net']) == (10, 10, 1, -101)
+    assert fill['fill_id'] == http.get(BASE + '/ledger/fills').json()['rows'][0]['fill_id']
+    assert not {'batch_id', 'filename', 'broker_id'} & fill.keys()
+    assert http.get(path, params={'snapshot_id': 'a' * 32}, headers=headers).status_code == 422
+    assert http.get(path, params={'cursor': res.json()['next_cursor'], 'symbol': '000001'},
+                    headers=headers).status_code == 409

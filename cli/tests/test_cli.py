@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(result if isinstance(result, bytes) else json.dumps(result).encode())
 
-    do_GET = do_POST = respond
+    do_GET = do_POST = respond  # noqa: N815 - BaseHTTPRequestHandler uses these method names.
 
 
 class CliTest(unittest.TestCase):
@@ -78,6 +78,18 @@ class CliTest(unittest.TestCase):
             (('ledger', 'cycles', '--closed', 'false', '--snapshot-id', 's+1', '--limit', '2',
               '--cursor', 'a&b=/+'), '/ledger/cycles',
              {'closed': 'false', 'snapshot_id': 's+1', 'limit': '2', 'cursor': 'a&b=/+'}),
+            (('ledger', 'performance', '--start', '2025-01-01', '--symbol', '600000.SH', '--outcome', 'loss'),
+             '/ledger/performance', {'start': '2025-01-01', 'symbol': '600000.SH', 'outcome': 'loss'}),
+            (('ledger', 'behaviors', '--snapshot-id', 'sample', '--compact'),
+             '/ledger/behaviors', {'snapshot_id': 'sample', 'compact': 'true'}),
+            (('ledger', 'executions', '--market', 'SZ', '--status', 'closed', '--limit', '2'),
+             '/ledger/executions', {'market': 'SZ', 'status': 'closed', 'limit': '2'}),
+            (('ledger', 'features', '--status', 'closed', '--limit', '2'),
+             '/ledger/features', {'status': 'closed', 'limit': '2'}),
+            (('ledger', 'equity', '--start', '2025-03-01', '--limit', '9'),
+             '/ledger/equity', {'start': '2025-03-01', 'limit': '9'}),
+            (('ledger', 'strategy-matches', '--strategy-id', 'volume_momentum', '--compact'),
+             '/ledger/strategy-matches', {'strategy_id': 'volume_momentum', 'compact': 'true'}),
             (('ledger', 'fills'), '/ledger/fills', {}),
             (('market', 'align'), '/market/align', {}),
             (('quality', 'gaps'), '/quality/gaps', {}),

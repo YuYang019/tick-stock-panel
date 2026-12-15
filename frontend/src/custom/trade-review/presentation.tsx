@@ -25,3 +25,7 @@ export function Warnings({ warnings }: { warnings?: string[] }) {
     {warnings.map((item, index) => <li key={index}>{item}</li>)}
   </ul>
 }
+
+export function pnlColor(value?: number | null) { return value == null || value === 0 ? '' : value > 0 ? 'text-bull' : 'text-bear' }
+export function signed(value?: number | null) { return value != null && value > 0 ? '+' + amount(value) : amount(value) }
+export const percent = (value?: number | null) => value == null ? '—' : (value * 100).toFixed(1) + '%'

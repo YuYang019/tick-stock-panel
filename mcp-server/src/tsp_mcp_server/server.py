@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-import json
+import logging
 import os
 
 import httpx
@@ -29,6 +29,8 @@ mcp = MCPServer(
     ),
 )
 
+# httpx 默认的 INFO 日志会记录含账户、标的及快照 ID 的完整请求地址。
+logging.getLogger("httpx").setLevel(logging.WARNING)
 _client = httpx.Client(
     base_url=BASE,
     headers={"Authorization": f"Bearer {TOKEN}"},
@@ -51,11 +53,135 @@ def _call(method: str, path: str, **kw) -> str:
             detail = e.response.text[:200]
         return f"HTTP {e.response.status_code}: {detail}"
     except httpx.HTTPError as e:
-        return f"连接失败 ({BASE}): {e}"
+        return f"面板连接失败 ({type(e).__name__})"
 
 
 def _has(scope: str) -> bool:
     return scope in SCOPES
+
+
+# ── Core Data · 私有账本，工具默认关闭 ──────────
+
+def _core(path: str, args: dict) -> str:
+    return _call("GET", "/api/core/v1/" + path, params={k: v for k, v in args.items() if v is not None})
+
+
+if _has("read:ledger") or _has("read:equity") or _has("read:executions"):
+
+    @mcp.tool()
+    def get_ledger_catalog() -> str:
+        """查看 Core 数据集、字段、权限、统计口径与快照支持。账户和日期为筛选条件，不能限制授权。"""
+        return _core("catalog", {})
+
+
+if _has("read:ledger"):
+
+    @mcp.tool()
+    def get_trade_performance(
+        snapshot_id: str | None = None, start: str | None = None, end: str | None = None,
+        account_id: str | None = None, symbol: str | None = None, market: str | None = None,
+        status: str | None = None, outcome: str | None = None, compact: bool | None = None,
+    ) -> str:
+        """已平仓、成本可核算的人民币绩效、累计和月度盈亏。比例为小数，空值不可计算。compact=true 省略序列与排名。
+        传 snapshot_id 或实时筛选。日期 YYYY-MM-DD，市场 SH/SZ/BJ/HK，状态 closed/open/unknown，
+        结果 win/loss/flat。日期按券商记录，缺成交日时用交收日代理。"""
+        return _core("ledger/performance", locals())
+
+    @mcp.tool()
+    def get_ledger_summary(
+        group_by: str = "close_quarter", snapshot_id: str | None = None,
+        start: str | None = None, end: str | None = None, account_id: str | None = None,
+        symbol: str | None = None, market: str | None = None, status: str | None = None, outcome: str | None = None,
+    ) -> str:
+        """按 close_year、close_quarter、account、symbol 或 market 汇总。快照与实时筛选互斥。"""
+        return _core("ledger/summary", locals())
+
+    @mcp.tool()
+    def get_behavior_analysis(
+        snapshot_id: str | None = None, start: str | None = None, end: str | None = None,
+        account_id: str | None = None, symbol: str | None = None, market: str | None = None,
+        status: str | None = None, outcome: str | None = None, compact: bool | None = None,
+    ) -> str:
+        """返回行为规则、命中与对照样本、历史频率和 cycle_ids。compact=true 省略样本列表。仅作描述。快照与实时筛选互斥。"""
+        return _core("ledger/behaviors", locals())
+
+    @mcp.tool()
+    def get_strategy_matches(
+        snapshot_id: str | None = None, start: str | None = None, end: str | None = None,
+        account_id: str | None = None, symbol: str | None = None, market: str | None = None,
+        status: str | None = None, outcome: str | None = None, strategy_id: str | None = None,
+        compact: bool | None = None,
+    ) -> str:
+        """比较首买前一交易日的规则命中和未命中组。compact=true 省略 cycle_ids。缺资料的周期单列。
+        快照与实时筛选互斥。library_entry 仅读取页面保存的日线策略重放结果。仅为事后对照。"""
+        return _core("ledger/strategy-matches", locals())
+
+    @mcp.tool()
+    def get_trade_features(
+        snapshot_id: str | None = None, start: str | None = None, end: str | None = None,
+        account_id: str | None = None, symbol: str | None = None, market: str | None = None,
+        status: str | None = None, outcome: str | None = None, closed: bool | None = None,
+        cycle_id: str | None = None, limit: int = 20, cursor: str | None = None,
+    ) -> str:
+        """按周期读取入场前特征、持仓 MFE/MAE 近似值和首买、清仓后 1/3/5/10 个交易日涨跌及超额。
+        仅 entry_context 使用入场前数据。其余均为事后观察，不复权收盘价，比例用小数。
+        coverage.summary 为分页前汇总。快照只可加 cycle_id、closed 和分页。"""
+        return _core("ledger/features", locals())
+
+    @mcp.tool()
+    def get_trade_cycles(
+        snapshot_id: str | None = None, start: str | None = None, end: str | None = None,
+        account_id: str | None = None, symbol: str | None = None, market: str | None = None,
+        status: str | None = None, outcome: str | None = None, closed: bool | None = None,
+        cycle_id: str | None = None, limit: int = 50, cursor: str | None = None,
+    ) -> str:
+        """分页读取脱敏持仓周期。closed 表示仓位归零，成本待核时 status 仍为 unknown。快照只可加 cycle_id、closed 和分页。"""
+        return _core("ledger/cycles", locals())
+
+    @mcp.tool()
+    def get_trade_fills(
+        snapshot_id: str | None = None, start: str | None = None, end: str | None = None,
+        account_id: str | None = None, symbol: str | None = None, market: str | None = None,
+        status: str | None = None, outcome: str | None = None, closed: bool | None = None,
+        cycle_id: str | None = None, limit: int = 50, cursor: str | None = None,
+    ) -> str:
+        """分页读取范围内的买卖标记，保留成交日和交收日，不含价格及数量。快照只可加 cycle_id、closed 和分页。"""
+        return _core("ledger/fills", locals())
+
+    @mcp.tool()
+    def get_trade_market_context(snapshot_id: str | None = None, limit: int = 50, cursor: str | None = None) -> str:
+        """按 cycle_id 对齐交易与行情，检查真实成交日和交收代理日的行情覆盖。"""
+        return _core("market/align", locals())
+
+    @mcp.tool()
+    def list_ledger_snapshots(limit: int = 20, cursor: str | None = None) -> str:
+        """列出已有账本研究快照和覆盖范围。"""
+        return _core("snapshots", locals())
+
+
+if _has("read:equity"):
+
+    @mcp.tool()
+    def get_ledger_equity(
+        snapshot_id: str | None = None, start: str | None = None, end: str | None = None,
+        account_id: str | None = None, limit: int = 30, cursor: str | None = None,
+    ) -> str:
+        """按账户读取每日估算净值、仓位和回撤。仅支持账户和日期，或整账户快照。coverage.accounts 是全区间汇总。
+        入金按日初，出金按日末，缺口后重新起算。区间不完整时总收益率和最大回撤为空。"""
+        return _core("ledger/equity", locals())
+
+
+if _has("read:executions"):
+
+    @mcp.tool()
+    def get_trade_executions(
+        start: str | None = None, end: str | None = None, account_id: str | None = None,
+        symbol: str | None = None, market: str | None = None, status: str | None = None,
+        outcome: str | None = None, closed: bool | None = None, cycle_id: str | None = None,
+        limit: int = 20, cursor: str | None = None,
+    ) -> str:
+        """敏感数据。仅在获得授权后查询实时账本中的成交价、数量、费用、净收付。没有快照。不外传逐笔原文。"""
+        return _core("ledger/executions", locals())
 
 
 # ── read:market 行情 ──────────────────────────────────

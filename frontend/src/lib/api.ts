@@ -3283,6 +3283,10 @@ export interface WebSearchSettings {
 }
 
 export interface TradeReviewScope {
+  symbol?: string
+  market?: string
+  status?: string
+  outcome?: string
   account_id?: string
   batch_id?: string
   batch_ids?: readonly string[]
@@ -3290,7 +3294,118 @@ export interface TradeReviewScope {
   end?: string
 }
 
+interface ReviewComparison {
+  date: string | null
+  asset_return: number | null
+  benchmark_return: number | null
+  excess_return: number | null
+  reason: string | null
+  benchmark_reason: string | null
+}
+
+interface HorizonSummary {
+  sessions: number
+  samples: number
+  paired_samples: number
+  mean_return: number | null
+  mean_excess: number | null
+}
+
+export interface TradeReviewFeature {
+  trade_id: string
+  symbol: string
+  start: string
+  end: string
+  closed: boolean
+  status: string
+  benchmark_symbol: string | null
+  reason: string | null
+  entry_context: {
+    as_of: string | null
+    ma20_deviation: number | null
+    benchmark_ma20_deviation: number | null
+    momentum_5d: number | null
+    volume_ratio_5d: number | null
+    reason: string | null
+    benchmark_reason: string | null
+  } | null
+  holding: (ReviewComparison & { mfe: number | null; mae: number | null }) | null
+  post_entry: (ReviewComparison & { sessions: number })[]
+  post_exit: (ReviewComparison & { sessions: number })[]
+}
+
+interface TradeReviewFeatures {
+  rows: TradeReviewFeature[]
+  coverage: {
+    last_session: string | null
+    summary: {
+      holding_samples: number
+      excluded: Record<string, number>
+      post_entry: HorizonSummary[]
+      post_exit: HorizonSummary[]
+    }
+  }
+}
+
+export interface LedgerValuation {
+  account_id: string
+  date: string
+  valuation_source: 'reported' | 'estimated' | null
+  cash: number | null
+  market_value: number | null
+  equity: number | null
+  net_flow: number
+  pnl: number | null
+  daily_return: number | null
+  nav: number | null
+  drawdown: number | null
+  holdings: number
+  exposure: number | null
+  largest_weight: number | null
+  reason: string | null
+}
+
+export interface EquitySummary {
+  account_id: string
+  opening_source: string
+  days: number
+  valued_days: number
+  issues: Record<string, number>
+  net_flow: number
+  pnl: number | null
+  total_return: number | null
+  max_drawdown: number | null
+  peak_date: string | null
+  trough_date: string | null
+}
+
+interface EntryGroup {
+  cycles: number
+  cycle_ids: string[]
+  realized_cycles: number
+  win_rate: number | null
+  realized_pnl: number | null
+  expectancy: number | null
+  paired_5d: number
+  mean_excess_5d: number | null
+}
+
+export interface StrategyMatch {
+  strategy_id: string
+  name: string
+  source: string
+  rule: string
+  eligible: number
+  match_rate: number | null
+  excluded: Record<string, number>
+  matched: EntryGroup
+  control: EntryGroup
+}
+
 export interface TradeReviewAccount {
+  account_ref?: string
+  opening_cash?: string | null
+  opening_day?: string | null
   id: string
   name: string
   start?: string | null
@@ -3332,6 +3447,9 @@ export interface TradeReviewImport {
 }
 
 export interface TradeReviewTrade {
+  cycle_id: string
+  buy_capital_return_pct?: number | null
+  net_outcome?: 'win' | 'loss' | 'flat' | null
   id: string
   account_id: string
   symbol: string
@@ -3362,7 +3480,42 @@ export interface TradeReviewTrade {
   }[]
 }
 
+type RealizedGroup = { cycles: number; realized_pnl: number }
+export interface LedgerPerformance {
+  currency: 'CNY'
+  cycles: number
+  realized_cycles: number
+  realized_ratio: number | null
+  open_cycles: number
+  unknown_cycles: number
+  unverified_currency_cycles: number
+  proxy_cycles: number
+  realized_pnl: number | null
+  fees: number | null
+  all_cycle_fees: number | null
+  fee_to_gross_profit: number | null
+  win_cycles: number
+  loss_cycles: number
+  flat_cycles: number
+  win_rate: number | null
+  avg_net_win: number | null
+  avg_net_loss: number | null
+  expectancy: number | null
+  payoff_ratio: number | null
+  profit_factor: number | null
+  largest_win_share: number | null
+  max_consecutive_losses: number | null
+  median_holding_calendar_days: number | null
+  holding_samples: number
+  close_days: number
+  avg_cycles_per_close_day: number | null
+  daily: (RealizedGroup & { date: string; cumulative_pnl: number })[]
+  monthly: (RealizedGroup & { month: string })[]
+  by_symbol: (RealizedGroup & { symbol: string })[]
+}
+
 export interface TradeReviewOverview {
+  performance: LedgerPerformance
   summary: { count: number; realized_pnl: number | null; fees: number | null; open_count: number; unknown_count: number }
   trades: TradeReviewTrade[]
   realized_groups?: Record<'close_year' | 'close_quarter' | 'account', { key: string; count: number; realized_pnl: number }[]>
@@ -3370,7 +3523,7 @@ export interface TradeReviewOverview {
   findings: {
     id: string; title: string; detail?: string; count: number; total: number
     history_count?: number | null; history_total?: number | null; trade_ids: string[]; pnl?: number | null
-    control_count?: number
+    control_count: number
     largest_share?: number | null
     matched_mean_pnl?: number | null
     control_mean_pnl?: number | null
@@ -3381,6 +3534,7 @@ export interface TradeReviewOverview {
 }
 
 export interface TradeReviewMarket {
+  comparison: { start: string; end: string; asset_return: number; benchmark_return: number; excess_return: number } | null
   stock: { date: string; open: number; high: number; low: number; close: number; volume: number | null }[]
   index: TradeReviewMarket['stock']
   price_basis?: 'raw'
@@ -3388,6 +3542,20 @@ export interface TradeReviewMarket {
   marker_dates?: string[]
   marker_basis?: Record<string, 'trade_date' | 'settlement_proxy'>
   reason?: string | null
+}
+
+function tradeReviewQuery({ account_id, batch_id, batch_ids, start, end, symbol, market, status, outcome }: TradeReviewScope) {
+  const params = new URLSearchParams()
+  if (account_id) params.set('account_id', account_id)
+  if (batch_id) params.set('batch_id', batch_id)
+  batch_ids?.forEach(id => params.append('batch_ids', id))
+  if (start) params.set('start', start)
+  if (end) params.set('end', end)
+  if (symbol) params.set('symbol', symbol)
+  if (market) params.set('market', market)
+  if (status) params.set('status', status)
+  if (outcome) params.set('outcome', outcome)
+  return params.size ? `?${params}` : ''
 }
 
 const tradeReviewBase = '/api/trade-review'
@@ -3415,16 +3583,33 @@ const tradeReviewApi = {
     }
     return request<TradeReviewImport>(`${tradeReviewBase}/import/${action}`, { method: 'POST', body, quiet: true })
   },
-  overview: ({ account_id, batch_id, batch_ids, start, end }: TradeReviewScope) => {
-    const params = new URLSearchParams()
-    if (account_id) params.set('account_id', account_id)
-    if (batch_id) params.set('batch_id', batch_id)
-    batch_ids?.forEach(id => params.append('batch_ids', id))
-    if (start) params.set('start', start)
-    if (end) params.set('end', end)
-    return request<TradeReviewOverview>(`${tradeReviewBase}/overview${params.size ? `?${params}` : ''}`, { quiet: true })
-  },
-  market: (id: string) => request<TradeReviewMarket>(`${tradeReviewBase}/trades/${encodeURIComponent(id)}/market`, { quiet: true }),
+  snapshot: (scope: Omit<TradeReviewScope, 'batch_ids' | 'batch_id'>) =>
+    request<{ snapshot_id: string; datasets: string[] }>('/api/core/v1/snapshots', {
+      method: 'POST', body: JSON.stringify(scope), quiet: true,
+    }),
+  overview: (scope: TradeReviewScope) => request<TradeReviewOverview>(`${tradeReviewBase}/overview${tradeReviewQuery(scope)}`, { quiet: true }),
+  equity: (scope: TradeReviewScope) => request<{ rows: LedgerValuation[]; coverage: { accounts: EquitySummary[] } }>(
+    `${tradeReviewBase}/equity${tradeReviewQuery(scope)}`, { quiet: true, timeoutMs: COMPUTE_REQUEST_TIMEOUT_MS },
+  ),
+  setOpeningCash: (id: string, amount: string | null) => request<{ ok: boolean }>(
+    `${tradeReviewBase}/accounts/${encodeURIComponent(id)}/opening-cash`, { method: 'PUT', body: JSON.stringify({ amount }), quiet: true },
+  ),
+  setEquityMarks: (id: string, rows: { date: string; equity: string | null }[]) => request<{ ok: boolean }>(
+    `${tradeReviewBase}/accounts/${encodeURIComponent(id)}/equity-marks`, { method: 'PUT', body: JSON.stringify({ rows }), quiet: true },
+  ),
+  strategyMatches: (scope: TradeReviewScope) => request<{ rows: StrategyMatch[] }>(
+    `${tradeReviewBase}/strategy-matches${tradeReviewQuery(scope)}`, { quiet: true, timeoutMs: COMPUTE_REQUEST_TIMEOUT_MS },
+  ),
+  strategySnapshot: (scope: TradeReviewScope, strategy_id: string) => request<{ snapshot_id: string }>(
+    `${tradeReviewBase}/strategy-snapshot`, { method: 'POST', body: JSON.stringify({ ...scope, strategy_id }), quiet: true, timeoutMs: null },
+  ),
+  frozenMatches: (id: string) => request<{ rows: StrategyMatch[] }>(
+    `/api/core/v1/ledger/strategy-matches?snapshot_id=${encodeURIComponent(id)}`, { quiet: true },
+  ),
+  features: (scope: TradeReviewScope) => request<TradeReviewFeatures>(`${tradeReviewBase}/features${tradeReviewQuery(scope)}`, { quiet: true }),
+  market: (id: string, end?: string) => request<TradeReviewMarket>(
+    `${tradeReviewBase}/trades/${encodeURIComponent(id)}/market${tradeReviewQuery({ end })}`, { quiet: true },
+  ),
 
 }
 function listQuoteParams(extColumns?: string, includeEvents = false, asOf?: string): string {

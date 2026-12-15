@@ -32,7 +32,13 @@ _CORE_EXACT = {
     ("POST", "/snapshots"): "read:ledger",  # local query artifact only
     ("GET", "/snapshots"): "read:ledger",
     ("GET", "/snapshots/{snapshot_id}"): "read:ledger",
+    ("GET", "/ledger/performance"): "read:ledger",
+    ("GET", "/ledger/behaviors"): "read:ledger",
+    ("GET", "/ledger/executions"): "read:executions",
     ("GET", "/ledger/summary"): "read:ledger",
+    ("GET", "/ledger/equity"): "read:equity",
+    ("GET", "/ledger/strategy-matches"): "read:ledger",
+    ("GET", "/ledger/features"): "read:ledger",
     ("GET", "/ledger/cycles"): "read:ledger",
     ("GET", "/ledger/fills"): "read:ledger",
     ("GET", "/market/align"): "read:ledger",

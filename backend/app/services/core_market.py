@@ -235,6 +235,15 @@ def _benchmark(symbol):
     return None
 
 
+def read_daily_keys(repo, keys):
+    """Read exact (symbol, session) pairs once per asset class."""
+    sources = {}
+    for asset, wanted in sorted(keys.items()):
+        dates = [day for _, day in wanted]
+        sources[asset] = _read_daily(repo, asset, sorted({s for s, _ in wanted}), min(dates), max(dates), sorted(wanted))
+    return sources
+
+
 def align(repo, markers):
     keys = defaultdict(set)
     symbols = {symbol for _, symbol, _ in markers if symbol.rsplit('.', 1)[-1] in MARKETS}
@@ -248,10 +257,7 @@ def align(repo, markers):
             keys[assets[symbol]].add((symbol, day))
             if benchmarks[symbol]:
                 keys['index'].add((benchmarks[symbol], day))
-    sources = {}
-    for asset, wanted in sorted(keys.items()):
-        dates = [day for _, day in wanted]
-        sources[asset] = _read_daily(repo, asset, sorted({s for s, _ in wanted}), min(dates), max(dates), sorted(wanted))
+    sources = read_daily_keys(repo, keys)
 
     def lookup(asset, symbol, day, unavailable):
         if not symbol or not asset:
