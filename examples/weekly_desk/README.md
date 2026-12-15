@@ -15,17 +15,21 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.8.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.8.1.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
 
+## 5.8.1 键盘导航与实机回归
+
+从个股退出逐日回放或切换股票后，焦点回到观察台，方向键可以继续切股，Esc 可返回原榜。已有 5.8 宿主只需更新扩展包并重启。发布前执行[浏览器验收](../../tests/e2e/weekly-desk/README.md)，使用临时行情和真实安装包。
+
 ## 5.8.0 主题、持仓管理与可选资金试算
 
 [操作说明与验收要点](../../docs/research/weekly-desk-58.md)
 
-- 已使用 5.7 配套宿主的环境，可直接导入 `weekly-desk-v5.8.0.zip`，重启宿主并刷新 `/weekly-desk`。更早版本请先同步本 fork 的宿主前后端。无需重导三库或更改 Agent 权限。
+- 已使用 5.7 配套宿主的环境，可直接导入 `weekly-desk-v5.8.1.zip`，重启宿主并刷新 `/weekly-desk`。更早版本请先同步本 fork 的宿主前后端。无需重导三库或更改 Agent 权限。
 - `desk-style.js` 在 Shadow DOM 内继承宿主字体和 HSL 主题变量。主色走蓝色，入选原因的图标和文本来自同一分类。完整榜单、行情图和交易规则均保留。
 - `holdings.js` 复用持仓批次的读写和删除接口，`book.js` 展示合并持仓、单股走势、下跌情景和可选资金试算。模拟盘只读，历史周不读取实时账户。删除批次会同步删除其提醒，不触发交易，回退扩展无法还原已删除的记录。
 - 交付前验证空白安装、5.7 升级、跨主题与窄屏，尤其要验证只删同一股票的一笔、取消删除、清空最后一笔、重载、缺行情以及不填最高金额时不生成交易数量。

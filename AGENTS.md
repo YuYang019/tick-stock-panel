@@ -13,6 +13,13 @@
 - 方法受阻时在授权范围内换方法，继续完成独立部分。查得到的事实自己查。需要改变交付目标或存在影响方向的取舍时，先说明影响和建议，等用户决定。
 - 用实际证据回答用户关心的结果，说明影响使用的限制和未完成项。不能用已推送推断已部署。为他人撰写内容时只保留受众需要的信息。
 
+## 产品改动的底线
+
+- 从已认可的页面和宿主能力出发。局部反馈只改变相关操作，先说明保留项，避免重复建设图表、主题和数据计算。
+- 让用户直接看到已有数据能支持的结论。额外输入只限制依赖它的结果，解释为什么需要、留空会怎样。研究偏好与正式交易规则分开。
+- 可写数据要有纠错路径。检查首次使用、修改、撤销或删除、关联影响、失败与重载。只读来源和不可撤销的业务另列边界。
+- 功能通过后走一遍真实使用路径。看用户能否开始、读懂、返回和纠错，再对照宿主检查视觉及既有能力。机器检查和人工判断分别记录。
+
 ## 按需选择技能
 
 简单查询、仅同步代码等常规操作直接处理。单一专业任务直接用对应技能，跨阶段再补读。没有技能选择器时打开表中链接。
@@ -22,6 +29,7 @@
 | 恢复未完成工作、协调跨阶段任务 | [stock-mode](.agents/skills/stock-mode/SKILL.md) |
 | 合并多轮需求、澄清冲突、核对遗漏 | [stock-requirements](.agents/skills/stock-requirements/SKILL.md) |
 | 设计或评审页面、图表、原型和交互 | [stock-product-design](.agents/skills/stock-product-design/SKILL.md) |
+| 新页面、主题字体、标签层次、间距、图表样式、桌面或窄屏视觉验收 | [stock-ui-consistency](.agents/skills/stock-ui-consistency/SKILL.md) |
 | 龙头、试错、盈亏比、持仓与买卖取舍 | [stock-investment](.agents/skills/stock-investment/SKILL.md) |
 | 量价、分型、主升、分歧和多周期结构 | [stock-market-structure](.agents/skills/stock-market-structure/SKILL.md) |
 | 策略研究、回测、交易复盘与归因、是否改交易规则 | [stock-research](.agents/skills/stock-research/SKILL.md) |

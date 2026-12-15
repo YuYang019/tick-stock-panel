@@ -1,5 +1,6 @@
 """Negative examples for repository checks. Only temporary fixtures are modified."""
 
+from pathlib import Path
 from zipfile import ZipFile
 
 
@@ -57,3 +58,45 @@ def test_missing_tests_and_skips_block_delivery():
         '<testsuites><testcase name="a"><skipped/></testcase></testsuites>'
     )
     assert not desk.test_errors('<testsuites><testcase name="a"/></testsuites>')
+
+
+def test_global_theme_regressions_but_not_chart_or_tag_exceptions(tmp_path):
+    import check_ui_contracts as ui
+
+    host = Path("frontend/src/index.css")
+    style = ui.DESK / "desk-style.js"
+    for relative in (host, style):
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_bytes((ui.ROOT / relative).read_bytes())
+    template = (tmp_path / style).read_text(encoding="utf-8")
+    assert not ui.check(tmp_path)
+
+    def with_rule(rule):
+        before, end = template.rsplit("`", 1)
+        (tmp_path / style).write_text(before + rule + "`" + end, encoding="utf-8")
+        return ui.check(tmp_path)
+
+    assert not with_rule(".price {font-family: monospace} .tag {color:#639}")
+    for bad in (
+        ":host {--accent: 172 66% 57%}",
+        ".wd5 {font: 18px sans-serif}",
+        "@media (max-width:500px) { :host { --action: teal } }",
+        "* {font-family: serif}",
+    ):
+        assert with_rule(bad), bad
+    css = (tmp_path / host).read_text(encoding="utf-8")
+    (tmp_path / host).write_text(css.replace("--accent:", "--renamed:"), encoding="utf-8")
+    assert any("宿主缺少 --accent" in msg for msg in with_rule(""))
+
+
+def test_copy_hints_do_not_block_or_flag_permission_messages(tmp_path, capsys):
+    import check_ui_contracts as ui
+
+    desk = tmp_path / ui.DESK
+    desk.mkdir(parents=True)
+    (desk / "sample.js").write_text(
+        "// 核对账户\n请核对账户权限\n持仓复核口径", encoding="utf-8"
+    )
+    assert ui.review_copy(tmp_path) is None
+    hints = capsys.readouterr().err
+    assert "sample.js:3" in hints and "sample.js:2" not in hints and "sample.js:1" not in hints

@@ -9,10 +9,14 @@
 - 简化复盘时保留大盘走势与量能、持仓、行业方向、候选走势与量价、原榜名次、分类、完整列表、个股详情、星标及返回路径。
 - 试算参数集中在交易规则，系统自动核算。区分配置额度与受现金、仓位、行业和流动性约束后的参考数量。
 
+涉及样式或新增入口时读取 [stock-ui-consistency](../../.agents/skills/stock-ui-consistency/SKILL.md)。按[组件索引](../../docs/product/component-inventory.md)核实当前实现。交互变化还要运行[真实宿主浏览器验收](../../tests/e2e/weekly-desk/README.md)，查看成功截图并复查失败轨迹。
+
 ## 修改与验证
 
 | 改动 | 优先核对 | 必测反例 |
 | --- | --- | --- |
+| 持仓、资金、批次 | `book.js`、`holdings.js`、宿主 lots 和 paper | 两次买入同股，改一笔、取消删除、删一笔、刷新、清空。无资金能看盈亏，不填最高金额不试算具体股数，模拟盘只读 |
+| 视觉、看图、导航 | `desk-style.js`、`layout.js`、`desk.js`、宿主内嵌图表 | 长行业名、三行入选原因、明暗主题、手机遮挡、从第 2 页进入详情、退出回放后按 Esc 回原位 |
 | 发现、评分 | `backend/scores.py`、`priority.js`、`research.js` | 重复标签不加分，后页高分应排到首页，切回原榜名次不变。高分遇到暂停仍不能放行 |
 | 分型、主升 | `backend/motion.py`、`backend/structure.py`、`backend/evidence.py`、`insights.js` | 中矿资源 2026-04-03 的局部低点最早 04-07 可见，04-10 周线风险仍独立。截断后结果一致 |
 | 规则、试算 | `rules.js`、`advice.js`、`backend/advice.py` | 单股上限允许时，最多持有五只与 50% 首仓可保存。上限 30% 时保留草稿、提示冲突，未成交的卖款不可再用 |

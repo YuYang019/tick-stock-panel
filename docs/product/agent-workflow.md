@@ -7,7 +7,7 @@
 把 Git 仓库作为工作目录打开。若终端在仓库父目录，可运行 `codex --cd ./tick-stock-panel`。进入项目后也可用 `$stock-mode` 显式选择。技能正文按需读取。不要在父目录的会话中假设子仓库已被扫描。已开会话发现指令过期时，在目标目录新建会话。不能更改启动目录的客户端，先让它读仓库中的 AGENTS.md 并按链接加载所需内容。
 
 - [Codex 项目指令](https://developers.openai.com/codex/guides/agents-md/)沿项目根到启动目录的路径加载。根目录启动时不自动注入所有子目录的指令，因此根规范也显式指向[观察台约定](../../examples/weekly_desk/AGENTS.md)。
-- [Codex 技能](https://developers.openai.com/codex/skills/)按目录发现。这里的 9 个技能均位于仓库根的 `.agents/skills/`。其他客户端从 [CLAUDE.md](../../CLAUDE.md) 或根规范进入。无需安装第三方工作流，不写入个人全局偏好。
+- [Codex 技能](https://developers.openai.com/codex/skills/)按目录发现。这里的 10 个技能均位于仓库根的 `.agents/skills/`。其他客户端从 [CLAUDE.md](../../CLAUDE.md) 或根规范进入。无需安装第三方工作流，不写入个人全局偏好。
 - 如果找不到，依次核对仓库根、文件是否已跟踪、目录名称和大小写、指令覆盖文件、可见上下文上限、客户端版本、技能是否禁用及同名冲突。在受信任的项目中验证，避免用全局配置掩盖仓库问题。
 
 ## 本地检查
@@ -27,11 +27,13 @@ uv run --project backend --no-sync python scripts/lint_weekly_desk.py
 | 只跑静态检查和构建契约 | `python scripts/lint_weekly_desk.py --only lint` |
 | 安装前比对实际 ZIP 和源码 | `python scripts/lint_weekly_desk.py --only lint --package <文件路径>` |
 | 拆分执行 | `--only backend` 包括 lint、Ruff 和 Python 回归，`--only frontend` 包括 Node 与 DOM 回归 |
+| 检查主题覆盖和界面文案提示 | `python scripts/check_ui_contracts.py`，也由专项 lint 调用 |
+| 验证实际安装和浏览器操作 | [运行说明](../../tests/e2e/weekly-desk/README.md)，需要生产前端构建及独立浏览器依赖 |
 | 判断技能是否用对 | [新会话行为评测](agent-evals.md) |
 
 专项检查会用本地受信任的源码构建临时 ZIP，读取本地前端模块的真实默认值并比对后端。传入的交付 ZIP 只读比对成员内容，不运行、不解压到项目。任何缺失或额外文件、内容变更、关键契约不一致、空测试集、失败或跳过都要核对。仓库内当前约定，观察台根目录的 JS 及 backend 下的 Python 是发布源码，测试用 .test.mjs 和根目录的 test_*.py。
 
-常规 CI 复用后端和前端的依赖步骤。远端检查失败会显示失败状态。是否强制阻止合并取决于 GitHub 的分支保护配置。真实截图、交互质量、重要策略回测、生产环境和模型输出仍要分别验证。
+常规 CI 复用后端和前端的依赖步骤。远端检查失败会显示失败状态。是否强制阻止合并取决于 GitHub 的分支保护配置。前端生产构建后还会安装测试 ZIP，运行 Chromium，留存 7 天截图和失败轨迹。界面是否好懂、重要策略回测、生产环境和模型输出仍需分别核对。
 
 ## 维护方式
 

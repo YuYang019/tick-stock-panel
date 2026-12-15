@@ -1,0 +1,16 @@
+# 开发前复用索引
+
+这里列出检索起点。改动时核对当前版本、参数、权限及相邻测试。宿主内部组件不一定暴露给运行时扩展，先查[二次开发契约](../secondary-development.md)和[运行时桥接](../../frontend/src/extensions/runtime.tsx)。
+
+| 目标 | 入口 | 复用和边界 |
+| --- | --- | --- |
+| 主题、页面标题、弹窗 | [主题](../../frontend/src/lib/theme.ts)、[PageHeader](../../frontend/src/components/PageHeader.tsx)、[Modal](../../frontend/src/components/Modal.tsx) | 宿主 React 页面优先使用已有控件。扩展复用样式变量和既有抽屉、原生 dialog，检查键盘返回与初始焦点 |
+| 股票搜索 | [宿主 API](../../frontend/src/lib/api.ts) 的 instrumentSearch、[当周检索](../../examples/weekly_desk/research.js) | 查当前标的用已有搜索。历史检索使用当周股票池和当时名称，不能回填未来概念 |
+| 主图与缩略图 | [挂载契约](../../frontend/src/extensions/stockChart.tsx)、[内嵌图表](../../frontend/src/extensions/EmbeddedStockChart.tsx)、[原生主图](../../frontend/src/components/StockDailyKChart.tsx)、[缩略图](../../frontend/src/components/stock-table/MiniCandlestick.tsx) | 扩展通过 ctx.ui.mountStockChart 使用 detail 或 mini。切日周月复用主图，按 asOf 截断，回放用 update，退出用 unmount，保留宿主清理 portal 的时机 |
+| 批次与模拟盘 | [批次接口](../../backend/app/api/lots.py)、[持仓视图](../../examples/weekly_desk/holdings.js)、[账户摘要](../../examples/weekly_desk/book.js) | lotsList、lotSave、lotDelete 操作登记批次。删除按 ID 连带关联提醒。paperAccounts、paperOverview 在观察台只读 |
+| 行情、时效、预警 | [周快照](../../examples/weekly_desk/backend/extension.py)、[盘后任务](../../examples/weekly_desk/backend/daily_watch.py)、[证据](../../examples/weekly_desk/backend/evidence.py) | 展示完成周、最新成功日、缺数与滞后。对照图表、列表与导出的量比基准，禁止把日线修复当作周线放行 |
+| 排序、交易规则 | [分类与顺序](../../examples/weekly_desk/priority.js)、[分值](../../examples/weekly_desk/backend/scores.py)、[规则](../../examples/weekly_desk/rules.js)、[试算](../../examples/weekly_desk/backend/advice.py) | 研究分按全池排序，个人偏好仅作用于目标展示。参考股数遵守资金约束，参数可选范围检查前后端契约 |
+| 偏好、隐私、导出 | [宿主偏好](../../frontend/src/lib/uiPrefs.ts)、[首页偏好](../../examples/weekly_desk/recap.js)、[公开研究](../../examples/weekly_desk/hub.js) | 区分持久化设置、当前会话和真实批次。公开研究文件不能混入私人数据和星标顺序 |
+| 路由与历史 | [观察台](../../examples/weekly_desk/desk.js)、[往期](../../examples/weekly_desk/review.js)、[逐日回放](../../examples/weekly_desk/insights.js) | 同一研究任务原地筛选，详情返回原行。切周或更换来源后旧请求不能重写新视图 |
+
+需要新增能力时，先写下已有入口满足什么、缺什么，以及最小改动的兼容与回退路径。修改入口的同一次提交更新索引和对应测试。

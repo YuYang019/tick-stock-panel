@@ -587,6 +587,8 @@ function mountDesk(el,ctx){
     }
     else return
     render(y)
+    // Replay and switching replace the focused control. Keep keyboard events in this shadow root.
+    if(a==='endReplay'||a==='switch')main.focus({preventScroll:true})
     if(sectorY&&$('.wp-sectors'))$('.wp-sectors').scrollTop=sectorY
   }
   const request=(key,date)=>ctx.api.extensionRequest('research.weekly-desk',key+'?as_of='+date+(key==='swing'?'&include_context=true':''),{timeoutMs:120000})

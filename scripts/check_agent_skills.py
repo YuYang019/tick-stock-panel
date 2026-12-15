@@ -18,6 +18,7 @@ REQUIRED = {
     "stock-mode",
     "stock-requirements",
     "stock-product-design",
+    "stock-ui-consistency",
     "stock-investment",
     "stock-market-structure",
     "stock-research",

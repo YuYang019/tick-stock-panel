@@ -99,8 +99,10 @@ def lint(artifact=None):
     import yaml
     from examples.weekly_desk.backend import agent, extension
     from check_agent_skills import check
+    from check_ui_contracts import check as check_ui, review_copy
 
-    errors = check(ROOT)
+    errors = check(ROOT) + check_ui(ROOT)
+    review_copy(ROOT)
     manifest = yaml.safe_load((DESK / "extension.yaml").read_text(encoding="utf-8"))
     version = manifest["version"]
     page = build.page()
@@ -160,6 +162,8 @@ def backend():
             "check",
             "examples/weekly_desk",
             "scripts/check_agent_skills.py",
+            "scripts/check_ui_contracts.py",
+            "tests/e2e/weekly-desk",
             "scripts/lint_weekly_desk.py",
             "scripts/test_stock_checks.py",
         ],

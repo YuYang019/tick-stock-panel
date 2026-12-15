@@ -109,6 +109,39 @@ jobs:
       - name: 构建 (tsc + vite)
         run: pnpm build
 
+      # Reuse the production dist. No production server, API keys or external
+      # market data are needed by the temporary installation.
+      - uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: 安装观察台实机测试后端
+        working-directory: backend
+        run: uv sync --extra dev --frozen --python 3.12
+
+      - name: 安装锁定的 Chromium 和中文字体
+        working-directory: tests/e2e/weekly-desk
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps --only-shell chromium
+          sudo apt-get install -y fonts-noto-cjk
+
+      - name: 安装周线观察台并运行浏览器验收
+        working-directory: backend
+        timeout-minutes: 12
+        run: uv run --no-sync python ../tests/e2e/weekly-desk/run.py
+
+      - name: 保存模拟环境截图和失败轨迹
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-desk-browser
+          path: |
+            tests/e2e/weekly-desk/test-results/*/*.png
+            tests/e2e/weekly-desk/test-results/*/trace.zip
+          retention-days: 7
+          if-no-files-found: warn
+
   windows-mining-lock:
     name: Windows mining lock recovery
     runs-on: windows-latest
