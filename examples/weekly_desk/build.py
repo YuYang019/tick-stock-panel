@@ -22,6 +22,7 @@ def page():
             "advice",
             "trade-panel",
             "alerts",
+            "book",
             "holdings",
             "watch-research",
             "hub",

@@ -141,7 +141,7 @@ function wdEditRules(container,current,onSave){
       .wd-rules details {border-top:1px solid var(--bd);padding:12px 0}
       .wd-rules summary {color:var(--ink);font-size:14px;font-weight:500}
       .wd-rules summary:focus-visible {outline:2px solid var(--teal)}
-      .wd-rules select {width:100%;padding:8px;background:var(--base);border:1px solid var(--bd);border-radius:7px}
+      .wd-rules select {width:100%;padding:8px;background:var(--canvas);border:1px solid var(--bd);border-radius:7px}
       .wd-rules .wr-actions {position:sticky;bottom:0;z-index:1;background:var(--bg);border-top:1px solid var(--bd);padding:13px 0 3px}
       .wd-rules [role=status]:not(:empty) {margin-bottom:10px}
       .wd-rules .wr-actions .link {margin-right:auto}

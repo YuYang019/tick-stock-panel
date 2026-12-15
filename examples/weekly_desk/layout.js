@@ -11,6 +11,12 @@ const weeklyUI = (() => {
       return '<span class="' + tone(shown) + '">' + pct(shown, n) + '</span>'
     }
   const icons = {
+    gem: 'M7 4h10l5 6-10 11L2 10zM2 10h20M7 4l5 17 5-17',
+    pullback: 'M3 19h5a4 4 0 004-4V5m-5 5 5-5 5 5',
+    cycle: 'M20 10a8 8 0 10-1 7M20 4v6h-6',
+    alert: 'M5 5a10 10 0 000 14M19 5a10 10 0 010 14M8 8a6 6 0 000 8M16 8a6 6 0 010 8M12 12h.01',
+    trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
+    caution: 'M12 3L2 21h20L12 3zM12 10v4m0 3h.01',
     grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     list: 'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1',
     stock: 'M5 3v4m0 9v5M3 7h4v9H3zM12 1v3m0 7v7M10 4h4v7h-4zM19 6v4m0 9v4M17 10h4v9h-4z',

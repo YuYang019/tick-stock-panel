@@ -72,7 +72,7 @@ function wdTradePanel(el,plan,tools,onCycle){
       delta<0?'下个交易日开盘复核，'+operation(i)+'，保留 '+fmt(target)+' 股。停牌或跌停无法成交时保留提醒。':
       (qty?'维持 '+fmt(qty)+' 股。':'暂不开仓。')+(blocked?blocked+'。':reason+'。')
     const next=i.action==='退出'?'退出后等周收重新站上 '+ma+'，再看能否突破前四周高点。':
-      qty||delta>0?'若下周收盘跌破届时的 '+ma+'，优先复核退出。'+(delta>0&&!trial?'若跌回前高下方，核对突破是否失效。':''):
+      qty||delta>0?'若下周收盘跌破届时的 '+ma+'，优先检查退出条件。'+(delta>0&&!trial?'若跌回前高下方，核对突破是否失效。':''):
       q.reversal_rank?'过渡期空仓时复核放量收复信号，强市等趋势突破。':
       '等强市且趋势突破，13 周涨幅在上限内，再核对现金和仓位。'
     const section=(icon,title,text)=>'<div class="tp-fact">'+ic(icon)+'<div><b>'+title+'</b><p>'+esc(text)+'</p></div></div>'
@@ -90,7 +90,7 @@ function wdTradePanel(el,plan,tools,onCycle){
       ${tools.tape?wdDailyText(tools.tape,data,symbol,true):''}
       <div class="row wrap"><h3>周收 · ${esc(reason)}</h3>${ok?btn('edit:'+symbol,'备注','edit','link'):''}</div>
       ${i.action==='待核对'?'<p>行情或持仓有缺项，不推算买卖数量。</p>':
-        section('stock','触发依据',trigger)+section('date','执行时点',when)+section('history','下次复核',next)}
+        section('stock','为什么这样判断',trigger)+section('date','什么时候看',when)+section('history','接下来关注',next)}
       ${i.pressure&&typeof wdTradeRisk==='function'?wdTradeRisk(i,plan,data):''}
       ${data.quality?.rows[symbol]?wdQualityNote(data.quality.rows[symbol],q):''}
       <div class="tp-math">

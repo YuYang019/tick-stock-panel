@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 
-const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','holdings','relative','review','layout','quality','recap','priority','insights','ledger','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
+const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','book','holdings','relative','review','layout','quality','recap','priority','insights','ledger','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
   k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const harness=source+`
 let document
@@ -199,7 +199,7 @@ test('holds, quote and risk controls in shell',async t=>{
   await tick()
   assert.equal(n,1)
   assert.equal(find('[data-book]').options.length,2)
-  assert.equal(mounted.size,1)
+  assert.deepEqual([...mounted.values()].map(p=>p.mode).sort(),['detail','mini'])
   assert.equal(find('[data-plot]').dataset.plot,codes[0])
   click('[data-decide]')
   assert.ok(find('[role="dialog"]'))
@@ -410,10 +410,11 @@ test('an account is verified once for the current ledger, cash is shared, and a 
   lots.push({symbol:codes[0],buy_date:end,qty:100,cost_price:33})
   click('[data-a="v:2"]')
   await tick()
-  assert.equal(find('[data-budget-verified]').checked,false)
+  assert.equal(find('[data-funds]').hidden,true)
   assert.equal(find('.tp-table'),null)
   click('[data-a="v:0"]')
-  assert.match(find('.recap-pair').textContent,/尚未核对/)
+  assert.match(find('.recap-pair').textContent,/100 股/)
+  assert.doesNotMatch(find('.recap-pair').textContent,/总仓位/)
   click('[data-a="v:2"]')
   await tick()
   click('[data-a="booktab:2"]')
@@ -617,7 +618,8 @@ test('the recap keeps market, sector and price evidence alongside the decision',
   assert.match(find('.recap-direction').textContent,/医疗设备/)
   assert.match(find('.recap-row[data-source="trend"]').textContent,/突破第 2 名/)
   assert.match(find('.recap-row[data-source="trend"]').textContent,/日均量比 1\.80×/)
-  assert.ok(find('.recap-row[data-source="quality"] svg'))
+  assert.ok(find('.recap-row[data-source="quality"] .pick-quality svg'))
+  assert.match(find('.recap-row[data-source="trend"] .pick-trend').textContent,/趋势突破/)
   assert.equal(root.querySelectorAll('.recap-tabs button').length,5)
   assert.ok(find('[data-a="boards"]'))
 })
@@ -629,7 +631,7 @@ test('opening the recap, browsing a thin market and returning from boards never 
   const {find,click}=f.mount()
   await tick()
   assert.match(find('.recap-hero').textContent,/先核对市场行情/)
-  assert.match(find('.recap-pair').textContent,/尚未核对/)
+  assert.match(find('.recap-pair').textContent,/查看或添加持仓/)
   click('[data-a="recap:near"]')
   assert.match(find('.recap').textContent,/质量资料暂不可用/)
   click('[data-a="boards"]')
@@ -800,4 +802,101 @@ test('replay updates one native chart, hides later labels and leaves portal disp
   stop()
   target.replaceChildren()
   assert.doesNotThrow(cleanup)
+})
+
+function mockBook(t){
+  const f=fixture(t)
+  if(!f)return
+  const {api,window}=f,request=api.extensionRequest
+  window.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  window.HTMLDialogElement.prototype.close=function(){this.open=false}
+  const lots=[{id:'lot_a',symbol:codes[0],qty:100,cost_price:28,buy_date:end,target_pct:10},
+    {id:'lot_b',symbol:codes[0],qty:300,cost_price:32,buy_date:dateAt(-1)}]
+  const calls=[]
+  api.lotsList=async()=>({lots:structuredClone(lots)})
+  api.lotSave=async l=>({ok:true,lot:l})
+  api.lotDelete=async id=>{
+    calls.push(id)
+    lots.splice(lots.findIndex(x=>x.id===id),1)
+    return {ok:true}
+  }
+  api.paperAccounts=async()=>({accounts:[{id:'demo'}]})
+  api.paperOverview=async()=>({account_id:'demo',total:10000,holdings:[{symbol:codes[0],qty:100,avg_cost:30,market_value:4000}]})
+  api.extensionRequest=async(id,path,options)=>{
+    if(path.startsWith('advice?')){calls.push('advice');throw Error('no funds')}
+    const r=await request(id,path,options)
+    if(path.startsWith('discover?')){
+      r.columns.push('raw_close','m10','prev_close','prev_m10','twice','danger','accelerated','return_watch','m30')
+      for(const row of r.rows)row.push(40,30,34,29,false,false,false,false,26)
+    }
+    return r
+  }
+  return {...f,...f.mount(),lots,calls}
+}
+
+test('funds optional, grouped cost uses raw prices, a single deletion cannot remove the other lot',async t=>{
+  const h=mockBook(t);if(!h)return
+  const {click,find,calls}=h
+  await tick()
+  click('[data-a="v:2"]')
+  await tick()
+  assert.match(find('.wh-stats').textContent,/16,000.00/)
+  assert.match(find('.wh-stats').textContent,/3,600.00/)
+  assert.match(find('.wh-row[data-idx]').textContent,/成本 31.00/)
+  assert.equal(h.detail().symbol,codes[0])
+  click('[data-open-calc]')
+  find('[data-budget-assets]').value='80000'
+  click('[data-budget-verified]')
+  assert.match(find('[data-funds]').textContent,/20.0%/)
+  assert.equal(find('.tp-table'),null)
+  click('[data-batches]')
+  click('[data-delete-lot="0"]')
+  assert.match(find('[data-lot-form]').textContent,/关联的提醒/)
+  click('[data-lot-form] [data-cancel]')
+  assert.deepEqual(calls,[])
+  click('[data-delete-lot="0"]')
+  click('[data-confirm-delete]')
+  click('[data-confirm-delete]')
+  await tick()
+  assert.deepEqual(calls,['lot_a'])
+  assert.equal(h.lots.length,1)
+  assert.match(find('.wh-row[data-idx]').textContent,/300 股/)
+  assert.equal(find('[data-funds]').hidden,true)
+  click('[data-a="v:0"]')
+  assert.match(find('.recap-position').textContent,/300 股/)
+  click('[data-a="v:2"]')
+  await tick()
+  click('[data-delete-lot]')
+  click('[data-confirm-delete]')
+  await tick()
+  assert.deepEqual(calls,['lot_a','lot_b'])
+  assert.equal(h.detail(),undefined)
+  assert.equal(find('.wh-row[data-idx]'),null)
+  click('[data-a="v:0"]')
+  assert.equal(find('.recap-position'),null)
+})
+
+test('changed lots require a refresh, failed deletes never remove visible rows, paper stays read only',async t=>{
+  const h=mockBook(t);if(!h)return
+  const {click,find,calls}=h
+  await tick()
+  click('[data-a="v:2"]')
+  await tick()
+  click('[data-batches]')
+  click('[data-delete-lot="0"]')
+  h.lots[0].qty=200
+  click('[data-confirm-delete]')
+  await tick()
+  assert.deepEqual(calls,[])
+  assert.match(find('[data-lot-form] [role=alert]').textContent,/刷新/)
+  click('[data-lot-form] [data-cancel]')
+  h.api.lotDelete=async()=>{throw Error('unavailable')}
+  click('[data-delete-lot="1"]')
+  click('[data-confirm-delete]')
+  await tick()
+  assert.match(find('[data-lot-form] [role=alert]').textContent,/未确认删除/)
+  assert.match(find('.wh-row[data-idx]').textContent,/400 股/)
+  click('[data-lot-form] [data-cancel]')
+  const book=find('[data-book]');book.value='demo';await book.onchange()
+  assert.equal(find('[data-delete-lot],[data-change-lot],[data-add-lot]'),null)
 })

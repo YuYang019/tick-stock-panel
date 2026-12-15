@@ -79,7 +79,7 @@ test('entry check leaves the research list intact and applies the gain cap only 
   const check=(state,r13,adv20=12000000)=>swingReview({market:{state}},{stock:{r13},adv20,trend_rank:1,reversal_rank:1})
   assert.match(check('dry',.25),/暂停新增/)
   assert.match(check('transition',.7),/10%/)
-  assert.match(check('up',.5),/空位/)
+  assert.match(check('up',.5),/持仓名额、现金和回撤/)
   assert.match(check('up',.501),/跳过/)
   assert.match(check('up',.12,null),/暂停新增/)
 })

@@ -58,7 +58,7 @@ function holdingBudget({day,swing,count,cap,assets,peak,cash,verified,locked,pro
   if (problem) reasons.push(problem)
   if (!positive(assets) || !positive(peak)) reasons.push('缺少含现金总资产或历史净值高点')
   else if (peak<assets) reasons.push('历史高点不能低于当前总资产')
-  else if (verified!==true) reasons.push('请先核对同一账户的净值口径')
+  else if (verified!==true) reasons.push('请填写同一账户的资金数据')
   if (!free) reasons.push(count>limit?'已超过持仓上限':'没有持仓空位')
   const transitional=state==='transition'||state==='dry'&&rules?.blockDry===false
   if (transitional) {
@@ -74,18 +74,58 @@ function holdingBudget({day,swing,count,cap,assets,peak,cash,verified,locked,pro
   return {state,marketLabel,limit,free,target,drawdown,lock,reasons,trial,review}
 }
 
+function wdCombineLots(snapshot,data,paper){
+  const positive=x=>Number.isFinite(x)&&x>0
+  const market = new Map(snapshot.stocks.map(s=>[s.symbol,s]))
+  const combined = new Map()
+  let later=0, empty=0, undated=0
+  for (const item of data) {
+    const d=paper?'':item.buy_date
+    const date=/^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d))
+      && new Date(d).toISOString().slice(0,10)===d ? d : ''
+    if (date && date > snapshot.day) {later++; continue}
+    if (!item.symbol?.trim() || !positive(item.qty)) {empty++; continue}
+    if (!paper && !date) undated++
+    const symbol=item.symbol.trim().toUpperCase()
+    const row=combined.get(symbol) || {symbol,qty:0,cost:0,value:0,count:0,buyDate:date}
+    // The empty string sorts first. One undated lot makes the start unknown.
+    if (date<row.buyDate) row.buyDate=date
+    const quote=paper && item.asset_type && item.asset_type!=='stock' ? undefined : market.get(symbol)
+    const unit=paper ? item.avg_cost : item.cost_price
+    if(paper&&Number.isSafeInteger(item.available_qty)&&item.available_qty>=0&&item.available_qty<=item.qty)
+      row.sellable=(row.sellable??0)+item.available_qty
+    row.qty+=item.qty
+    row.cost=positive(unit) ? row.cost+item.qty*unit : NaN
+    // Ledger costs are raw. Adjusted closes are only compared with adjusted MAs.
+    row.value+=paper ? (positive(item.market_value) ? item.market_value : NaN)
+                     : (positive(quote?.raw_close) ? item.qty*quote.raw_close : NaN)
+    row.count++
+    row.quote=quote
+    combined.set(symbol,row)
+  }
+
+  const rows=[...combined.values()]
+  for (const r of rows) {
+    const q=r.quote
+    r.name=q?.name || r.symbol
+    r.sector=q?.l1_name
+    Object.assign(r,holdingWeek(q))
+  }
+  return {rows,later,empty,undated}
+}
+
 // One account at a time. Persist only explicitly submitted host lots. Never place orders.
 function mountHoldings(el, ctx, tools) {
   const demo = !!(ctx.demo || tools.demo)
   const locks=tools.holdingLocks || new Set()
   const {rules,session={}}=tools
-  let releaseTrades, adviceTicket=0
+  let releaseBoard, releaseEditor
   el.innerHTML = `
     <style>
       .wd-book {
         --line:var(--bd,light-dark(#dce3ea,#2b313c));--wash:var(--bg,light-dark(white,#15191f));
         --subtle:var(--lift,light-dark(#f1f5f8,#1c222c));--muted:var(--dim,light-dark(#516171,#a0adbe));
-        --brand:var(--teal,light-dark(#087065,#58ded1));--caution:var(--amber,light-dark(#895106,#f3bf70));
+        --brand:var(--blue,light-dark(#2059ac,#85b5ff));--caution:var(--amber,light-dark(#895106,#f3bf70));
         --warm:light-dark(#fff5df,#30271f);
         container-type:inline-size;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.6
       }
@@ -181,20 +221,18 @@ function mountHoldings(el, ctx, tools) {
       }
     </style>
     <section class="wd-book">
-      <div data-lot-editor></div>
-      <details data-account open>
-      <summary>账户详情 · <span data-account-name>先核对总资产与历史净值高点</span></summary>
-      <div class="wb-head">
-        <div class="wb-flex"><label>来源 <select data-book><option value="">持仓提醒 · 登记批次</option></select></label>
+      <div class="wb-head wh-toolbar">
+        <div class="wb-flex"><label>持仓来源　<select data-book><option value="">手动登记</option></select></label>
           <button data-reload>刷新</button>${demo ? '<span class="tag hot">虚构持仓示例</span>' : '<a href="/lots">持仓提醒 ↗</a><a href="/paper">模拟盘 ↗</a>'}
         </div>
-        <small>模拟盘只读 · 不会下单</small>
+        <div class="wb-flex">${rules?'<button data-open-calc disabled>算仓位</button>':''}<div data-lot-editor></div></div>
       </div>
       <small role="status" data-status></small>
+      <div data-board></div><div class="amber" data-book-note role="status"></div>
+      <dialog class="wh-dialog" data-calc aria-label="算仓位与回撤"></dialog>
       <div data-budget></div>
-      </details>
-      <div data-trades></div>
-      <details data-evidence open><summary>持仓明细、退出复核与压力测试 · 标准周线口径</summary>
+      <div data-trades></div><div data-chart></div>
+      <details data-evidence ${rules?'':'open'}><summary>更多持仓明细、退出条件与行业风险</summary>
       <div data-review></div></details>
     </section>`
   const $ = selector => el.querySelector(selector)
@@ -232,7 +270,7 @@ function mountHoldings(el, ctx, tools) {
     try {
       active.dispose=mountRiskReview(panel,ctx,{symbol,name,buyDate,weekDay,...(rules?{peakDrop:rules.peakDrop}:{})})
     } catch {
-      panel.textContent='退出复核暂不可用。请核对扩展版本，或收起后重试。'
+      panel.textContent='暂时无法读取退出条件。请核对扩展版本，或收起后重试。'
     }
   }
 
@@ -251,21 +289,25 @@ function mountHoldings(el, ctx, tools) {
       && rows.every(r=>positive(r.quote?.raw_close) && Math.abs(r.qty*r.quote.raw_close-r.value)<=.011))
     const problem=!paperMatch?'模拟盘状态、现金或同周收盘估值未核实':
       incomplete||rows.some(r=>!r.complete || !positive(r.value) || !Number.isSafeInteger(r.qty))?'持仓日期、价格或周线依据不全':''
+    if(rules){
+      releaseBoard=wdBookPanel(el,ctx,tools,{snapshot,payload,paper,rows,problem,paperMatch,incomplete,locks,
+        showWeights:assets=>{currentAssets=assets;showWeights()}})
+      return
+    }
     const entry='type="text" inputmode="decimal" autocomplete="off" placeholder="待核对"'
     budget.innerHTML=`<section class="wd-budget">
       <div class="wb-panel">
         <div class="wb-head"><div class="wb-flex"><h3>账户概况</h3><small>周线截至 ${day}</small></div>
-          ${rules?'<small>持仓上限 '+rules.slots+' 只 · 可在交易规则修改</small>':'<label>持仓上限 <select data-budget-limit><option value="2">2 只</option><option value="3">3 只</option></select></label>'}
+          <label>持仓上限 <select data-budget-limit><option value="2">2 只</option><option value="3">3 只</option></select></label>
         </div>
         <div class="wb-flex">
           ${paper?'':'<label>含现金总资产 / 元 <input data-budget-assets '+entry+'></label>'}
           <label>历史净值高点 / 元 <input data-budget-peak ${entry}></label>
-          <label><input type="checkbox" data-budget-verified autocomplete="off"> 已核对全部持仓与同口径净值，已调整出入金</label>
-          ${rules?'<small>勾选后将持仓、总成本、净值、星标和规则发往本工作台试算，不保存试算请求。</small>':''}
+          <label><input type="checkbox" data-budget-verified autocomplete="off"> 已填写全部持仓，最高金额已扣除出入金影响</label>
         </div>
         <div data-budget-status role="status"></div>
         <details>
-          <summary>仓位与净值口径</summary>
+          <summary>仓位和回撤怎么算？</summary>
           <small>回撤 ${pause}% 暂停新增，${stop}% 锁定本账户至离开观察台。该提示无法保证实际亏损上限。切换来源或刷新后需重新核对。</small>
           <small>${entryPct}% 是总资产中的首次建仓参考目标，实际仓位可随价格漂移。个股还需核对涨幅、可用现金和近 20 日均成交额的 1% 上限。仅复盘，不自动调仓。</small>
         </details>
@@ -273,21 +315,15 @@ function mountHoldings(el, ctx, tools) {
     </section>`
     const limit=$('[data-budget-limit]'),peak=$('[data-budget-peak]'),verified=$('[data-budget-verified]')
     const nav=paper?null:$('[data-budget-assets]')
-    const fingerprint=JSON.stringify([key,snapshot.day,snapshot.swing?.source_id,payload.cash,payload.total,problem,
-      rows.map(r=>[r.symbol,r.buyDate,r.qty,r.cost,r.value,r.sellable])])
-    const saved=session.account?.fingerprint===fingerprint?session.account:null
-    const draft=session.account?.id===book.value?session.account:null
-    const cycles=saved?.cycles||new Set()
-    if(limit)limit.value='2'
-    peak.value=draft?.peak||''
-    verified.checked=saved?.verified||false
-    if (nav) nav.value=draft?.nav||''
+    limit.value='2'
+    peak.value=''
+    if(nav)nav.value=''
+    verified.checked=false
     const read=input=>{
       const value=input.value.trim()
       return /^\d+(?:\.\d{1,2})?$/.test(value)&&Number(value)<=Number.MAX_SAFE_INTEGER/100 ? Number(value) : NaN
     }
-    async function update() {
-      const ticket=++adviceTicket
+    function update() {
       const assets=paper?payload.total:read(nav)
       const cash=paper?payload.cash:incomplete?NaN:Math.round((assets-invested)*100)/100
       const inputs={day:snapshot.day,swing:snapshot.swing,count:rows.length,cap:Number(limit?.value),
@@ -295,49 +331,8 @@ function mountHoldings(el, ctx, tools) {
         problem:tools.current&&!tools.current()?'已跨周，请重新扫描':problem}
       const b=holdingBudget(inputs)
       if (b.lock) locks.add(key)
-      let plan
-      if(rules){
-        // A quick visit to this tab may finish before advice returns. Retain
-        // the last verified recap only for an identical ledger and decision input.
-        const context=JSON.stringify([fingerprint,assets,inputs.peak,[...cycles],[...tools.watch],rules])
-        const recap=inputs.verified&&!inputs.problem&&session.account?.context===context?session.account.recap:null
-        session.account={context,recap,fingerprint,id:book.value,peak:peak.value,nav:nav?.value,verified:verified.checked,cycles}
-        releaseTrades?.()
-        releaseTrades=null
-        const view=$('[data-trades]')
-        view.replaceChildren()
-        if(inputs.verified&&!inputs.problem&&tools.data.planReady&&Number.isFinite(b.drawdown)&&
-          Number.isFinite(cash)&&cash>=0&&invested<=assets+.01){
-          view.textContent='正在核对当周仓位…'
-          $('[data-budget-status]').replaceChildren()
-          try{
-            plan=await wdFetchAdvice(ctx.api,inputs,rows,cycles,tools)
-          }catch{
-            plan={blocked:'无法核对当周仓位，请检查持仓后刷新重试'}
-          }
-          if(disposed||ticket!==adviceTicket)return
-          if(tools.current&&!tools.current())plan={blocked:'已跨周，请重新扫描'}
-          view.replaceChildren()
-        }else{
-          plan={blocked:inputs.problem||(!tools.data.planReady?'同周规则数据待核对':'先核对账户与净值')}
-        }
-        const confirmed=plan.ready===true
-        $('[data-evidence]').open=!confirmed
-        $('[data-evidence]').hidden=!rows.length&&!incomplete
-        $('[data-account]').open=!confirmed
-        $('[data-account-name]').textContent=(paper?book.selectedOptions[0].textContent:'登记批次')+
-          (confirmed?' · 已核对 · 净值回撤 '+share(b.drawdown):' · 请核对全部持仓与净值')
-        if(!confirmed)delete session.account.recap
-        if(confirmed)tools.onReview?.(plan)
-        if(confirmed)releaseTrades=wdTradePanel(view,plan,tools,symbol=>{
-          if(cycles.has(symbol))cycles.delete(symbol)
-          else cycles.add(symbol)
-          session.selected=symbol
-          update()
-        })
-      }
-      const title=b.lock?'风险锁定':plan?(plan.blocked?'暂停新增':'账户核对完成'):b.review?'仅复核趋势候选':b.trial?'空仓过渡 · 仅模拟观察':'暂停新增'
-      const detail=plan?(inputs.problem||plan.blocked||'每只股票的买卖条件见下方建议。'):b.trial?'放量收复仅模拟 1 只，'+Math.round(100*(rules?.trial??.1))+'% 参考金额 '+amount(assets*(rules?.trial??.1))+' 元。':
+      const title=b.lock?'风险锁定':b.review?'仅复核趋势候选':b.trial?'空仓过渡 · 仅模拟观察':'暂停新增'
+      const detail=b.trial?'放量收复仅模拟 1 只，'+Math.round(100*(rules?.trial??.1))+'% 参考金额 '+amount(assets*(rules?.trial??.1))+' 元。':
         b.review?'账户与大盘条件已核对，仍需单独检查个股。':b.reasons.join(' · ')
       // Do not round a value just below a threshold onto that threshold.
       const loss=Number.isFinite(b.drawdown)?(Math.floor(b.drawdown*1e4+1e-8)/100).toFixed(2)+'%':'—'
@@ -348,7 +343,7 @@ function mountHoldings(el, ctx, tools) {
         const w=r.value/assets,delta=Math.round((w-entryPct/100)*1000)/10
         return '<span>'+esc(r.name)+' '+share(w)+'（'+(delta>0?'+':'')+delta.toFixed(1)+' 个百分点）</span>'
       }).join(''):''
-      const warning=plan?!!plan.blocked:b.reasons.length>0
+      const warning=b.reasons.length>0
       const width=Number.isFinite(b.drawdown)?Math.min(100,b.drawdown*100):0
       $('[data-budget-status]').innerHTML=`
         <div class="wb-group wb-hint ${warning?'wb-alert':''}">
@@ -385,47 +380,12 @@ function mountHoldings(el, ctx, tools) {
 
   function present(snapshot, payload, paper) {
     const data = paper ? payload.holdings ?? [] : payload.lots
+    if(rules)tools.onSource?.(paper)
     if(!paper&&!demo&&ctx.api.lotSave&&tools.current){
-      wdRegisterLots($('[data-lot-editor]'),ctx,snapshot,data,tools,()=>{
-        load()
-      })
+      releaseEditor=wdRegisterLots(el,ctx,snapshot,data,tools,load)
     }
-    const market = new Map(snapshot.stocks.map(s=>[s.symbol,s]))
-    const combined = new Map()
-    let later=0, empty=0, undated=0
-    for (const item of data) {
-      const d=paper?'':item.buy_date
-      const date=/^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d))
-        && new Date(d).toISOString().slice(0,10)===d ? d : ''
-      if (date && date > snapshot.day) {later++; continue}
-      if (!item.symbol?.trim() || !positive(item.qty)) {empty++; continue}
-      if (!paper && !date) undated++
-      const symbol=item.symbol.trim().toUpperCase()
-      const row=combined.get(symbol) || {symbol,qty:0,cost:0,value:0,count:0,buyDate:date}
-      // The empty string sorts first. One undated lot makes the start unknown.
-      if (date<row.buyDate) row.buyDate=date
-      const quote=paper && item.asset_type && item.asset_type!=='stock' ? undefined : market.get(symbol)
-      const unit=paper ? item.avg_cost : item.cost_price
-      if(paper&&Number.isSafeInteger(item.available_qty)&&item.available_qty>=0&&item.available_qty<=item.qty)
-        row.sellable=(row.sellable??0)+item.available_qty
-      row.qty+=item.qty
-      row.cost=positive(unit) ? row.cost+item.qty*unit : NaN
-      // Ledger costs are raw. Adjusted closes are only compared with adjusted MAs.
-      row.value+=paper ? (positive(item.market_value) ? item.market_value : NaN)
-                       : (positive(quote?.raw_close) ? item.qty*quote.raw_close : NaN)
-      row.count++
-      row.quote=quote
-      combined.set(symbol,row)
-    }
-
-    const rows=[...combined.values()]
+    const {rows,later,empty,undated}=wdCombineLots(snapshot,data,paper)
     if(tools.session)session.heldKeys=rows.map(r=>r.symbol)
-    for (const r of rows) {
-      const q=r.quote
-      r.name=q?.name || r.symbol
-      r.sector=q?.l1_name
-      Object.assign(r,holdingWeek(q))
-    }
     rows.sort((a,b)=>Number(b.confirmed)-Number(a.confirmed)
       || Number(b.risk)-Number(a.risk) || (b.value||0)-(a.value||0))
     const priced=rows.filter(r=>positive(r.value))
@@ -443,6 +403,7 @@ function mountHoldings(el, ctx, tools) {
     if (priced.some(r=>!r.sector)) warnings.push(`${share(weight(sum(priced.filter(r=>!r.sector))))} 未匹配一级行业`)
     const partial=priced.filter(r=>!r.complete)
     if (partial.length) warnings.push(`${share(weight(sum(partial)))} 周线依据不全，仅统计已确认的转弱条件`)
+    $('[data-evidence]').hidden=!rows.length
     showBudget(snapshot,payload,paper,rows,!!(later||undated||empty||priced.length!==rows.length))
     if (!rows.length) {
       review.innerHTML=`<div class="wb-panel wb-group">${paper?'该账户暂无持仓。':'暂无有效批次。请先添加持仓，或选择已有模拟盘。'}<small>${warnings.join(' · ')}</small></div>`
@@ -450,14 +411,14 @@ function mountHoldings(el, ctx, tools) {
     }
     const basis=paper?'账户总资产':'已定价持仓'
     const note=paper ? `当前模拟盘${payload.estimating?'盘中估值':'估值'}，权重包含现金。行情缺失时宿主可能按成本计价。仅技术状态采用周线日期。`
-                     : '持仓市值按登记股数和当周未复权收盘价估算。请在持仓提醒中核对卖出、分红和送转后的数量与成本。'
+                     : '持仓市值按登记股数和当周未复权收盘价估算。卖出、分红或送转后，请修改对应的股数和成本。'
     const weakValue=sum(weak)
     const weakLabel=weak.length||priced.some(r=>r.known)?share(weight(weakValue)):'—'
     const max=priced.reduce((v,r)=>Math.max(v,r.value),0)
     review.innerHTML=`
       ${warnings.length?'<p class="wb-group wb-alert wb-hint">'+warnings.join(' · ')+'</p>':''}
-      <div class="wb-head"><h3>持仓逐只复核</h3>
-        <div class="wb-flex"><small>转弱优先 · ${rows.filter(r=>r.risk).length} 只需要复核</small>
+      <div class="wb-head"><h3>各股风险</h3>
+        <div class="wb-flex"><small>风险优先 · ${rows.filter(r=>r.risk).length} 只需留意</small>
           <select data-scope aria-label="持仓范围"><option value="all">全部持仓</option>
             <option value="risk">仅看转弱</option><option value="unknown">数据不完整</option>
           </select>
@@ -466,7 +427,7 @@ function mountHoldings(el, ctx, tools) {
       <div data-lines></div>
       <small class="wb-group">${note}</small>
       <details class="wb-panel" data-stress>
-        <summary>行业集中与压力测试　·　已识别转弱权重 ${weakLabel}（占${basis}）</summary>
+        <summary>持仓集中在哪些行业？如果再跌会损失多少？　·　已识别转弱权重 ${weakLabel}（占${basis}）</summary>
         <small>${snapshot.day ? '周线截至 '+esc(snapshot.day)+' · '+esc(snapshot.source) : '周线暂不可用，仅显示模拟盘估值'}</small>
         <div class="metrics">
           ${metric(basis+' / 元',amount(paper||priced.length?total:NaN),paper?'现金 '+amount(payload.cash):'已定价 '+priced.length+' / '+rows.length+' 只')}
@@ -485,11 +446,11 @@ function mountHoldings(el, ctx, tools) {
         <small>转弱指周收低于十周线或三十周线，或近四周加速后周收低于五周线。每只只计一次，其他资产价格不变。情景估算不代表预测。</small>
       </details>
       <details class="wb-panel">
-        <summary>持仓复核口径</summary>
+        <summary>这些数字怎么算？</summary>
         <small>距十周线按前复权周收相对十周线的偏离计算。持仓成本和浮动使用登记成本或模拟盘估值。</small>
         <small>到线幅度从本周复权收盘价算至当周均线。趋势看十周线，周期反转另看二十四周线。首次跌破相对上周判断，连续两周按各周十周线确认。</small>
         <small>“破位后收复 · 观察”指此前 13 周有连续破位，现收于十周线和上行的三十周线上，周收高于前四周收盘高点。公开形态不取消持仓风险记录。</small>
-        <small>浮盈按估值与持有成本计算，批次成本按股数加权。退出复核按需读取行情，不计入上方压力测试。</small>
+        <small>浮盈按估值与持有成本计算，批次成本按股数加权。查看退出条件按需读取行情，不计入上方压力测试。</small>
       </details>`
     const impact=()=>{
       for(const bar of review.querySelectorAll('[data-scenario]'))bar.classList.toggle('on',Number(bar.dataset.scenario)===shock)
@@ -524,7 +485,7 @@ function mountHoldings(el, ctx, tools) {
       const plots=[]
       function miniChart({symbol,quote,name}){
         if(!positive(quote?.close))return ''
-        if(tools.attachCharts && swingCode(symbol)){
+        if(!rules&&tools.attachCharts && swingCode(symbol)){
           // Share only the public symbol with the desk's lazy weekly chart reader.
           plots.push({symbol})
           return `<div class="plot mini" data-mode="mini" data-plot="${esc(symbol)}"
@@ -541,11 +502,11 @@ function mountHoldings(el, ctx, tools) {
         const tags=r.tags.map(([tone,label])=>`<span class="tag ${tone}">${label}</span>`).join('')
         const next=!positive(q?.close)?'缺少同周收盘，请核对行情后复查。':
           r.confirmed?'连续两周收在十周线下，优先核对退出条件，观察反弹能否收复十周线。':
-          gap<0?'已跌破十周线。核对下一个完整周收盘，区分持续失守和收回。':
-          q.danger===true?'加速后回落，复核五周线和峰值回撤，跟踪下一周的收盘位置。':
+          gap<0?'已跌破十周线。下周收盘再看能否站回十周线。':
+          q.danger===true?'加速后回落，看五周线和从高点回落的幅度，跟踪下一周的收盘位置。':
           r.risk?'长周期转弱，核对周收能否重回三十周线。':
           !r.complete?'周线依据不足，请补齐数据再作判断。':
-          '下周复核十周线，周期反转同时检查二十四周线。'
+          '下周看能否守住十周线，周期反转同时检查二十四周线。'
         return `<article class="wb-panel wb-holding">
           <div class="wb-head">
             <div class="wb-flex">
@@ -555,7 +516,7 @@ function mountHoldings(el, ctx, tools) {
               <small>${esc(r.symbol)} · ${esc(r.sector||'行业未知')}</small>
               ${tags}
             </div>
-            ${q && tools.inspect?`<button data-inspect data-i="${i}">查看周线 ›</button>`:''}
+            ${q && tools.inspect?`<button data-inspect data-i="${i}">完整走势 ›</button>`:''}
           </div>
           <div class="wb-head">
             <div><small>前复权周收</small><b class="wb-quote">${money(q?.close)}</b>
@@ -576,7 +537,7 @@ function mountHoldings(el, ctx, tools) {
             <div class="wb-flex">
               ${q && tools.decide?`<button data-decide data-i="${i}">记录判断</button>`:''}
               <button data-risk-symbol="${esc(r.symbol)}" data-i="${i}" aria-expanded="false"
-                aria-controls="wd-review-${i}" aria-label="${esc(r.name)} 退出复核">退出复核</button>
+                aria-controls="wd-review-${i}" aria-label="${esc(r.name)} 查看退出条件">查看退出条件</button>
             </div>
           </div>
           ${q?`<details class="wb-line"><summary>均线与阶段证据</summary>${levels(r)}</details>`:''}
@@ -608,17 +569,12 @@ function mountHoldings(el, ctx, tools) {
   }
 
   function clearAccount() {
+    releaseBoard?.()
+    releaseEditor?.()
+    releaseBoard=releaseEditor=null
     $('[data-lot-editor]').replaceChildren()
-    ++adviceTicket
     if(tools.session&&!disposed&&!session.account)session.heldKeys=[]
-    releaseTrades?.()
-    releaseTrades=null
-    if(rules){
-      $('[data-trades]').replaceChildren()
-      $('[data-account]').open=true
-      $('[data-account-name]').textContent='待核对'
-      $('[data-evidence]').hidden=true
-    }
+    if(rules)$('[data-evidence]').hidden=true
     currentAssets=NaN
     showWeights=()=>{}
     releaseCharts?.()
@@ -638,7 +594,7 @@ function mountHoldings(el, ctx, tools) {
       if (disposed || ticket!==generation) return
       if (id && payload.account_id && payload.account_id!==id) throw new Error('Account mismatch')
       if (id && payload.initialized===false) {
-        session.account=null
+        session.account=session.summary=null
         session.heldKeys=[]
         status.textContent='模拟账户尚未初始化，请先在模拟盘检查。'
         return
@@ -651,7 +607,7 @@ function mountHoldings(el, ctx, tools) {
       status.textContent=''
     } catch {
       if (disposed || ticket!==generation) return
-      session.account=null
+      session.account=session.summary=null
       clearAccount()
       status.textContent='无法读取所选持仓或周线，请核对账户权限、行情和行业归档，或切换来源。'
     }
@@ -674,7 +630,7 @@ function mountHoldings(el, ctx, tools) {
     if (id && book.value!==id) {
       review.replaceChildren()
       book.selectedIndex=-1
-      session.account=null
+      session.account=session.summary=null
       session.heldKeys=[]
       status.textContent='该账户不可用，请重新选择持仓来源。'
       return
@@ -682,8 +638,8 @@ function mountHoldings(el, ctx, tools) {
     await load()
     if (!disposed && generation===ticket+1 && !accounts) status.textContent+=' 模拟盘账户列表不可用。'
   }
-  $('[data-reload]').onclick=()=>{session.account=null;return refresh()}
-  book.onchange=()=>{session.account=null;return load()}
+  $('[data-reload]').onclick=()=>{session.account=session.summary=null;return refresh()}
+  book.onchange=()=>{session.account=session.summary=null;return load()}
   refresh(true)
   return ()=>{disposed=true; generation++;clearAccount();el.replaceChildren()}
 }
@@ -694,11 +650,51 @@ function wdRegisterLots(el,ctx,snapshot,lots,tools,reload){
   const market=new Map(snapshot.stocks.map(s=>[s.symbol,s]))
   const name=k=>esc(market.get(k)?.name||k)
   const alert=lot=>!!(lot.remind_date||lot.stop_pct>0||lot.target_pct>0)
-  el.innerHTML='<div class="wb-head"><div><b>登记持仓　→　核对账户　→　查看建议</b><small>与持仓提醒共用批次。新登记不会创建提醒或订单。</small></div><button class="btn primary" data-add-lot>＋ 添加持仓</button></div>'+
-    '<div data-lot-form></div><details '+(!lots.length?'hidden':'')+'><summary>查看或修改登记批次 · '+lots.length+' 笔</summary>'+
-    lots.map((lot,i)=>'<div class="wb-head cut"><span>'+name(lot.symbol)+'　'+esc(lot.symbol)+'<small>'+esc(lot.buy_date||'日期缺失')+' · '+esc(lot.qty)+' 股 · 成本 '+esc(lot.cost_price)+(alert(lot)?' · 已设提醒':'')+'</small></span><button data-change-lot="'+i+'">修改</button></div>').join('')+'</details>'
-  const add=el.querySelector('[data-add-lot]'),dest=el.querySelector('[data-lot-form]')
+  const parent=el.querySelector('[data-lot-editor]')
+  parent.innerHTML='<button class="btn primary" data-add-lot>＋ 添加持仓</button><dialog class="wh-dialog" data-lot-form></dialog>'
+  const add=parent.querySelector('[data-add-lot]'),dest=parent.querySelector('[data-lot-form]')
+  let busy=false,disposed=false
+  const hide=()=>{if(!busy){dest.close();dest.replaceChildren()}}
+  dest.oncancel=e=>{if(busy)e.preventDefault()}
+  function invalidate(){
+    if(tools.session){
+      tools.session.account=tools.session.summary=null
+      tools.session.heldKeys=[]
+    }
+  }
+  function remove(lot){
+    dest.setAttribute('aria-label','删除持仓')
+    dest.innerHTML=`<h2>删除这笔持仓？</h2>
+      <div class="wh-lot-info"><b>${name(lot.symbol)}　${esc(lot.qty)} 股</b><small>${esc(lot.symbol)} · ${esc(lot.buy_date||'日期缺失')} · 每股成本 ${esc(lot.cost_price)} 元</small></div>
+      <p>将从观察台和持仓提醒中删除这笔登记${alert(lot)?'及关联的提醒':''}。同股其他批次保留，不会卖出股票或生成交易记录。</p>
+      <div class="amber" role="alert"></div><div class="wh-actions"><button type="button" autofocus data-cancel>取消</button><button type="button" data-confirm-delete>确认删除</button></div>`
+    dest.querySelector('[data-cancel]').onclick=hide
+    const submit=dest.querySelector('[data-confirm-delete]')
+    submit.onclick=async()=>{
+      if(busy)return
+      busy=true
+      submit.disabled=true
+      submit.textContent='删除中…'
+      try{
+        if(!tools.current())throw Error()
+        const fresh=(await ctx.api.lotsList()).lots.find(x=>x.id===lot.id)
+        if(disposed)return
+        if(!tools.current()||!fresh||['symbol','qty','cost_price','buy_date','target_pct','stop_pct','remind_date','lead_days'].some(k=>fresh[k]!==lot[k]))throw Error()
+        invalidate()
+        const result=await ctx.api.lotDelete(lot.id)
+        if(!result?.ok)throw Error()
+        if(!disposed){dest.close();reload()}
+      }catch{
+        if(!disposed){
+          dest.querySelector('[role=alert]').textContent='未确认删除。请关闭后刷新持仓，检查这笔登记是否有变化。'
+          submit.textContent='未确认删除'
+        }
+      }finally{busy=false}
+    }
+    dest.showModal()
+  }
   function edit(old){
+    if(!tools.current())return
     dest.innerHTML='<form class="wb-panel wp-lot"><div class="wb-head"><h3>'+(old?'修改批次':'添加持仓')+'</h3><button type="button" data-cancel>取消</button></div>'+
       '<div class="grid g2"><label>标的<input required autocomplete="off" name="symbol" placeholder="股票名称或代码" '+(old?'readonly':'')+'></label>'+
       '<label>持仓股数<input required name="qty" type="number" min="1" step="1"></label>'+
@@ -709,7 +705,7 @@ function wdRegisterLots(el,ctx,snapshot,lots,tools,reload){
       '<div class="wb-head"><span role="alert" class="amber"></span><button type="submit" class="btn primary">保存持仓</button></div></form>'
     const form=dest.querySelector('form'),field=form.elements.symbol,choices=form.querySelector('[data-matches]')
     const error=form.querySelector('[role=alert]'),submit=form.querySelector('[type=submit]')
-    const buttons=el.querySelectorAll('button')
+    const buttons=dest.querySelectorAll('button')
     const match=q=>[...market.keys()].filter(k=>k===q||k.slice(0,6)===q||market.get(k).name===q)
     field.oninput=()=>{
       const q=field.value.trim().toUpperCase()
@@ -717,13 +713,15 @@ function wdRegisterLots(el,ctx,snapshot,lots,tools,reload){
       choices.innerHTML=keys.map(k=>'<button type="button" data-symbol="'+esc(k)+'">'+name(k)+' '+esc(k)+'</button>').join('')
     }
     choices.onclick=e=>{if(e.target.dataset.symbol){field.value=e.target.dataset.symbol;choices.replaceChildren()}}
-    form.querySelector('[data-cancel]').onclick=()=>dest.replaceChildren()
+    form.querySelector('[data-cancel]').onclick=hide
     if(old){
       field.value=old.symbol
       form.elements.qty.value=old.qty
       form.elements.cost.value=old.cost_price
     }
     form.elements.day.value=old?old.buy_date||'':snapshot.day
+    dest.setAttribute('aria-label',old?'修改持仓':'添加持仓')
+    dest.showModal()
     field.focus()
     form.onsubmit=async e=>{
       e.preventDefault()
@@ -739,17 +737,16 @@ function wdRegisterLots(el,ctx,snapshot,lots,tools,reload){
       if(!old&&lots.some(l=>l.symbol===symbol[0]&&l.buy_date===day&&l.qty===qty&&l.cost_price===cost)&&!form.querySelector('[data-confirm]')?.checked){
         error.innerHTML='<label><input type="checkbox" data-confirm> 已有相同批次，确认另存一笔</label>';return
       }
+      busy=true
       buttons.forEach(b=>b.disabled=true)
       submit.textContent='保存中…'
       try{
-        if(tools.session?.account){
-          tools.session.account.verified=false
-          delete tools.session.account.recap
-        }
+        invalidate()
         const result=await ctx.api.lotSave(record)
         if(!result?.ok||result.lot?.symbol!==record.symbol)throw Error()
-        if(form.isConnected)reload()
+        if(!disposed&&form.isConnected){dest.close();reload()}
       }catch{
+        busy=false
         error.textContent='未确认保存。请刷新核对批次及宿主版本，避免重复登记。'
         buttons.forEach(b=>b.disabled=false)
         submit.textContent='保存持仓'
@@ -757,5 +754,19 @@ function wdRegisterLots(el,ctx,snapshot,lots,tools,reload){
     }
   }
   add.onclick=()=>edit()
-  el.querySelectorAll('[data-change-lot]').forEach(b=>b.onclick=()=>edit(lots[Number(b.dataset.changeLot)]))
+  const onAction=e=>{
+    const button=e.target.closest('[data-change-lot],[data-delete-lot]')
+    if(!button||disposed||busy||!tools.current())return
+    const {changeLot,deleteLot}=button.dataset
+    const lot=lots[Number(changeLot??deleteLot)]
+    if(!lot?.id)return
+    if(changeLot!=null)edit(lot)
+    else remove(lot)
+  }
+  el.addEventListener('click',onAction)
+  return ()=>{
+    disposed=true
+    el.removeEventListener('click',onAction)
+    if(dest.open)dest.close()
+  }
 }

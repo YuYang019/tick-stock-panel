@@ -34,10 +34,10 @@ function wdTradeRisk(i,plan,s){
   const x=s.insights?.rows[i.symbol],p=i.pressure
   const guard=x?.signals.filter(t=>['climax','stall','high','weekhigh','blade','failure','upthrust','dowrisk','wk'].includes(t))||[]
   const reasons=guard.map(id=>esc(s.insights.labels[id])).join('、')
-  return '<section class="wp-protection">'+(guard.length?'<div class="hint amber">'+(i.action==='退出'?'周线退出优先':'合并为一次利润保护复核')+' · '+reasons+'。研究提醒不自动减仓。</div>':'')+
-    '<div class="row wrap mt"><b>试错成本与仓位</b><span class="sm">'+(plan.pressure.enabled?'压力限仓已启用':'仅作压力对照')+'</span></div>'+
+  return '<section class="wp-protection">'+(guard.length?'<div class="hint amber">'+(i.action==='退出'?'周线退出优先':'留意利润回吐')+' · '+reasons+'。研究提醒不自动减仓。</div>':'')+
+    '<div class="row wrap mt"><b>仓位和可能损失</b><span class="sm">'+(plan.pressure.enabled?'压力限仓已启用':'仅作压力对照')+'</span></div>'+
     '<p class="sm mt">压力上限可新增 '+p.shares.toLocaleString('zh-CN')+' 股 · 参考操作后压力损失 '+num(p.after_loss)+' 元</p>'+
-    '<details class="mt"><summary>测算依据与减仓情景</summary><p class="sm mt">'+i.weeks+' 周线折合原价 '+num(p.raw_line)+' 元，再跌 '+pct(plan.pressure.gap,2,false)+' 至 '+num(p.stress_price)+' 元。风险预算 '+num(p.budget)+' 元，原仓压力 '+num(p.existing_loss)+' 元。股数仍受全部账户门槛限制，跳空或停牌可能使损失更大。</p>'+
+    '<details class="mt"><summary>减仓后还剩多少？</summary><p class="sm mt">'+i.weeks+' 周线折合原价 '+num(p.raw_line)+' 元，再跌 '+pct(plan.pressure.gap,2,false)+' 至 '+num(p.stress_price)+' 元。风险预算 '+num(p.budget)+' 元，原仓压力 '+num(p.existing_loss)+' 元。股数仍受全部账户门槛限制，跳空或停牌可能使损失更大。</p>'+
     (i.scenarios?table(['情景','卖出股数','剩余仓位','再跌 10% 损失','模拟现金'],i.scenarios.map(z=>'<tr><td class="left">'+esc(z.label)+'</td>'+(z.available?'<td>'+z.sell+'</td><td>'+pct(z.weight,1,false)+'</td><td>'+num(z.loss,0)+'</td><td>'+num(z.after_cash,0)+'</td>':'<td colspan="4">可卖数或交易单位不足</td>')+'</tr>').join(''))+
     '<small>'+(i.sellable==null?'可卖数量未知，仅作等价情景。':'已核对可卖 '+i.sellable+' 股。')+'按周收估算，卖出前不释放现金、名额。</small>':'')+'</details></section>'
 }
@@ -51,7 +51,7 @@ function wdLines(x){
 function wdEvidenceStrip(ui,s,account){
   const {btn,tag,pct,num}=weeklyUI
   const b=s.insights.breadth,day=b.days.at(-1),wk=b.weeks.at(-1)
-  const held=account?.held.map(i=>i.symbol)||[]
+  const held=(account?.held||ui.summary?.held||[]).map(i=>i.symbol)
   const ranked=s.priority.lists.first
   const candidates=wdRankSort(ranked.filter(k=>!wdOmit(ui.preferences,k,s.stocks[k])),k=>s.insights.rows[k].scores.general.total)
   const keys=[...new Set([...held,...ui.watches,...candidates])].filter(k=>s.insights.rows[k]).slice(0,3)
@@ -134,16 +134,16 @@ function wdTracking(tape,s,k){
 function wdDailyText(tape,s,k,full=false){
   const q=wdTracking(tape,s,k),{pct,num}=weeklyUI
   if(!q)return tape?.tracking&&(tape.tracking.stale||tape.tracking.day>s.day)?
-    '<small class="amber">日线待更新或口径不一致 · 周收 '+esc(s.day)+'</small>':''
+    '<small class="amber">日线待更新或价格不匹配 · 周收 '+esc(s.day)+'</small>':''
   const rising=q.close>Math.max(...q.ma),color=q.stale?'quiet':rising?'teal':'amber'
-  const line='<b class="'+color+'">'+esc(q.day.slice(5))+' '+(q.stale?'上次记录 · 待更新':esc(q.state))+'　'+num(q.close)+'　'+pct(q.change,2)+'</b>'
+  const line='<b class="'+color+'">'+esc(q.day.slice(5))+' '+(q.stale?'上次记录 · 待更新':esc(q.state))+'　'+num(q.close)+'　'+weeklyUI.ret(q.change,2)+'</b>'
   if(!full)return '<small class="wp-daily">'+line+'</small>'
   const r=s.stocks[k]
   return '<div class="wp-daily hint mt">'+line+'<div class="sm mt6">两日 '+pct(q.two,2)+'，'+
     (rising?'站上 5、10、20 日线。':'5 / 10 / 20 日线 '+q.ma.map(p=>num(p)).join(' / ')+'。')+
-    (r.m5&&r.close<r.m5&&q.close>=r.m5?'收复上周五周线参考位 '+num(r.m5)+'。':'')+
+    (r.m5&&r.close<r.m5&&q.close>=r.m5?'站回上周的五周线 '+num(r.m5)+'。':'')+
     '成交量为前一日 '+num(q.ratio)+' 倍、前五日均量 '+num(q.ratio5)+' 倍。</div>'+
-    '<small>下次周收再核对均线。日线变化不撤销周线退出或新增限制。</small></div>'
+    '<small>周五收盘再看均线，日线变化不改变周线交易规则。</small></div>'
 }
 
 // One native chart for the entire replay. Update its cutoff rather than rendering

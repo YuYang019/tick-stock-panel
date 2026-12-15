@@ -15,17 +15,26 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.7.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.8.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
 
+## 5.8.0 主题、持仓管理与可选资金试算
+
+[操作说明与验收要点](../../docs/research/weekly-desk-58.md)
+
+- 已使用 5.7 配套宿主的环境，可直接导入 `weekly-desk-v5.8.0.zip`，重启宿主并刷新 `/weekly-desk`。更早版本请先同步本 fork 的宿主前后端。无需重导三库或更改 Agent 权限。
+- `desk-style.js` 在 Shadow DOM 内继承宿主字体和 HSL 主题变量。主色走蓝色，入选原因的图标和文本来自同一分类。完整榜单、行情图和交易规则均保留。
+- `holdings.js` 复用持仓批次的读写和删除接口，`book.js` 展示合并持仓、单股走势、下跌情景和可选资金试算。模拟盘只读，历史周不读取实时账户。删除批次会同步删除其提醒，不触发交易，回退扩展无法还原已删除的记录。
+- 交付前验证空白安装、5.7 升级、跨主题与窄屏，尤其要验证只删同一股票的一笔、取消删除、清空最后一笔、重载、缺行情以及不填最高金额时不生成交易数量。
+
 ## 5.7.0 导航、单图回放与持仓登记
 
 [操作、数据边界与验收](../../docs/research/weekly-desk-57.md)
 
-1. 先同步本次提交的宿主后端和前端，在 frontend 运行 `pnpm build`。导入上方生成的 `weekly-desk-v5.7.0.zip`，重启宿主并刷新 `/weekly-desk`。单独安装扩展不会升级宿主。旧宿主可能拒绝无提醒批次，无需填入虚假的提醒条件。
+1. 先同步本次提交的宿主后端和前端，在 frontend 运行 `pnpm build`。导入对应版本的扩展 ZIP，重启宿主并刷新 `/weekly-desk`。单独安装扩展不会升级宿主。旧宿主可能拒绝无提醒批次，无需填入虚假的提醒条件。
 2. 首页观察位默认让出银行、保险与长江电力。偏好只存当前浏览器。机会发现按行业就地筛选，点击分数查看依据。详情和逐日回放通过宿主的 `mountStockChart` 显示同一张图。匿名盲测仍只展示相对价格。
 3. 最新周的持仓与决策页可登记和修改批次。现有批次和模拟盘继续使用原来源。总资产、历史高点与试算只在当前会话中使用。当前页登记批次会持久化到宿主，绝不自动下单。
 4. 同步个股和指数日线后，定时任务生成独立的价格跟踪文件。P0 未更新时全市场事件仍标为滞后。日线跟踪不参与周线选股、评分、正式交易动作及公开证据导出。

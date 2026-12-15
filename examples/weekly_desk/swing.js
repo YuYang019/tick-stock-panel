@@ -190,7 +190,7 @@ function swingReview(model,row){
   if(!row.trend_rank)return '未触发本周趋势条件，保留观察。'
   if(!Number.isFinite(row.stock.r13)||!(row.adv20>0))return '涨幅或成交额不足以核对，暂停新增。'
   if(row.stock.r13>.50)return '13 周涨幅已超过 50%，保留研究，跳过本次趋势开仓。'
-  return '趋势条件符合，仍需核对账户空位、现金和回撤。'
+  return '趋势条件符合，实际能否买入还看持仓名额、现金和回撤。'
 }
 function swingDetail(model,row){
   const s=row.stock

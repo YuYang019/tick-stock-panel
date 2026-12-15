@@ -45,6 +45,11 @@ function wdRecapRows(s,tab,held,prefs){
   return rows
 }
 
+function wdPickTag(source,title){
+  const icon={quality:'gem',trend:'trend',near:'pullback',cycle:'cycle',alert:'alert',leaders:'star'}[source]
+  return icon?'<span class="pick-tag pick-'+source+'">'+weeklyUI.ic(icon,13)+esc(title)+'</span>':weeklyUI.tag(esc(title))
+}
+
 function wdRecapNote(s,k,source,rules){
   const {pct,num}=weeklyUI
   const r=s.stocks[k],q=s.quality?.rows[k],c=q?.candle
@@ -57,7 +62,7 @@ function wdRecapNote(s,k,source,rules){
   if(source==='trend')return ['趋势突破','blue','突破第 '+r.trend_rank+' 名',
     '13 周涨幅 '+pct(r.r13),r.r13>rules.maxGain+1e-12?'涨幅已超新增上限':'观察能否守住突破位']
   return ['优质趋势','teal','质量第 '+q.rank+' 名','守住上行十周线 '+q.hold+' / 26 周',
-    c?.rejection?'长上影后能否收复前高':c?.heavy?'放量后复核周收位置':'跟踪十周线支撑']
+    c?.rejection?'长上影后能否收复前高':c?.heavy?'放量后看周收位置':'跟踪十周线支撑']
 }
 
 // This projection is ephemeral. Keep it out of the public model and research exports.
@@ -72,48 +77,51 @@ function wdRecapAccount(plan){
 function wdRecap(ui,s,{spark,star,mini},account,latest){
   const {num,pct,ret,ratio,ic,btn,link,tag,marketNames}=weeklyUI
   const m=s.market,rules=ui.rules,tab=ui.recap||'focus'
-  const held=account?.held||[],first=held[0],full=held.length>=rules.slots
+  const held=account?.held||ui.summary?.held||[],first=held[0],full=held.length>=rules.slots
   const reduce=first&&['退出','减仓','待核对'].includes(first.action)
   const st=k=>s.stocks[k],name=k=>esc(st(k).name||k)
   const active=m.state==='up', trial=m.state==='transition'||(m.state==='dry'&&!rules.blockDry)
   const paused=!active&&!trial
   const marketAction=active?'能否开仓还看账户与交易规则':trial?'仅空仓时复核放量收复':'暂停新增和追加'
-  const headline=reduce?'先复核'+name(first.symbol)+'的'+(first.action==='退出'?'退出条件':first.action==='减仓'?'减仓条件':'持仓资料'):
+  const weak=held.find(i=>i.weak)
+  const headline=weak?'先看'+name(weak.symbol)+'，周收盘低于十周线':reduce?'先检查'+name(first.symbol)+'的'+(first.action==='退出'?'退出条件':first.action==='减仓'?'减仓条件':'持仓资料'):
     account?.lock?'账户回撤触及锁定线':m.state==='missing'?'先核对市场行情':paused?'本周先观察，暂停开仓':
-    !latest?'回看当周方向和标的':!account?'先核对账户，再看仓位':full?'持仓已满，先复核已有标的':
+    !latest?'回看当周方向和标的':!account?'先看持仓趋势，再挑选机会':full?'持仓已满，先复核已有标的':
     account.blocked?'暂缓新增，复核账户约束':trial?'空仓时复核放量收复':'跟踪优质趋势和本周突破'
   const desc=account?.blocked?esc(account.blocked):paused?esc(m.reason||'等待行情确认'):
     !latest?'仅按所选周的行情复盘，不代入当前账户。':
-    !account?'持仓与可用资金待确认，公开研究名单可先看。':
-    full?'已持有 '+held.length+' / '+rules.slots+' 只，卖出前不释放名额。':'按已核对的账户和交易规则复核仓位。'
-  const target=reduce?'stk:'+first.symbol:paused||!latest?'market':'v:2'
+    !account?'登记后即可看盈亏和风险。需要估算仓位时再填写资金。':
+    full?'已持有 '+held.length+' / '+rules.slots+' 只，卖出前不释放名额。':'按已填写的资金和交易规则复核仓位。'
+  const target=weak?'stk:'+weak.symbol:reduce?'stk:'+first.symbol:paused||!latest?'market':'v:2'
   const hero=`<section class="panel recap-hero ${paused?'cold':''}">
     <div><div class="flex sm"><b class="${paused?'amber':'teal'}">●　${marketNames[m.state][0]}</b><span class="quiet">·　${marketAction}</span></div>
       ${btn(target,headline+ic('next',18),'','recap-title')}<div class="sm secondary">${desc}</div></div>
     <button class="recap-index" data-a="market"><span>中证全指<b>${num(m.close)} ${ic('next',14)}</b></span>
-      ${spark((m.weekly||[]).map(w=>w[1]),paused?'var(--amber)':'var(--teal)',166,54)}
+      ${spark((m.weekly||[]).map(w=>w[1]),'var(--blue)',166,54)}
       <span class="recap-mobile">近四周<b>${ret(m.return4)}</b></span></button>
     <div class="recap-metrics"><span>近四周</span><b>${ret(m.return4)}</b><span>成交额比</span><b>${m.volume_ratio>0?num(m.volume_ratio)+'×':'—'}</b>
       <span>距二十周线</span><b>${pct(ratio(m.close,m.ma20))}</b></div></section>`
 
   const path=(k,color,limit=26)=>{
+    if(s.insights&&mini)return mini(k,limit)
     const points=s.quality?.rows[k]?.path
     return points?.length?spark(points.slice(-limit),'var(--'+color+')',136,40):mini(k,limit)
   }
   function positions(){
-    const state=!latest?'历史回看':account?'本页已核对':'待核对'
-    const empty=!latest?'历史周不引用当前账户。':account?'当前空仓':'尚未核对持仓和净值'
+    const state=!latest?'历史回看':account?'已算仓位':ui.summary?held.length+' 只':'手动登记'
+    const empty=!latest?'历史周不引用当前账户。':account?'当前空仓':ui.summary?'当前没有计入的持仓':'打开持仓页即可查看已有登记和盈亏'
     const bottom=account?`<div class="recap-caption">总仓位 <b>${pct(account.weight,1,false)}</b> / ${pct(rules.totalCap,0,false)}　·　单股上限 ${pct(rules.stockCap,0,false)}　·　已持有 ${held.length} / ${rules.slots} 只</div>`:''
     return `<section class="panel pad"><div class="row"><div class="flex"><h2>我的持仓</h2>${tag(state)}</div>${latest?link('v:2','管理持仓'):link('latest','回到最新周')}</div>
       ${!held.length?`<div class="recap-empty">${ic('wallet',24)}<b>${empty}</b>
-        ${latest&&!account?btn('v:2','登记持仓与核对账户','shield'):latest?'实际开仓仍需通过交易规则。':'可按当周证据回看标的，当前持仓只在最新周显示。'}</div>`:
+        ${latest&&!account?btn('v:2','查看或添加持仓','wallet'):latest?'实际开仓仍需通过交易规则。':'可按当周证据回看标的，当前持仓只在最新周显示。'}</div>`:
         held.slice(0,3).map(i=>{
           const risk=['退出','减仓','待核对'].includes(i.action),k=i.symbol
           return `<button class="recap-position" data-a="stk:${k}">
-            <span><b>${name(k)}</b><small>${i.cycle?'周期':'趋势'}仓 · ${pct(i.weight,1,false)}</small>${s.insights?'<small>'+esc(s.insights.rows[k]?.daily.stage)+' · 周收 '+num(st(k).close)+' · '+i.weeks+' 周线 '+num(i.line)+'</small>':''}</span>
-            <span>${tag(i.action==='持有'?'继续持有':i.action+'复核',risk?'amber':'teal')}<small>${esc(i.reason)}</small>${wdDailyText(ui.tape,s,k)}</span>
+            <span><b>${name(k)}</b><small>${account?(i.cycle?'周期':'趋势')+'仓 · '+pct(i.weight,1,false):i.qty.toLocaleString('zh-CN')+' 股 · 成本 '+num(i.cost)}</small>${s.insights?'<small>'+esc(s.insights.rows[k]?.daily.stage)+' · 周收 '+num(st(k).close)+' · '+(i.weeks||10)+' 周线 '+num(i.line)+'</small>':''}</span>
+            <span>${tag(i.label||(i.action==='持有'?'继续持有':i.action+'提醒'),risk||i.weak?'amber':'blue')}<small>${esc(i.reason)}</small>${wdDailyText(ui.tape,s,k)}</span>
             <span>${path(k,risk?'amber':'teal',13)}</span>${ic('next',14)}</button>`
         }).join('')}
+      ${ui.summary&&held.length?'<div class="recap-caption">'+(ui.summary.partial?'可估值部分 · ':'')+'市值 '+ui.summary.value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})+' 元　浮动盈亏 <b class="'+(ui.summary.gain>0?'red':ui.summary.gain<0?'green':'')+'">'+num(ui.summary.gain)+' 元</b></div>':''}
       ${bottom}${held.length>3?link('v:2','查看全部持仓'):''}</section>`
   }
   function industries(){
@@ -135,12 +143,12 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
       ${rows?'<div class="recap-caption">近 '+q.days.length+' 周变化　·　结构完好的质量前 10% 家数 / 行业有效家数</div>':''}</section>`
   }
   function observation({key:k,source}){
-    const r=st(k),[title,color,rank,signal,tip]=wdRecapNote(s,k,source,rules)
+    const r=st(k),[title,,rank,signal,tip]=wdRecapNote(s,k,source,rules)
     return `<div class="recap-row" tabindex="0" role="button" data-source="${source}" data-a="stk:${k}">
       <span class="clip"><b>${name(k)}</b><small class="clip">${k.slice(0,6)} · ${esc(r.l3_name||'—')}</small></span>
-      <span>${path(k,color==='purple'?'violet':color)}</span>
+      <span>${path(k,'blue')}</span>
       <span class="end"><b>${num(r.close)}</b><small>${ret(ratio(r.close,r.prev_close),2)}</small></span>
-      <span>${tag(title,color)}<small>${rank}</small>${s.insights?'<small class="blue">'+esc(s.insights.rows[k]?.daily.stage)+'</small>':''}</span>
+      <span class="pick-cell">${wdPickTag(source,title)}<small>${rank}</small>${s.insights?'<small>'+esc(s.insights.rows[k]?.daily.stage)+'</small>':''}</span>
       <span>${signal}${s.insights?'<small>强度 '+num(r.rps,1)+'</small>':''}<small class="clip">${esc(r.concepts?.[0]||'—')}</small></span>
       <span>${tip}<small>日均量比 ${r.vol>0?num(r.vol)+'×':'—'}</small></span><div class="wp-miniactions">${star(k)}${ui.original?'':btn('omit:'+k,'−','','link','少看'+name(k))}</div></div>`
   }
@@ -168,7 +176,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
 
 function wdRecapHelp(){
   return `<div class="hint teal">首页最多五只，沿用来源榜单的名次。先看持仓，再选值得深入研究的标的。</div>
-    <p class="mt">默认看两只质量前 10% 且结构完好的股票、一只趋势突破、一只回踩和一只放量收复。按各榜顺序取样，已核对持仓单列，同股不重复，允许留空。研究偏好只改变首页展示，完整名单可随时对照。它们没有共同的买入排名。</p>
+    <p class="mt">默认看两只质量前 10% 且结构完好的股票、一只趋势突破、一只回踩和一只放量收复。按各榜顺序取样，已登记持仓单列，同股不重复，允许留空。研究偏好只改变首页展示，完整名单可随时对照。它们没有共同的买入排名。</p>
     <h3 class="gap">四类观察</h3>
     <p class="mt">刚刚启动并列展示趋势突破与启动预警，预警本身不能开仓。优质趋势要求守住上行十周线。周期反转展示放量收复，行业周期仍需另行验证。</p>
     <p class="mt">回踩观察为试用筛选。在结构完好的质量前 10% 中，取周收回落、未触发正式趋势突破、距上行十周线不超过 3% 的标的。按距离由近到远展示，接近均线不代表支撑已经确认，不触发买入或追加。</p>

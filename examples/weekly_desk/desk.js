@@ -94,7 +94,9 @@ function mountDesk(el,ctx){
      <p class="mt">「只看前三之外」排除原精选三只，保留趋势全榜名次。转强前入池只在大盘刚转强时显示，回看此前连续非强阶段最多 13 周。破位后重入指近 26 周上次入池后跌破十周线，本周重新入池。</p>
      <p class="mt">RS 领先指此前四周内相对中证全指创 26 周新高、股价周收尚未新高。同行较强指站上十周线的同行占比超过全市场，两边均排除本股。线索可重叠，不改变买卖建议。</p>
      <h3 class="gap">从预警到持仓</h3>
-     <p class="mt">启动预警只提示量价变化。点星标加入本页研究清单，再到持仓与决策核对账户。先看已有风险，再按星标顺序分配可用现金。持仓默认按趋势复核，可逐只切换到周期反转。</p>
+     <p class="mt">启动预警只提示量价变化。点星标加入本页研究清单。在「我的持仓」登记后即可看盈亏和走势。点「算仓位」填写总资产即可看仓位，再填账户最高金额可算回撤和参考股数。系统先看已有持仓，再按星标顺序分配可用现金。可逐只切换趋势和周期反转的退出条件。</p>
+     <p class="mt">每行右侧可修改或删除。多次买入时先展开登记，选中要改的那笔。确认删除会清除这一笔和它的关联提醒，不会卖出股票。</p>
+     <p class="mt">模拟盘只读。切换到往期时不会使用当前持仓。</p>
      <h3 class="gap">个股与日期</h3>
      <p class="mt">周五北京时间 16 点后确认本周。短周标注最后交易日。点个股查看当时证据，方向键切换，Esc 返回。完整行情会打开最新行情。星标仅在本页保留。</p>
      <h3 class="gap">数据与个人记录</h3>
@@ -141,10 +143,10 @@ function mountDesk(el,ctx){
   const recapAccount=()=>currentWeek()?session.account?.recap:null
   function portfolio(){
     const latestWeek=currentWeek()
-    body.innerHTML=`<div class="row intro wrap"><div class="flex"><h2 class="pageTitle">持仓与决策</h2>
-      ${tag(latestWeek?'登记与核对':'历史回看','blue')}</div>${btn('rules','交易规则','filter')}</div>
-      ${tabs(['本周买卖建议','研究清单','判断记录'],ui.sub,'booktab',[null,ui.watches.size,journal.size()])}
-      <div class="gap" id="personal"></div>`
+    body.innerHTML=`<div class="row wrap wh-tabs">
+      ${tabs(['我的持仓','研究清单','判断记录'],ui.sub,'booktab',[null,ui.watches.size,journal.size()])}
+      ${latestWeek?'':tag('历史回看','blue')}${btn('rules','交易规则','filter','link')}</div>
+      <div id="personal"></div>`
     const dest=$('#personal')
     if(ui.sub===2)return journal.mount(dest,updateCounts)
     if(ui.sub===0){
@@ -153,6 +155,13 @@ function mountDesk(el,ctx){
         return
       }
       return mountHoldings(dest,ctx,{getSnapshot,holdingLocks,session,data,tape:ui.tape,rules:ui.rules,watch:ui.watches,
+        onSource:paper=>{
+          // Store only the request to show registered lots in this tab, never quantities or cash.
+          try{
+            if(paper)win.sessionStorage.removeItem('weekly-desk.show-lots')
+            else win.sessionStorage.setItem('weekly-desk.show-lots','1')
+          }catch{}
+        },
         onReview:plan=>{if(currentWeek()&&session.account)session.account.recap=wdRecapAccount(plan)},
         current:()=>latest()===asOf,tracks:data.model.tracks,
         mountPlan:(symbol,visibleBars,expectedClose)=>{
@@ -219,6 +228,7 @@ function mountDesk(el,ctx){
     clearPage()
     controlsForWeek()
     const account=recapAccount()
+    ui.summary=currentWeek()?session.summary:null
     ui.recapHeld=account?.held
     ui.heldKeys=currentWeek()?session.heldKeys:null
     ui.accountBlock=account?.blocked||(account?.held.length>=ui.rules.slots?'持仓名额已满':'')
@@ -292,17 +302,17 @@ function mountDesk(el,ctx){
     if(parent)tabState.set(ui.view,parent)
     else remember()
     ui.origin=ui.view===1&&ui.mode===7?wdLabels[ui.category]+(ui.sector?' · '+ui.sector:'')+' · 第 '+(ui.page+1)+' 页':
-      ui.view===0?(ui.recapHeld?.some(i=>i.symbol===k)?'本周复盘 · 我的持仓':'本周复盘 · 本周观察'):nav[ui.view]
+      ui.view===0?((ui.recapHeld||ui.summary?.held)?.some(i=>i.symbol===k)?'本周复盘 · 我的持仓':'本周复盘 · 本周观察'):nav[ui.view]
     if(parent)ui.origin='往期追踪 · 第 '+(parent.state.reviewState?.page||1)+' 页'
     const keys=ui.view===1?(ui.mode===4&&!ui.qSector?data.sec[ui.sec]?.stocks:weeklyScreens(ui,data).listed()):
       Array.from(body.querySelectorAll('[data-a^="stk:"],[data-holding],.tp-stock[data-symbol]'),e=>e.dataset.holding||e.dataset.symbol||e.dataset.a.split(':')[1])
-    const held=ui.recapHeld?.map(i=>i.symbol)||[]
+    const held=(ui.recapHeld||ui.summary?.held||[]).map(i=>i.symbol)
     const group=ui.view===0&&held.includes(k)?held:
       ui.view===0&&body.querySelector('.recap-row[data-a="stk:'+k+'"]')?
         Array.from(body.querySelectorAll('.recap-row[data-a^="stk:"]'),row=>row.dataset.a.split(':')[1]):keys
     ui.source=group?.includes(k)?[...new Set(group.filter(x=>data.stocks[x]))]:[k]
     ui.stock=k
-    ui.live=ui.view===2||ui.view===0&&(ui.watches.has(k)||!!ui.recapHeld?.some(i=>i.symbol===k))
+    ui.live=ui.view===2||ui.view===0&&(ui.watches.has(k)||!!(ui.recapHeld||ui.summary?.held)?.some(i=>i.symbol===k))
     ui.period=data.stocks[k].lead?26:52
     pushDetail()
     render()
@@ -663,7 +673,7 @@ function mountDesk(el,ctx){
   }
   async function load(date,symbol,parent,resume){
     session.account=null
-    session.heldKeys=null
+    session.heldKeys=session.summary=null
     const token=++generation
     tabState.clear();pages.clear();active=0
     reset(ui.view,ui.mode,ui.sub)
@@ -689,6 +699,20 @@ function mountDesk(el,ctx){
       if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
         throw Error('行情已更新，请重新扫描')
       data=researchData()
+      if(currentWeek()&&ui.view===0&&!symbol&&!resume&&ctx.api.lotsList){
+        let show=false
+        try{show=win.sessionStorage.getItem('weekly-desk.show-lots')==='1'}catch{}
+        if(show){
+          const original=data
+          ctx.api.lotsList().then(({lots})=>{
+            if(token!==generation||ui.view!==0||ui.stock||session.account||!currentWeek()||original.day!==data?.day)return
+            const {rows,later,undated,empty}=wdCombineLots(snapshot,lots,false)
+            session.summary=wdBookSummary(rows,false,!!(later||undated||empty))
+            session.heldKeys=rows.map(r=>r.symbol)
+            if(!$('.sheet'))render(box.scrollTop)
+          }).catch(()=>{if(token===generation)toast('暂时无法读取登记持仓，请到持仓页刷新')})
+        }
+      }
       if(report&&!data.leadReady)ui.reportError=true
       if(resume)return restorePage(resume)
       render()
@@ -708,6 +732,7 @@ function mountDesk(el,ctx){
     if(el)go(el.dataset.a,el.dataset.source)
   })
   root.addEventListener('keydown',e=>{
+    if(e.target.closest('dialog'))return
     if(e.key==='Escape'&&$('.sheet')){close();return}
     if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey||e.target.closest('input,select,textarea,.sheet,[contenteditable],slot'))return
     if(e.key==='Enter'&&e.target.matches('article[data-a],tr[data-a],.wq-row[data-a],.recap-row[data-a]'))go(e.target.dataset.a,e.target.dataset.source)

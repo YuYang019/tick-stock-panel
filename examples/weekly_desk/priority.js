@@ -124,6 +124,8 @@ function wdRankDetails(s,k,m){
 }
 function wdConclusion(ui,s,k){
   const r=s.stocks[k],x=s.insights?.rows[k],held=ui.recapHeld?.find(i=>i.symbol===k)
+  const position=ui.summary?.held.find(i=>i.symbol===k)
+  if(!held&&position)return [position.label,position.reason,position.weak?'amber':'blue']
   if(held&&['退出','减仓','待核对'].includes(held.action))return [held.action+'复核',held.reason,'amber']
   if(held&&x?.signals.some(t=>['blade','failure','high','climax','stall','upthrust','weekhigh'].includes(t)))return ['利润保护','核对支撑与回吐风险','amber']
   if(held)return [held.action==='持有'?'继续持有':held.action+'复核',held.reason,'teal']
@@ -164,12 +166,15 @@ function wdRankView(ui,s,{spark,star,strategy}){
     const phase=risk?(x.signals.filter(a=>['blade','failure','stall','upthrust','climax','high'].includes(a)).map(a=>s.insights.labels[a])[0]||d.stage):d.stage
     const measure={r4:'4 周 '+pct(r.r4),quality:'质量 '+num(q.score,1),rps:'强度 '+num(r.rps,1),vol:'量比 '+num(r.vol)}[ui.ord]||
       (x.signals.includes('leader')?'价格领先 · 前 '+pct(x.peer,1,false):'同行守线 '+x.above+'/'+x.peers)
+    const reasons=['trend','quality','near','alert','cycle','leaders']
+    const via=reasons.includes(cat)?cat:reasons.find(id=>s.priority.source[k]?.includes(id))
+    const badge=via&&!risk?wdPickTag(via,wdLabels[via]):tag(esc(phase),risk?'amber':'blue')
     const open=ui.scoreKey===k
     return '<article class="wp-row" role="button" tabindex="0" data-a="stk:'+k+'">'+
       '<button class="wp-score" aria-label="'+esc(r.name)+'评分明细" aria-expanded="'+open+'" data-a="parts:'+k+'"><span class="row"><small>'+String(i).padStart(2,'0')+'</small><b>'+num(z.total,1)+'</b></span>'+weeklyUI.bar((z.total||0)/100,'var(--wp-color)')+'<small>'+(z.total==null?'资料不足':z.coverage<100?'部分数据':open?'收起 ↑':risk?'风险分 ⌄':'研究分 ⌄')+'</small></button>'+
       '<span><b>'+esc(r.name||k)+'</b><small>'+k.slice(0,6)+' · '+esc(r.l3_name||r.l1_name||'暂无行业')+'</small></span>'+
       '<span>'+spark(x.path,risk?'var(--amber)':'var(--teal)')+'</span><span><b>'+num(r.close)+'</b><small>'+ret(ratio(r.close,r.prev_close),2)+'</small></span>'+
-      '<span>'+tag(esc(phase),risk?'amber':'blue')+'<small>'+origin+'</small></span>'+
+      '<span class="pick-cell">'+badge+'<small>'+origin+'</small>'+(via&&!risk?'<small>'+esc(phase)+'</small>':'')+'</span>'+
       '<span>'+measure+'<small>13 周 '+pct(r.r13)+' · '+esc(r.concepts?.[0]||r.l1_name||'—')+'</small></span>'+
       '<span><b class="'+color+'">'+conclusion+'</b><small>'+esc(reason)+'</small></span>'+
       '<span>'+num(r.vol)+' ×<small>强度 '+num(r.rps,1)+'</small></span>'+star(k)+'</article>'+(open?wdRankDetails(s,k,m):'')
@@ -183,7 +188,7 @@ function wdRankView(ui,s,{spark,star,strategy}){
     const locate=match?'<div class="flex wrap mt">'+esc(s.stocks[match].name||match)+btn('stk:'+match,'查看本周证据','stock','link')+btn('past:'+match,'查往期趋势','history','link')+'</div>':''
     return locate+'<div class="row wrap mt"><div class="sm"><b class="teal">'+wdLabels[cat]+(ui.sector?' · '+esc(ui.sector):'')+' · 第 '+(ui.page+1)+' 页</b>　当前 '+n.toLocaleString('zh-CN')+' 只'+(n?'　第 '+(from+1)+'–'+(from+view.length)+' 名':'')+
       (!risk&&hot?'<span class="amber">　这批有 '+hot+' 只涨幅超限</span>':'')+'</div><div class="flex sm">'+nav+'</div></div>'+
-      (n?'<div class="wp-row wp-head"><span>名次 / '+(risk?'风险分':'评分')+'</span><span>标的 / 行业</span><span>近 26 周</span><span>周收 / 涨跌</span><span>阶段 / 原榜</span><span>相对位置 / 概念</span><span>本周结论 / 限制</span><span>量比 / 强度</span></div>'+
+      (n?'<div class="wp-row wp-head"><span>名次 / '+(risk?'风险分':'评分')+'</span><span>标的 / 行业</span><span>近 26 周</span><span>周收 / 涨跌</span><span>入选原因 / 原榜</span><span>相对位置 / 概念</span><span>本周结论 / 限制</span><span>量比 / 强度</span></div>'+
         view.map((k,i)=>row(k,from+i+1)).join('')+'<div class="row wrap mt"><small>点分数看依据　·　星标仅留在本页</small><div class="flex">'+nav+'</div></div>':
         '<div class="empty">未找到匹配标的。'+btn('clearRank','清空筛选','','link')+'</div>')
   }
