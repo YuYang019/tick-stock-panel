@@ -321,6 +321,7 @@ function mountHoldings(el, ctx, tools) {
         $('[data-account]').open=!confirmed
         $('[data-account-name]').textContent=(paper?book.selectedOptions[0].textContent:'登记批次')+
           (confirmed?' · 已核对 · 净值回撤 '+share(b.drawdown):' · 请核对全部持仓与净值')
+        if(confirmed)tools.onReview?.(plan)
         if(confirmed)releaseTrades=wdTradePanel(view,plan,tools,symbol=>{
           if(cycles.has(symbol))cycles.delete(symbol)
           else cycles.add(symbol)
@@ -634,6 +635,7 @@ function mountHoldings(el, ctx, tools) {
     }
   }
   async function refresh(restore=false) {
+    if(session.account)delete session.account.recap
     const id=restore&&session.account?session.account.id:book.value
     const ticket=++generation
     book.disabled=true

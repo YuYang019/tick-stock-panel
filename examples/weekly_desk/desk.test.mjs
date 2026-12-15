@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 
-const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','holdings','relative','review','layout','quality','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
+const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','holdings','relative','review','layout','quality','recap','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
   k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const harness=source+`
 let document
@@ -11,8 +11,8 @@ export function boot(doc,api,ui){
   document=doc
   return weeklyDeskPack.routes[0].mount(doc.querySelector('main'),{api,ui})
 }
-export {deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot}`
-const {default:pack,boot,deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot}=
+export {deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot,weeklyUI,wdPullback,wdRecapGroups,wdRecapRows,wdRecapAccount}`
+const {default:pack,boot,deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot,weeklyUI,wdPullback,wdRecapGroups,wdRecapRows,wdRecapAccount}=
   await import('data:text/javascript;base64,'+Buffer.from(harness).toString('base64'))
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 const end=reviewFriday(cutoff())
@@ -153,6 +153,8 @@ test('focus, search, nested charts and tab navigation stay in one mount',async t
  const f=fixture(t);if(!f)return
  const {root,mounted,find,click,press}=f.mount()
  await tick()
+ click('[data-a="boards"]')
+ click('[data-a="picks"]')
  assert.equal(root.querySelectorAll('article[data-a]').length,1)
  click('[data-a="more"]')
  assert.equal(root.querySelectorAll('article[data-a]').length,2)
@@ -237,6 +239,7 @@ test('a late industry report preserves active search and can be retried independ
   }
   const {find,click}=f.mount()
   await tick()
+  click('[data-a="v:1"]')
   click('[data-a="rt:1"]')
   const q=find('#query')
   q.focus();q.value='惠泰';q.dispatchEvent(new f.window.Event('input',{bubbles:true}))
@@ -372,6 +375,7 @@ test('an account is verified once for the current ledger, cash is shared, and a 
   }
   const {find,click,mounted}=f.mount()
   await tick()
+  click('[data-a="v:1"]')
   click('[data-a="rt:1"]')
   click('[data-a="watch:'+codes[0]+'"]')
   click('[data-a="v:2"]')
@@ -382,6 +386,11 @@ test('an account is verified once for the current ledger, cash is shared, and a 
   click('[data-budget-verified]')
   await tick()
   assert.equal(find('.tp-size').textContent,'买入 500 股')
+  click('[data-a="v:0"]')
+  assert.match(find('.recap-pair').textContent,/当前空仓/)
+  assert.equal(find('.recap-position'),null)
+  click('[data-a="v:2"]')
+  await tick()
   click('[data-span="40"]')
   assert.equal(find('[data-mode="plan"]').dataset.bars,'40')
   click('[data-a="rules"]')
@@ -403,6 +412,10 @@ test('an account is verified once for the current ledger, cash is shared, and a 
   await tick()
   assert.equal(find('[data-budget-verified]').checked,false)
   assert.equal(find('.tp-table'),null)
+  click('[data-a="v:0"]')
+  assert.match(find('.recap-pair').textContent,/尚未核对/)
+  click('[data-a="v:2"]')
+  await tick()
   click('[data-a="booktab:2"]')
   assert.equal(mounted.size,0)
 })
@@ -420,7 +433,7 @@ test('dated concepts are searchable and exact lookup opens trend history without
   }
   const {find,click}=f.mount()
   await tick()
-  click('[data-a="rt:0"]')
+  click('[data-a="lookup"]')
   const search=value=>{
     const input=find('#query')
     input.value=value
@@ -471,6 +484,8 @@ test('outside picks retains global ranks and combines with clues and search in o
   }
   const {find,root,click}=f.mount()
   await tick()
+  click('[data-a="boards"]')
+  click('[data-a="picks"]')
   click('[data-a="beyond:reentry"]')
   assert.equal(find('[data-a="outside"]').getAttribute('aria-pressed'),'true')
   assert.equal(root.querySelectorAll('#results tbody tr').length,1)
@@ -529,4 +544,73 @@ test('quality is independent of weekly picks, keeps ranks and rejects stale snap
   assert.deepEqual(weeklyScreens({...ui,filter:'broken'},model).listed(),[codes[2]])
   assert.equal(deskPublicTask(model,[codes[1]]).candidates[0].quality.rank,2)
   assert.equal(build({...quality_v1,day:dateAt(-1)}).quality,null)
+})
+
+test('recap deduplicates slots and verified holdings without changing the original order',()=>{
+  const keys=[...'ABCDEFG']
+  const stocks=Object.fromEntries(keys.map(k=>[k,{close:99,prev_close:100}]))
+  const rows=Object.fromEntries(keys.map(k=>[k,{top:true,intact:true,gap:.05}]))
+  rows.E.gap=.029
+  rows.F.gap=.01
+  stocks.A.trend_rank=1
+  stocks.C.trend_rank=2
+  stocks.G.reversal_rank=1
+  const s={stocks,pool:[...'GCA'],quality:{rows,ranked:keys}}
+  const original=JSON.stringify(s)
+  assert.deepEqual(wdRecapRows(s,'focus',['B']).map(x=>x.key),[...'ACDFG'])
+  assert.deepEqual(wdRecapRows(s,'near',[]).map(x=>x.key),['F','E'])
+  assert.deepEqual(wdRecapRows({...s,quality:null},'focus',[]),[
+    {key:'A',source:'trend'},{key:'G',source:'cycle'}])
+  assert.equal(JSON.stringify(s),original)
+})
+
+test('pullbacks require positive distance, intact structure, a lower close and no official breakout',()=>{
+  const q={gap:.03,top:true,intact:true},r={close:101,prev_close:102}
+  assert.equal(wdPullback(q,r),true)
+  for(const patch of [{gap:0},{gap:.03001},{top:false},{intact:false},{gap:null}])
+    assert.equal(wdPullback({...q,...patch},r),false)
+  for(const patch of [{trend_rank:1},{prev_close:null},{prev_close:101},{close:0}])
+    assert.equal(wdPullback(q,{...r,...patch}),false)
+})
+
+test('directions need a comparable base for growth, preserve ties and skip thin groups',()=>{
+  const item=(count,valid,prior)=>({count,valid,counts:[prior,1,1,1,count]})
+  const groups=[item(8,31,null),item(5,32,2),item(5,8,2),item(4,4,0)]
+  assert.deepEqual(wdRecapGroups(groups).map(x=>x.i),[1,0,2])
+  assert.deepEqual(wdRecapGroups([item(3,5,4)]).map(x=>x.label),['入围家数'])
+})
+
+test('exit review precedes holds, and a proposed purchase never occupies a holding slot',()=>{
+  const items=['持有','买入','退出','减仓'].map((action,symbol)=>({
+    symbol,action,qty:symbol===1?0:100,value:2000,cost:1800}))
+  const view=wdRecapAccount({assets:10000,invested:6000,items,budget:{lock:true}})
+  assert.deepEqual(view.held.map(i=>i.symbol),[2,3,0])
+  assert.ok(view.lock)
+  assert.equal(view.weight,.6)
+  assert.ok(view.held.every(i=>i.weight===.2&&!('cost' in i)&&!('qty' in i)))
+})
+
+test('opening the recap, browsing a thin market and returning from boards never queries an account',async t=>{
+  const f=fixture(t);if(!f)return
+  const reads=[]
+  f.api.lotsList=f.api.paperAccounts=async()=>reads.push(1)
+  const {find,click}=f.mount()
+  await tick()
+  assert.match(find('.recap-hero').textContent,/先核对市场行情/)
+  assert.match(find('.recap-pair').textContent,/尚未核对/)
+  click('[data-a="recap:near"]')
+  assert.match(find('.recap').textContent,/质量资料暂不可用/)
+  click('[data-a="boards"]')
+  click('.sheet [data-a="picks"]')
+  assert.ok(find('article.card'))
+  click('[data-a="v:0"]')
+  assert.equal(find('.sheet'),null)
+  assert.deepEqual(reads,[])
+})
+
+test('weekly price labels distinguish a tiny change from a flat close',()=>{
+  assert.match(weeklyUI.ret(-.000023,2),/>-0\.002%/)
+  assert.match(weeklyUI.ret(-1e-15,2),/quiet">0\.000%/)
+  assert.match(weeklyUI.ret(0,2),/quiet">0\.00%/)
+  assert.match(weeklyUI.ret(null,2),/>—</)
 })

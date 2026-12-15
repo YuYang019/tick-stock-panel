@@ -30,6 +30,7 @@ def page():
             "review",
             "layout",
             "quality",
+            "recap",
             "research",
             "desk-style",
             "desk",

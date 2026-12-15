@@ -4,7 +4,12 @@ const weeklyUI = (() => {
       v == null || !Number.isFinite(v) ? '—' : (v > 0 && sign ? '+' : '') + num(100 * v, n) + '%',
     tone = (v) => (v > 0 ? 'red' : v < 0 ? 'green' : 'quiet'),
     ratio = (v, b) => (v != null && b ? v / b - 1 : null),
-    ret = (v, n = 1) => '<span class="' + tone(v) + '">' + pct(v, n) + '</span>'
+    ret = (v, n = 1) => {
+      // A small change on a high-priced stock can round to a misleading signed zero.
+      if (v && n === 2 && Math.abs(v) < .00005) n = 3
+      const shown = Number.isFinite(v) && +num(100*v,n) === 0 ? 0 : v
+      return '<span class="' + tone(shown) + '">' + pct(shown, n) + '</span>'
+    }
   const icons = {
     grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     list: 'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1',
@@ -64,7 +69,7 @@ const weeklyUI = (() => {
     kv = (t, v) => '<div class="kv"><span>' + t + '</span><b>' + v + '</b></div>',
     bar = (x, color = 'var(--teal)') =>
       '<div class="bar"><i style="background:' + color + ';width:' + Math.min(100, x * 100) + '%"></i></div>'
-  const nav = ['本周概览', '机会发现', '持仓与决策', '往期追踪'],
+  const nav = ['本周复盘', '机会发现', '持仓与决策', '往期追踪'],
     routes = ['全部候选', '趋势突破', '放量收复', '背离与轮动', '行业共振', '启动预警', '趋势质量'],
     inks = ['', 'teal', 'blue', 'purple', 'amber', 'purple'],
     marketNames = swingStates,

@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 
-const parts=['weekly_desk','phase','swing','changes','hub','layout','alerts','quality','research']
+const parts=['weekly_desk','phase','swing','changes','hub','layout','alerts','quality','recap','research']
 const js=(await Promise.all(parts.map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const {deskSnapshot,weeklyScreens,deskPublicTask}=await import('data:text/javascript;base64,'+
   Buffer.from(js+'\nexport {deskSnapshot,weeklyScreens,deskPublicTask}').toString('base64'))

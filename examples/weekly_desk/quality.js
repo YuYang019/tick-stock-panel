@@ -75,12 +75,13 @@ function wdQualityView(ui,s,tools) {
   const {spark,star,pager,st,matches,strategy,results}=tools
   const data=s.quality
   const of=k=>data.rows[k]
-  const filters=[['intact','结构完好'],['top','质量前 10%'],['new','新进前 10%'],['off','前10% 未突破'],['broken','跌破十周线'],['all','全部']]
+  const filters=[['intact','结构完好'],['top','质量前 10%'],['new','新进前 10%'],['near','回踩观察'],['off','前10% 未突破'],['broken','跌破十周线'],['all','全部']]
   function match(k,filter) {
     const q=of(k)
     if (filter==='intact') return q.intact
     if (filter==='top') return q.intact && q.top
     if (filter==='new') return q.intact && q.new
+    if (filter==='near') return wdPullback(q,st(k))
     if (filter==='off') return q.intact && q.top && !st(k).trend_rank
     if (filter==='broken') return q.broken
     return true
@@ -97,16 +98,6 @@ function wdQualityView(ui,s,tools) {
     else if (ui.ord!=='rank') rows.sort((a,b)=>(st(b)[ui.ord]??-Infinity)-(st(a)[ui.ord]??-Infinity))
     return rows
   }
-  function home() {
-    if (!data) return ''
-    const count=(id,t)=>btn('quality:'+id,t+' <b>'+data.ranked.filter(k=>match(k,id)).length+'</b>'+ic('next',14),'','wq-count')
-    return `<div class="panel wq-call gap"><div class="flex">${ic('trend',20)}<div><h3>趋势质量</h3><small>全市场 · 近 26 周</small></div></div>
-      ${count('top','结构完好的前 10%')}${count('new','本周新进前 10%')}${count('off','未触发本周突破')}
-      ${btn('quality:intact','看完整质量榜','next','btn primary')}</div>
-      <div class="wq-fresh flex wrap">${btn('qsHome','行业共振','grid','link')}
-      ${data.ranked.filter(k=>match(k,'new')).slice(0,4).map(k=>btn('stk:'+k,esc(st(k).name||k)+'　<b>'+num(of(k).score,1)+'</b>','','wq-fresh-stock')).join('')}
-      ${link('quality:new','看本周新进')}</div>`
-  }
   function rows(visible) {
     if (!visible.length) return '<div class="empty">该范围没有匹配标的。'+btn('quality:all','重置筛选','','link')+'</div>'
     const footer=pager(visible.length)
@@ -120,8 +111,8 @@ function wdQualityView(ui,s,tools) {
           <div class="clip sm mt6">${esc(r.l3_name||'—')}${r.concepts?.length?' · '+esc(r.concepts[0]):''}</div></div>
           <div>${spark(q.path,q.broken?'var(--amber)':'var(--teal)',155,38)}</div>
           <b class="${q.broken?'quiet':'teal'}">${num(q.score,1)}</b><span>${num(r.rps,1)}</span>
-          <div>${num(r.close)}<div class="sm">${ret(weeklyUI.ratio(r.close,r.prev_close))}</div></div>
-          <span class="${q.broken?'amber':''}">${pct(q.gap)}</span><div>${tag(status,q.broken?'amber':q.intact?'teal':'blue')}
+          <div>${num(r.close)}<div class="sm">${ret(weeklyUI.ratio(r.close,r.prev_close),2)}</div></div>
+          <span class="${q.broken?'amber':''}">${pct(q.gap,2)}</span><div>${tag(status,q.broken?'amber':q.intact?'teal':'blue')}
           ${wick?'<div class="sm mt6">'+wick+'</div>':''}</div>${star(k)}</div>`
       }).join('')+footer
   }
@@ -130,7 +121,7 @@ function wdQualityView(ui,s,tools) {
   }
   function list() {
     if (!data) return '<div class="hint amber">趋势质量需要当周历史股票池和完整周线。可先查看原有路线。</div>'
-    return `<div class="panel found gap"><div class="row wrap control">
+    return `${ui.filter==='near'?'<div class="hint gap">试用筛选 · 质量前 10% 且结构完好，周收回落至上行十周线上方 3% 以内，当周未突破。仅观察，不触发交易。</div>':''}<div class="panel found gap"><div class="row wrap control">
       ${search(ui.keyword,'名称、代码、行业或概念')}
       <div class="flex wrap">${btn('qhelp','评分规则','help','link')}
       ${select('wick',[['','全部量价'],['heavy','放量'],['long_upper','长上影'],['long_lower','长下影'],['heavy_upper','放量长上影'],['rejection','冲高未守前高']],ui.wick,'量价筛选')}
@@ -144,8 +135,6 @@ function wdQualityView(ui,s,tools) {
     const groups=data.industries
     if (!groups.length) return '<div class="hint">尚无符合条件且有效样本至少 5 家的行业。</div>'
     const current=groups[ui.group]||groups[0]
-    const {name,count,valid,counts}=current
-    const leaders=members()
     const change=g=>g.counts.length===5&&g.counts[0]!=null?g.count-g.counts[0]:null
     return `<div class="wq-peers grid">
       <section class="panel">${block('行业共振',tag('申万三级'))}
@@ -156,18 +145,22 @@ function wdQualityView(ui,s,tools) {
           <b>${esc(g.name)}</b><span>${g.count} / ${g.valid}</span><div>${pct(g.count/g.valid,1,false)}${bar(g.count/g.valid)}</div>
           <b class="${delta>0?'teal':delta<0?'amber':''}">${delta==null?'—':(delta>0?'+':'')+delta}</b></button>`
       }).join('')}</div></section>
-      <section><div class="panel pad"><div class="row"><h2>${esc(name)}</h2><b>${pct(count/valid,1,false)}</b></div>
+      ${groupDetail(current)}</div>`
+  }
+  function groupDetail(current,preview=false){
+    const {name,count,valid,counts}=current
+    const leaders=members(current)
+    return `<section><div class="panel pad"><div class="row"><h2>${esc(name)}</h2><b>${pct(count/valid,1,false)}</b></div>
       <div class="mt"><b class="big teal">${count}</b> / ${valid} 家　前 10% 且结构完好</div>
       <div class="wq-bars">${counts.map((x,i)=>`<div><b>${x??'—'}</b><i style="height:${(x||0)/Math.max(...counts,1)*85}px"></i>${data.days[i].slice(5)}</div>`).join('')}</div></div>
-      <div class="panel gap">${block('领先标的',link('qindustry','查看行业质量榜'))}
-      ${leaders.map(k=>`<button class="wq-peer" data-a="stk:${k}"><b>${esc(st(k).name||k)}</b>${spark(of(k).path)}<b class="teal">${num(of(k).score,1)}</b><span>${pct(of(k).gap)}</span>${ic('next')}</button>`).join('')}</div>
-      <p class="sm mt">依次为近 26 周走势、质量分、距十周线。按各周有效成分统计，至少 5 家有完整周线，缺档显示为 —。</p></section></div>`
+      <div class="panel gap">${block('领先标的',preview?link('qsHome','全部行业'):link('qindustry','查看行业质量榜'))}
+      ${leaders.map(k=>`<button class="wq-peer" data-a="${preview?'peek':'stk'}:${k}"><b>${esc(st(k).name||k)}</b>${spark(of(k).path)}<b class="teal">${num(of(k).score,1)}<small class="quiet" style="display:block">第 ${of(k).rank} 名</small></b><span>${pct(of(k).gap)}</span>${ic('next')}</button>`).join('')}</div>
+      <p class="sm mt">依次为近 26 周走势、质量分、距十周线。按各周有效成分统计，至少 5 家有完整周线，缺档显示为 —。</p></section>`
   }
-  function members(){
-    const g=data?.industries[ui.group] || data?.industries[0]
+  function members(g=data?.industries[ui.group] || data?.industries[0]){
     return g?data.ranked.filter(k=>st(k).l3_name===g.name && match(k,'top')):[]
   }
-  return {home, list, rows, keys, peers, members}
+  return {list, rows, keys, peers, members, groupDetail}
 }
 
 // Both charts use adjustment-consistent OHLC from completed weeks. The blind view
@@ -204,6 +197,7 @@ function wdLogChart(rows,r,day,period) {
       Math.abs(subset.at(-1).close-r.close)>.005 ||
       subset.some(b=>![b.open,b.high,b.low,b.close].every(n=>Number.isFinite(n)&&n>0)))
     return '对数周线缺价或版本不一致，请核对行情。'
+  const slow=r.reversal_rank&&!r.lead?24:30
   const bars=subset.map((b,i)=>{
     const end=rows.length-subset.length+i+1
     const ma=n=>{
@@ -211,10 +205,10 @@ function wdLogChart(rows,r,day,period) {
       const a=rows.slice(end-n,end)
       return a.every(p=>p.close>0)?Math.log(a.reduce((sum,p)=>sum+p.close,0)/n):null
     }
-    return [...[b.open,b.high,b.low,b.close].map(Math.log),ma(10),ma(r.reversal_rank&&!r.lead?24:30),b.volume]
+    return [...[b.open,b.high,b.low,b.close].map(Math.log),ma(10),ma(slow),b.volume]
   })
   const values=bars.flatMap(b=>b.slice(0,6)).filter(Number.isFinite)
-  return '<div data-log style="color:var(--mut);font-size:13px;padding:16px 0">周 K · 对数坐标 · 相同高度对应相同涨跌比例</div>'+
+  return '<div data-log style="color:var(--mut);font-size:13px;padding:16px 0">周 K · 对数坐标 · <span class="amber">十周线</span> · <span class="blue">'+slow+' 周线</span></div>'+
     wdCandles(bars,Math.min(...values),Math.max(...values),subset.map(b=>b.date))
 }
 

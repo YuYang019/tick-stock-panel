@@ -14,7 +14,7 @@ import polars as pl
 
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.4.0"
+VERSION = "5.5.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]

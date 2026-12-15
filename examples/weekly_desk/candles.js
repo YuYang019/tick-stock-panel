@@ -116,7 +116,7 @@ function deskCharts(container,model,series,mountChart,rows){
         el.textContent='行情版本不一致，请重新扫描'
         return
       }
-      const count=mode==='mini'?18:mode==='plan'?Number(el.dataset.bars):26
+      const count=mode==='mini'?(Number(el.dataset.bars)||18):mode==='plan'?Number(el.dataset.bars):26
       const view=bars.slice(-count)
       el.replaceChildren()
       if(!view.some(r=>r.close)){el.textContent='此区间暂无行情';return}

@@ -11,11 +11,18 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.4.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.5.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.5.0 本周复盘
+
+- 从市场、持仓、三个行业方向看到最多五只观察样本。「全部榜单」保留精选三只与扩展、完整候选、背离与轮动等原有入口。详见[每周怎么用](../../docs/research/weekly-desk.md#本周复盘)。
+- `recap.js` 从同一份公开周快照取样。`holdings.js` 核对成功后，才在当前页面保留本周持仓摘要。切周、刷新、修改交易规则或重新核对会使原摘要失效。研究导出使用原有公开字段。
+- 「回踩观察」和质量榜共用一个筛选条件。独立脚本 `study_pullback.py` 复用历史股票池、质量打分和市场状态，不打包进运行时。参见[回踩研究与复现命令](../../docs/research/weekly-pullback.md)。
+- 从 5.4 升级只需更新扩展 ZIP、重启并刷新。沿用已有三库、仓位规则及 Agent 授权。
 
 ## 5.4.0 趋势质量与量价复核
 
@@ -63,7 +70,7 @@ PYTHONPATH=.:backend backend/.venv/bin/python -m examples.weekly_desk.study_volu
 
 仅有一个侧栏入口 `/weekly-desk`。旧地址 `/weekly-desk-classic` 只负责跳转。升级前先导出个人记录，再导入新包、重启服务并刷新。下文 3.x 与更早版本的说明是历史记录，最新操作见[使用指南](../../docs/research/weekly-desk.md)。
 
-- `desk.js` 管理日期、导航、请求失效与组件释放。`hub.js` 按同周代码合并三条路线并限制公开字段。`layout.js`、`research.js` 负责概览、发现、同行和个股详情。首页先固定三只，再补最多五只。原始独立八只不随展示改变。
+- `desk.js` 管理日期、导航、请求失效与组件释放。`hub.js` 按同周代码合并三条路线并限制公开字段。`layout.js`、`research.js` 负责导航、发现、同行和个股详情。趋势突破页可展开原三只，再补最多五只。原始独立八只不随展示改变。
 - `discover` 先返回市场和基础形态。`swing` 通过日期与 source_id 校验后显示历史排名。`changes` 单独核对背离与行业，缺失显示未知并可重试。`candles.js` 最多四个并发请求，复用宿主周 K。`relative.js` 按交易周对齐中证全指，数据不匹配时隐藏 RS 并提示。
 - `holdings.js` 仅在最新周进入持仓时读取账户。`decisions.js` 与 `watch-research.js` 管理私有文件。当前页面的锁定状态在切换标签时保留。公开导出不读取私有模块。
 - `review.js` 通过 `GET /api/extensions/research.weekly-desk/review` 分页调取名单。`backend/review.py` 与 `scripts/weekly_swing_review.py` 共用复核逻辑。原始归档、当前版本重建和私人判断分开。详见[名单和研究口径](../../docs/research/weekly-swing.md)。

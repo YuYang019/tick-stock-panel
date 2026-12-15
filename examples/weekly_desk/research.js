@@ -129,53 +129,7 @@ function weeklyScreens(ui, s) {
     )
   }
   const chart = (k) => '<div class="plot" data-mode="card" data-plot="' + k + '"></div>'
-  const mini = (k) => '<span class="plot mini" data-mode="mini" data-plot="' + k + '"></span>'
-  function market() {
-    let m = s.market,
-      [label, action] = marketNames[m.state]
-    const stat = (x, v, y) =>
-      '<div><div class="kicker">' +
-      x +
-      '</div><div class="big mvalue">' +
-      v +
-      '</div><small>' +
-      y +
-      '</small></div>'
-    return (
-      '<section class="panel market"><div><div class="kicker">' +
-      ic('shield', 15) +
-      '市场环境</div><div class="big mvalue ' +
-      (m.state === 'up' ? 'teal' : 'amber') +
-      '">' +
-      label +
-      '</div><span class="md secondary">' +
-      action +
-      '</span></div><div class="row"><div><div class="kicker">中证全指</div><div class="big mvalue">' +
-      num(m.close) +
-      '</div><small>近 4 周　' +
-      ret(m.return4, 2) +
-      '</small></div>' +
-      spark(
-        (m.weekly || []).map((v) => v[1]),
-        m.return4 > 0 ? 'var(--red)' : 'var(--green)',
-        144,
-        54
-      ) +
-      '</div>' +
-      stat('成交额比', num(m.volume_ratio, 2) + ' <span class="sm">倍</span>', '近 4 周 / 此前 20 周') +
-      stat('站上十周线', pct(s.summary.above, 1, false), '上周 ' + pct(s.prev.above, 1, false)) +
-      stat(
-        '26 周新高 / 新低',
-        '<span class="red">' +
-          num(s.summary.highs, 0) +
-          '</span><span class="quiet"> / </span><span class="green">' +
-          num(s.summary.lows, 0) +
-          '</span>',
-        link('market', '查看判断依据')
-      ) +
-      '</section>'
-    )
-  }
+  const mini = (k,bars=18) => '<span data-bars="' + bars + '" class="plot mini" data-mode="mini" data-plot="' + k + '"></span>'
   function topics(k, full=false) {
     const names = st(k).concepts || []
     const stamp = s.conceptDay
@@ -276,91 +230,20 @@ function weeklyScreens(ui, s) {
       })
       .join('')
   }
-  function home() {
-    const groups = s.sec
-      .map(
-        (e, i) =>
-          '<button class="listrow irow" data-a="ind:' +
-          i +
-          '"><b class="clip">' +
-          esc(e.name) +
-          '</b><span class="secondary">' +
-          (e.route === 'trend' ? '突破' : '收复') +
-          '　' +
-          e.stocks.length +
-          ' / ' +
-          e.n +
-          '</span><div class="flex"><div class="f1">' +
-          bar(e.stocks.length / e.n) +
-          '</div>' +
-          pct(e.stocks.length / e.n, 1, false) +
-          '</div><span class="end">' +
-          ret(e.now?.median) +
-          '</span>' +
-          ic('next', 14) +
-          '</button>'
-      )
-      .slice(0, 3)
-      .join('')
-    let ks = s.top.slice(),
-      unified = ks.length > 1 && st(ks[0]).l1_name && ks.every((k) => st(k).l1_name === st(ks[0]).l1_name)
-    if (more) ks.push(...extras())
-    return (
-      market() +
-      '<div class="routes">' +
-      [1, 2, 3, 0]
-        .map((i) => {
-          const list = pool(i),
-            n = (i === 0 || i === 3) && !s.leadReady ? '—' : list.length
-          return (
-            '<button class="panel route flex" data-a="rt:' +
-            i +
-            '"><i class="' +
-            (inks[i] || 'secondary') +
-            '">' +
-            ic(['list', 'trend', 'turn', 'lead'][i], 21) +
-            '</i><b>' +
-            routes[i] +
-            '</b><strong class="big">' +
-            n +
-            '</strong><small class="f1 end">' +
-            (i === 3
-              ? s.model?.leadStatus === 'ready'
-                ? '提前观察'
-                : reportError
-                  ? '缺数'
-                  : '核对中'
-              : !i
-                ? s.leadReady ? '已去重' : '部分可查'
-                : '首次 ' +
-                  list.filter((k) => st(k)[i === 1 ? 'first_trend' : 'first_reversal'] === day).length) +
-            '</small>' +
-            ic('next', 14) +
-            '</button>'
-          )
-        })
-        .join('') +
-      '</div>' +
-      '<div class="row section"><div class="flex"><h2>本周研究重点</h2><span class="sm wide">趋势 · 持续强度排序</span>' +
-      (unified ? tag(ic('shield', 14) + '同属' + esc(st(ks[0]).l1_name) + '，留意集中风险', 'amber') : '') +
-      '</div><div class="klegend">近 26 周 · 周 K / 十周线 / 前高</div>' +
-      (extras().length
-        ? btn('more', (more ? '收起扩展' : '展开另 ' + extras().length + ' 只') + ic('down', 14), '', 'link')
-        : '') +
-      '</div>' +
-      '<div class="grid g3">' +
-      (ks.map((k, i) => card(k, i)).join('') || '<div class="empty">本周暂无符合条件的趋势重点</div>') +
-      '</div>' + quality.home() + clues(true) + '<div class="grid bott gap"><section class="panel">' +
-      block('行业共振', link('ind:0', '同行比较')) +
-      '<div class="listrow irow titlerow"><span>申万三级</span><span>触发 / 成分</span><span>触发占比</span><span class="end">13 周中位</span></div>' +
-      (groups || notice('本周没有新增共振行业')) +
-      '</section>' +
-      '<section class="panel">' +
-      block('往期变化', link('mov', '查看变化')) +
-      '<div class="listrow rrow titlerow"><span>标的</span><span>本周变化</span><span>近 18 周</span><span class="end">入选以来</span></div>' +
-      (changesList() || notice('本周暂无代表性变化')) +
-      '</section></div>'
-    )
+  function home(account,latest) {
+    return wdRecap(ui,s,{spark,star,mini},account,latest)
+  }
+  function picks() {
+    const keys=more?s.top.concat(extras()):s.top
+    const sector=st(keys[0]).l1_name
+    const concentrated=s.top.length>1&&sector&&s.top.every(k=>st(k).l1_name===sector)
+    return `<div class="row wrap mb gap"><div class="flex wrap"><h2>精选三只</h2>
+      ${concentrated?tag('同属'+esc(sector)+'，留意集中风险','amber'):''}</div>
+      ${extras().length?link('more',more?'收起扩展':'展开另 '+extras().length+' 只'):''}</div>
+      <div class="grid g3">${keys.map((k,i)=>card(k,i)).join('')||'<div class="empty">本周暂无精选。</div>'}</div>
+      ${clues(true)}
+      <section class="panel gap mb">${block('往期变化',link('mov','查看变化'))}
+        ${changesList()||notice('本周暂无代表性变化')}</section>`
   }
   function pager(n, id = 'pg') {
     let count = Math.max(1, Math.ceil(n / 10))
@@ -624,6 +507,7 @@ function weeklyScreens(ui, s) {
         weeks ? alerts.length : '—',
         s.quality?.total ?? '—'
       ]) +
+      (mode===1?'<div class="row wrap gap">'+btn('togglePicks',ui.showPicks?'收起精选':'精选三只与扩展','star','link')+'</div>'+(ui.showPicks?picks():''):'')+
       (mode === 6 ? quality.list() : (warning
         ? weeks
           ? alertIntro(weeks)
@@ -750,14 +634,14 @@ function weeklyScreens(ui, s) {
       r = st(k),
       a = r.lead,
       alert = weeklyAlert(s, r),
-      revOnly = (!!rev(k) || (view === 1 && mode === 4 && s.sec[sec]?.route === 'reclaim')) && !a,
+      revOnly = (!!rev(k) || (view === 1 && mode === 4 && !ui.qSector && s.sec[sec]?.route === 'reclaim')) && !a,
       line = revOnly ? 24 : 30,
       first = revOnly ? r.first_reversal : r.first_trend,
       tr = s.track[k],
       m = marketNames[s.market.state],
       b = brief(k)
     const why =
-      view === 1 && mode === 4 && !ids(k).length
+      view === 1 && mode === 4 && !ui.qSector && !ids(k).length
         ? '同行集中触发，未满足个股候选池的附加条件。'
         : a
           ? '提前观察名单独立排序，尚未确认趋势突破。'
@@ -910,5 +794,5 @@ function weeklyScreens(ui, s) {
       evidence(k)
     )
   }
-  return { home, find, detail, results, listed, market, card }
+  return { home, find, detail, results, listed, groupDetail:quality.groupDetail }
 }
