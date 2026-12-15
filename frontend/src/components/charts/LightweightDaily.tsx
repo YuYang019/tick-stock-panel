@@ -62,7 +62,7 @@ const eventTextColor = (event: EventMarker, row: OHLC, theme: Theme) => event.ev
 type Props = DailyChartProps & { overlays?: readonly IndicatorOverlay[] }
 const EMPTY_MARKERS: ChartMarker[] = []
 
-export function LightweightDaily({ data, assetType, symbol = '', height = 480, activeIndicators = [], showMA = true, showInfoBar = true, invertPriceScale,
+export function LightweightDaily({ data, assetType, symbol = '', height = 480, activeIndicators = [], showMA = true, showInfoBar = true, logarithmic, invertPriceScale,
   markers = EMPTY_MARKERS, ranges, priceLines, showMarkers = true, markerStyle = 'label', showGaps = false, volumeCompare = { enabled: true, days: 1 }, addedDate, strategyDate,
   linkedPrice, onPriceHover, focusDate, deriveMovingAverages = false, onDateClick, onPriceDoubleClick, visibleBars, stockInfo,
   customIndicatorValues, customVolumeCompare, alignedLayout = false, mainTimeAxis = false, reservedBottomSpace, rightOffsetPixels, timeMode = 'daily', periodCode, overlays, maLines = DEFAULT_MA_LINES }: Props) {
@@ -298,7 +298,7 @@ export function LightweightDaily({ data, assetType, symbol = '', height = 480, a
         {index >= 0 && previous && <span className="text-secondary">至今 <span style={{ color: rows.at(-1)!.close >= previous.close ? C.up : C.down }}>{fmtPct(rows.at(-1)!.close / previous.close - 1)}</span> · 周期 {rows.length - index}</span>}
       </div>
     </div>}
-    <FinancialPlot scope={scope} series={model} height={plotHeight} reservedBottomSpace={reservedBottomSpace} paneHeights={paneHeights} pricePrecision={precision} invertPriceScale={invertPriceScale} lockPaneHeights={alignedLayout} mainTimeAxis={mainTimeAxis}
+    <FinancialPlot scope={scope} series={model} height={plotHeight} reservedBottomSpace={reservedBottomSpace} paneHeights={paneHeights} pricePrecision={precision} invertPriceScale={invertPriceScale} logarithmic={logarithmic} lockPaneHeights={alignedLayout} mainTimeAxis={mainTimeAxis}
       markers={chartMarkers} annotations={annotations} volumeLabels={volumeLabels} paneLabels={paneLabels} paneTitles={paneTitles} paneReadouts={paneReadouts} paneDrawings={paneDrawings}
       linkedPrice={linkedPrice} rightOffsetPixels={rightOffsetPixels} visibleBars={visibleBars} minimumInitialBars={minimumInitialBars} currentPrice={rows.at(-1)?.close}
       focusTime={focusedBar ? chartBarTime(focusedBar, timeMode) : undefined}

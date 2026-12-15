@@ -33,8 +33,8 @@ def _resolve_asset_type(request: Request, symbol: str) -> str:
         return repo.resolve_asset_type(symbol) if repo is not None else "stock"
     except Exception:
         # 回退为 stock 会让 etf 批次的止盈止损规则落入错误的监控轮, 必须留痕排查
-        logging.getLogger(__name__).warning(
-            "resolve_asset_type failed for %s, falling back to stock", symbol, exc_info=True
+        logging.getLogger(__name__).exception(
+            "resolve_asset_type failed for %s, falling back to stock", symbol
         )
         return "stock"
 
@@ -49,6 +49,7 @@ class LotModel(BaseModel):
     stop_pct: float = 0
     remind_date: str | None = None
     lead_days: int = 1
+    registration_only: bool = False
 
 
 def _reload_engine(request: Request) -> None:
@@ -111,6 +112,18 @@ def upsert_lot(lot_in: LotModel, request: Request):
         lots_domain.validate_lot(lot)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    # Input-only opt-in. A subsequent edit on the reminders page can add alerts.
+    if lot.pop("registration_only"):
+        with _write_lock:
+            data_dir = _data_dir(request)
+            if lot_in.id:
+                existing = next((v for v in lots_domain.load_all(data_dir) if v["id"] == lot_in.id), None)
+                if not existing or any(lots_domain.lot_to_rules(existing)):
+                    raise HTTPException(status_code=409, detail="批次或提醒已变更，请刷新后核对")
+                lot["created_at"] = existing["created_at"]
+            lot = lots_domain.normalize_lot(lot)
+            lots_domain.save_one(data_dir, lot)
+        return {"ok": True, "lot": lot}
     lot = lots_domain.normalize_lot(lot)
     sync_lot(request, lot)
     return {"ok": True, "lot": lot}

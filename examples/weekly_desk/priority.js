@@ -147,7 +147,7 @@ function wdRankView(ui,s,{spark,star,strategy}){
   function listed(){
     const keys=universe(cat).filter(k=>{
       const r=s.stocks[k]
-      return (!ui.allow||ui.allow.has(k))&&(!ui.skipHot||risk||!(r.r13>ui.rules.maxGain))&&
+      return (!ui.sector||ui.sector===r.l1_name)&&(!ui.allow||ui.allow.has(k))&&(!ui.skipHot||risk||!(r.r13>ui.rules.maxGain))&&
         (!ui.keyword||[k,r.name,r.l1_name,r.l3_name,...(r.concepts||[])].join(' ').toLowerCase().includes(ui.keyword.toLowerCase()))
     })
     if(ui.ord==='original')return keys
@@ -181,23 +181,32 @@ function wdRankView(ui,s,{spark,star,strategy}){
     const nav=(ui.page?btn('pg:'+(ui.page-1),'上一批','prev','link'):'')+'<span class="quiet">'+(1+ui.page)+' / '+pages+'</span>'+(ui.page+1<pages?btn('pg:'+(ui.page+1),'下一批','next','link'):'')
     const match=ui.keyword&&Object.keys(s.stocks).find(k=>k===ui.keyword.toUpperCase()||k.slice(0,6)===ui.keyword||s.stocks[k].name===ui.keyword)
     const locate=match?'<div class="flex wrap mt">'+esc(s.stocks[match].name||match)+btn('stk:'+match,'查看本周证据','stock','link')+btn('past:'+match,'查往期趋势','history','link')+'</div>':''
-    return locate+'<div class="row wrap mt"><div class="sm">当前 '+n.toLocaleString('zh-CN')+' 只'+(n?'　第 '+(from+1)+'–'+(from+view.length)+' 名':'')+
+    return locate+'<div class="row wrap mt"><div class="sm"><b class="teal">'+wdLabels[cat]+(ui.sector?' · '+esc(ui.sector):'')+' · 第 '+(ui.page+1)+' 页</b>　当前 '+n.toLocaleString('zh-CN')+' 只'+(n?'　第 '+(from+1)+'–'+(from+view.length)+' 名':'')+
       (!risk&&hot?'<span class="amber">　这批有 '+hot+' 只涨幅超限</span>':'')+'</div><div class="flex sm">'+nav+'</div></div>'+
       (n?'<div class="wp-row wp-head"><span>名次 / '+(risk?'风险分':'评分')+'</span><span>标的 / 行业</span><span>近 26 周</span><span>周收 / 涨跌</span><span>阶段 / 原榜</span><span>相对位置 / 概念</span><span>本周结论 / 限制</span><span>量比 / 强度</span></div>'+
         view.map((k,i)=>row(k,from+i+1)).join('')+'<div class="row wrap mt"><small>点分数看依据　·　星标仅留在本页</small><div class="flex">'+nav+'</div></div>':
-        '<div class="empty">未找到匹配标的。'+btn('category:first','查看本周先看','','link')+'</div>')
+        '<div class="empty">未找到匹配标的。'+btn('clearRank','清空筛选','','link')+'</div>')
   }
   function find(){
     const source=universe(cat).length
-    return '<section class="panel pad wp-board '+(risk?'wp-danger':'')+'"><div class="row wrap"><div class="flex wrap"><h2>机会发现</h2>'+tag(s.day)+tag(weeklyUI.marketNames[s.market.state][0],'amber')+
-      (ui.accountBlock?tag(esc(ui.accountBlock)):'')+'</div><div class="flex wrap">'+btn('rt:4','行业方向','','link')+btn('rules','交易规则','','link')+btn('export','交给金融 Agent','agent','btn')+search(ui.keyword,'名称、代码、行业或概念')+'</div></div>'+
+    const groups=new Map()
+    for(const k of universe(cat)){
+      const sector=s.stocks[k].l1_name
+      if(sector)groups.set(sector,(groups.get(sector)||0)+1)
+    }
+    if(ui.sector&&!groups.has(ui.sector))groups.set(ui.sector,0)
+    const sectors=[['',source],...[...groups].sort((a,b)=>b[1]-a[1])]
+    const sidebar=ui.sectors?'<aside class="wp-sectors"><b>行业筛选</b><small>当前分类入选数</small>'+
+      sectors.map(([name,n])=>btn('sector:'+encodeURIComponent(name),esc(name||'不限行业')+' <span>'+n+'</span>','','wp-cat '+(name===(ui.sector||'')?'on':''))).join('')+'</aside>':''
+    return '<section class="panel pad wp-board '+(risk?'wp-danger':'')+'">'+(ui.fromHome?btn('v:0','返回本周观察','back','link mb'):'')+'<div class="row wrap"><div class="flex wrap"><h2>机会发现</h2>'+tag(s.day)+tag(weeklyUI.marketNames[s.market.state][0],'amber')+
+      (ui.accountBlock?tag(esc(ui.accountBlock)):'')+'</div><div class="flex wrap">'+btn('sectors','行业筛选'+(ui.sector?' · '+esc(ui.sector):''),'filter',ui.sectors?'btn teal':'btn')+btn('boards','更多榜单','','link')+btn('export','交给金融 Agent','agent','link')+search(ui.keyword,'名称、代码、行业或概念')+'</div></div>'+
       '<div class="wp-cats '+(ui.moreCats?'wp-show':'')+'">'+wdRankGroups.map(([label,pairs])=>'<div><small>'+label+'</small>'+pairs.map(([k,name])=>btn('category:'+k,name+' <span>'+universe(k).length+'</span>','','wp-cat '+(k===cat?'on':''))).join('')+'</div>').join('')+btn('moreCats',ui.moreCats?'收起分类 ↑':'全部分类 ↓','','wp-more link')+'</div>'+
-      '<div class="wp-breakdown"><div class="row wrap"><div class="flex wrap"><b>'+wdModels[m][0]+'</b>'+(cat==='first'?'合并 '+count+' 次入选，去重后 '+source+' 只':wdLabels[cat]+' · '+source+' 只')+'</div>'+
+      '<div class="wp-board-grid">'+sidebar+'<div class="wp-main"><div class="wp-breakdown"><div class="row wrap"><div class="flex wrap"><b>'+wdModels[m][0]+'</b>'+(cat==='first'?'合并 '+count+' 次入选，去重后 '+source+' 只':wdLabels[cat]+' · '+source+' 只')+'</div>'+
       '<div class="flex wrap"><select class="select" id="sort" aria-label="排序方式">'+[['score',risk?'风险分 ↓':'分类评分 ↓'],['original',cat==='first'?'合并原序':'原始顺序'],['quality','质量分 ↓'],['rps','13 周强度 ↓'],['r4','近 4 周涨幅 ↓'],['vol','量比 ↓']].map(([k,v])=>'<option value="'+k+'" '+(ui.ord===k?'selected':'')+'>'+v+'</option>').join('')+'</select>'+
       '<label>每页 <input type="number" class="select" aria-label="每页只数" min="1" step="1" id="wp-size" value="'+ui.size+'"> 只</label>'+
       (risk?'<b>分高代表更需复核风险</b>':'<label><input type="checkbox" id="wp-skip" '+(ui.skipHot?'checked':'')+'> 隐藏 13 周涨幅超 '+pct(ui.rules.maxGain,0,false)+'</label>')+'</div></div>'+
       '<details><summary>'+wdFactors(m).map((x,i)=>x+' '+s.insights.weights[m][i]).join('　')+'　评分说明</summary><div class="sm mt">按全池数据计算，再对当前筛选结果完整排序。相同分数保留原序。缺项按有效权重折算，不足 80% 不评分。点击分数看分项。不同组只在同一口径内比较。交易规则中可调整权重。研究分不代表预期收益，不影响原榜或仓位。</div></details></div>'+
-      '<div id="results">'+results()+'</div>'+strategy()+'</section>'
+      '<div id="results">'+results()+'</div>'+strategy()+'</div></div></section>'
   }
   return {listed,results,find}
 }

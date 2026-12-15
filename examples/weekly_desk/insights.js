@@ -53,7 +53,7 @@ function wdEvidenceStrip(ui,s,account){
   const b=s.insights.breadth,day=b.days.at(-1),wk=b.weeks.at(-1)
   const held=account?.held.map(i=>i.symbol)||[]
   const ranked=s.priority.lists.first
-  const candidates=wdRankSort(ranked,k=>s.insights.rows[k].scores.general.total)
+  const candidates=wdRankSort(ranked.filter(k=>!wdOmit(ui.preferences,k,s.stocks[k])),k=>s.insights.rows[k].scores.general.total)
   const keys=[...new Set([...held,...ui.watches,...candidates])].filter(k=>s.insights.rows[k]).slice(0,3)
   const status=ui.tape
   const active=status?.events?.filter(e=>e.confirmed_on===status.day)||[]
@@ -65,9 +65,9 @@ function wdEvidenceStrip(ui,s,account){
       const r=s.stocks[k],x=s.insights.rows[k],d=x.daily
       const [action,why,color]=wdConclusion(ui,s,k)
       const note=x.signals.includes('leader')?'行业前 '+pct(x.peer,1,false)+' · 强势 '+x.power+'/13 周':x.signals.includes('high')?'新高放量后回落':wdLines(x)
-      return '<button class="wp-reason" data-a="stk:'+k+'"><span class="row"><b>'+esc(r.name)+'</b>'+tag(action,color)+'</span><strong>日线 '+esc(d.stage)+'　·　周线 '+esc(x.weekly.stage)+'</strong><span>'+esc(note)+'</span><small>'+esc(why)+' · 周收 '+num(r.close)+' / 十周线 '+num(r.m10)+'</small></button>'
+      return '<button class="wp-reason" data-a="stk:'+k+'"><span class="row"><b>'+esc(r.name)+'</b>'+tag(action,color)+'</span><strong>'+esc(s.day.slice(5))+' 日线 '+esc(d.stage)+'　·　周线 '+esc(x.weekly.stage)+'</strong>'+wdDailyText(ui.tape,s,k)+'<span>'+esc(note)+'</span><small>'+esc(why)+' · 周收 '+num(r.close)+' / 十周线 '+num(r.m10)+'</small></button>'
     }).join('')+'</div>'+
-    (status?'<div class="row wrap wp-feed"><span>盘后 · '+esc(status.day||'尚未生成')+'　'+(status.scheduled?'自动检查':'手动更新')+'　'+(status.stale||status.error?'<b class="amber">数据待更新</b>':'当日 '+active.length+' 条')+'　持仓与星标 '+selected.size+' 只</span>'+btn('wpTape','查看预警与状态','next','link')+'</div>':'')+'</section>'
+    (status?'<div class="row wrap wp-feed"><span>价格跟踪 '+esc(status.tracking?.day||'待更新')+(status.tracking?.stale?'（滞后）':'')+'　·　全市场预警 '+esc(status.day||'尚未生成')+'　'+(status.scheduled?'自动检查':'手动更新')+'　'+(status.stale||status.error?'<b class="amber">数据待更新</b>':'当日 '+active.length+' 条')+'　持仓与星标 '+selected.size+' 只</span>'+btn('wpTape','查看预警与状态','next','link')+'</div>':'')+'</section>'
 }
 function wdTape(ui,s){
   const t=ui.tape||{},seen=new Set(),{btn}=weeklyUI
@@ -78,7 +78,7 @@ function wdTape(ui,s){
     seen.add(r.symbol);return true
   })
   return '<p>'+esc(t.scheduled?'宿主每 15 分钟核对已归档的收盘数据':'宿主未注册定时任务，可手动运行')+'</p>'+
-    '<div class="hint mt">'+esc(t.error||'')+' 最新成功日 '+esc(t.day||'—')+' · 检查 '+esc(t.checked_at||'—')+'。'+(t.stale?'行情滞后，不能作为今日信号。':'')+'周线正式判断仍截至 '+s.day+'。</div>'+
+    '<div class="hint mt">'+esc(t.error||'')+' 全市场预警最近成功日 '+esc(t.day||'—')+' · 检查 '+esc(t.checked_at||'—')+'。'+(t.stale?'行情滞后，不能作为今日信号。':'')+'周线正式判断仍截至 '+s.day+'。</div>'+
     '<div class="row gap">'+btn('wpSync','重新核对盘后数据','history')+'<small>同股合并 · 关注优先 · '+rows.length+' 只</small></div>'+
     (rows.map(r=>'<div class="row wrap cut pad">'+(s.stocks[r.symbol]?btn('stk:'+r.symbol,esc(s.stocks[r.symbol].name)+' '+r.symbol,'','link'):esc(r.symbol))+
       '<span>'+esc(s.insights.labels[r.type]||r.type)+' · '+esc(r.confirmed_on)+'</span></div>').join('')||'<p class="mt">暂无可展示的盘后预警。</p>')
@@ -96,7 +96,7 @@ function wdEvidenceDetail(ui,s,k){
   }).join('')
   const act=ui.recapHeld?.find(i=>i.symbol===k)
   return '<div class="pad cut"><div class="row wrap"><h2>本周结论</h2>'+tag(label,color)+'</div><div class="hint mt">'+esc(why)+'。'+esc(wdLines(x))+'。'+(act?act.weeks+' 周退出参考 '+num(act.line)+' 元。':'')+'</div>'+
-    kv('日线 / 周线',esc(d.stage+' / '+x.weekly.stage))+kv('月线背景',esc(x.month||'—')+' · '+esc(x.monthly)+' · 十月线 '+num(x.ma_month))+
+    (ui.live?wdDailyText(ui.tape,s,k,true):'')+kv('截至 '+s.day+' · 日线 / 周线',esc(d.stage+' / '+x.weekly.stage))+kv('月线背景',esc(x.month||'—')+' · '+esc(x.monthly)+' · 十月线 '+num(x.ma_month))+
     kv('相对领先',x.peer==null?'同行样本不足':'一级行业前 '+pct(x.peer,1,false)+' · 强势 '+(x.power??'—')+'/13 周')+
     kv('近十三周抗跌',x.declining?('指数下跌 '+x.declining+' 周，其中 '+x.defensive+' 周跑赢'):'缺少可比较的下跌周')+kv('行业广度',x.above+'/'+x.peers+' 守住十周线')+kv('距 26 周高',pct(x.from_high))+
     kv('近五日阳 / 阴', (d.positive??'—')+' / '+(d.negative??'—')+' · 平均实体 '+pct(d.red,2,false)+' / '+pct(d.green,2,false))+
@@ -107,7 +107,7 @@ function wdEvidenceDetail(ui,s,k){
     (logs||'<small>本周没有新确认的日线结构。</small>')+
     ['h2','l2'].map((id,i)=>anchor[id+'_t']?kv(i?'前谷':'前峰',num(anchor[id])+' · '+esc(anchor[id+'_t'][0])+' 发生 / '+esc(anchor[id+'_t'][1])+' 确认'):'').join('')+
     (anchor.line?kv('冻结突破位',num(anchor.line)):'')+(anchor.locked?kv('原区间上沿',num(anchor.locked)):'')+
-    '<div class="flex wrap mt">'+btn('wpStudy','查看历史依据与反证','','link')+btn('wpReplay:'+k,'主升回放','history','link')+'</div></div>'
+    '<div class="flex wrap mt">'+btn('wpStudy','查看历史依据与反证','','link')+'</div></div>'
 }
 function wdStudies(){
   return '<p class="sm">2018 年至 2026-12-11 历史研究，非当时可见收益，不改变原始排名。新窗口和评分权重未经收益验证。</p>'+
@@ -120,66 +120,77 @@ function wdStudies(){
 }
 
 
-function wdActionChart(rows,title){
-  const {num}=weeklyUI,valid=rows.filter(d=>d.bar),q=rows.at(-1)
-  if(!valid.length)return '<p>该段缺少有效行情。</p>'
-  const levels=(q.lower?[q.upper,q.lower]:[q.level]).filter(Number.isFinite)
-  const hi=Math.max(...valid.map(r=>r.bar[1]),...levels),lo=Math.min(...valid.map(r=>r.bar[2]),...levels)
-  const vmax=Math.max(...valid.map(r=>r.bar[4]),1),dx=618/rows.length
-  const X=i=>64+(i+.5)*dx,Y=v=>15+175*(hi-v)/(hi-lo||1)
-  let html='<h3>'+title+' · '+esc(q.stage)+'　'+num(q.bar?.[3])+'</h3><svg class="wp-chart" viewBox="0 0 690 276" role="img" aria-label="'+title+'和成交量">'
-  for(let t=0;t<5;t++){
-    const price=lo+(hi-lo)*t/4,y=Y(price)
-    html+='<path d="M62 '+y+'H686" stroke="var(--bd)"/><text x="56" y="'+(y+4)+'" text-anchor="end">'+num(price,price>999?0:2)+'</text>'
-  }
-  const at=rows.findIndex(r=>r.as_of>=(q.pause||q.lost||q.breakout||''))
-  if(q.lower)html+='<rect fill="var(--amber)" opacity=".14" x="'+(X(at)-dx/2)+'" width="'+(rows.length-at)*dx+'" y="'+Y(q.upper)+'" height="'+(Y(q.lower)-Y(q.upper))+'"/>'
-  for(const level of levels)html+='<path stroke="var(--amber)" stroke-dasharray="4 3" d="M'+(X(at)-dx/2)+' '+Y(level)+'H685"/>'
-  rows.forEach((r,i)=>{
-    if(!r.bar)return
-    const [o,h,l,c,v]=r.bar,x=X(i),color=c>=o?'var(--red)':'var(--green)',w=dx*.64
-    html+='<g fill="'+color+'"><title>'+esc(r.as_of)+' 开 '+num(o)+' 高 '+num(h)+' 低 '+num(l)+' 收 '+num(c)+' 量 '+num(v,0)+' 手</title><path d="M'+x+' '+Y(h)+'V'+Y(l)+'" stroke="'+color+'"/><rect x="'+(x-w/2)+'" y="'+Y(Math.max(c,o))+'" width="'+w+'" height="'+Math.max(1,Math.abs(Y(o)-Y(c)))+'"/><rect x="'+(x-w/2)+'" y="'+(245-40*v/vmax)+'" width="'+w+'" height="'+(40*v/vmax)+'"/></g>'
-    if([q.start,q.breakout,q.pause,q.lost].includes(r.as_of))html+='<circle fill="var(--amber)" cx="'+x+'" cy="'+(Y(l)+7)+'" r="3"/>'
-  })
-  for(let j=0;j<6;j++){
-    const i=Math.round((rows.length-1)*j/5)
-    html+='<text x="'+(j===5?682:X(i))+'" y="267" text-anchor="'+(j===5?'end':'middle')+'">'+rows[i].as_of.slice(5)+'</text>'
-  }
-  return html+'</svg>'
+// Price observations are independent of the P0-dependent event stream.
+// Never attach them to a historical view, a revised Friday, or a public export.
+function wdTracking(tape,s,k){
+  const data=tape?.tracking,quote=data?.rows?.[k]
+  if(!quote||!swingValidDay(data.day)||data.day<=s.day||data.days?.at(-1)!==data.day)return null
+  const ix=data.days.indexOf(s.day)
+  if(ix<0||!Number.isFinite(quote.recent?.[ix])||!Number.isFinite(s.stocks[k]?.close)||
+    Math.abs(quote.recent[ix]-s.stocks[k].close)>.005||!Number.isFinite(quote.close)||
+    quote.ma?.length!==3||!quote.ma.every(Number.isFinite))return null
+  return {...quote,day:data.day,stale:!!data.stale}
 }
-async function wdTimeline(el,api,s,k,full=false){
+function wdDailyText(tape,s,k,full=false){
+  const q=wdTracking(tape,s,k),{pct,num}=weeklyUI
+  if(!q)return tape?.tracking&&(tape.tracking.stale||tape.tracking.day>s.day)?
+    '<small class="amber">日线待更新或口径不一致 · 周收 '+esc(s.day)+'</small>':''
+  const rising=q.close>Math.max(...q.ma),color=q.stale?'quiet':rising?'teal':'amber'
+  const line='<b class="'+color+'">'+esc(q.day.slice(5))+' '+(q.stale?'上次记录 · 待更新':esc(q.state))+'　'+num(q.close)+'　'+pct(q.change,2)+'</b>'
+  if(!full)return '<small class="wp-daily">'+line+'</small>'
+  const r=s.stocks[k]
+  return '<div class="wp-daily hint mt">'+line+'<div class="sm mt6">两日 '+pct(q.two,2)+'，'+
+    (rising?'站上 5、10、20 日线。':'5 / 10 / 20 日线 '+q.ma.map(p=>num(p)).join(' / ')+'。')+
+    (r.m5&&r.close<r.m5&&q.close>=r.m5?'收复上周五周线参考位 '+num(r.m5)+'。':'')+
+    '成交量为前一日 '+num(q.ratio)+' 倍、前五日均量 '+num(q.ratio5)+' 倍。</div>'+
+    '<small>下次周收再核对均线。日线变化不撤销周线退出或新增限制。</small></div>'
+}
+
+// One native chart for the entire replay. Update its cutoff rather than rendering
+// a second set of candles. No account, later markers, outcomes or current labels.
+function wdTimeline(el,target,ctx,s,k){
   const {num,pct,btn}=weeklyUI
-  const key=s.day+'|'+k
-  el.dataset.timeline=key
-  const live=()=>el.isConnected&&el.dataset.timeline===key
-  try{
-    const v=await api.extensionRequest('research.weekly-desk','timeline?as_of='+friday(s.day)+'&symbol='+k,{timeoutMs:120000})
-    if(!live())return
-    const {daily,weekly}=v
-    if(v.symbol!==k||v.meta.day!==s.day||v.meta.source_id!==s.insights.source_id||
-      daily.at(-1).as_of!==s.day||weekly.at(-1).as_of!==s.day||
-      [daily,weekly].some(seq=>seq.some((r,i)=>!swingValidDay(r.as_of)||r.as_of>s.day||i&&r.as_of<=seq[i-1].as_of)))throw Error()
-    let i=full?Math.max(0,daily.length-65):daily.length-1,wide=false
-    el.innerHTML=(full?'<div class="row wrap wp-steps"><button class="btn" data-move="-1">前一天</button><button class="btn" data-move="1">后一天</button><button class="btn" data-move="5">后五日</button><button class="btn" data-span-days>近五个月</button><input type="range" aria-label="逐日回放" min="0" max="'+(daily.length-1)+'" value="'+i+'"></div>':'')+'<div data-plots></div>'
-    const plots=el.querySelector('[data-plots]'),slider=el.querySelector('input')
-    function paint(){
-      const days=daily.slice(Math.max(0,i+1-(wide?110:45)),i+1),q=days.at(-1)
-      const weeks=weekly.filter(w=>w.as_of<=q.as_of).slice(-19)
-      plots.innerHTML='<div class="row wrap mt"><b>'+esc(s.stocks[k].name)+'　'+q.as_of+'</b>'+(full?'<small>完整周线截至 '+esc(weeks.at(-1)?.as_of)+'</small>':btn('wpReplay:'+k,'逐日回放','history','link'))+'</div>'+
-        '<div class="'+(full?'wp-charts':'mt')+'"><div>'+wdActionChart(days,'日线')+'</div>'+(full?'<div>'+wdActionChart(weeks,'周线')+'</div>':'')+'</div>'+
-        '<div class="sm">近五日阳 / 阴 '+(q.positive??'—')+' / '+(q.negative??'—')+'　平均实体 '+pct(q.red,2,false)+' / '+pct(q.green,2,false)+'　'+esc(wdLines({daily:q,h4:q.pressure}))+'</div>'+
-        '<p class="hint mt">'+(q.start?'启动 '+q.start+' · 持续 '+q.duration+' 个交易日。':'')+(q.advance&&q.stage!=='反弹上攻'?'出现推进 '+q.advance+'。':'')+
-        (q.first_pause?'首次分歧 '+q.first_pause+'。':'')+(q.lower?'收盘突破上沿看延续，收破下沿复核风险。':q.lost?'失守 '+q.lost+'，重新核对支撑。':'复核周线趋势和量能。')+
-        (full?' 十周线 '+num(weeks.at(-1)?.ma10)+' 元。':'')+'</p>'
-      if(slider)slider.value=i
-    }
-    if(slider){
+  // The host removes the React portal asynchronously. Detach its wrapper
+  // instead of removing any child owned by React on page navigation.
+  const portal=target.ownerDocument.createElement('div')
+  portal.style.height='100%'
+  target.append(portal)
+  let disposed=false,chart
+  const alive=()=>!disposed&&el.isConnected
+  async function read(){
+    try{
+      const reply=await ctx.api.extensionRequest('research.weekly-desk','timeline?as_of='+friday(s.day)+'&symbol='+k,{timeoutMs:120000})
+      if(!alive())return
+      const {daily,weekly}=reply
+      if(reply.symbol!==k||reply.meta.day!==s.day||reply.meta.source_id!==s.insights.source_id||
+        daily.at(-1).as_of!==s.day||weekly.at(-1).as_of!==s.day||
+        [daily,weekly].some(seq=>seq.some((r,i)=>!swingValidDay(r.as_of)||r.as_of>s.day||i&&r.as_of<=seq[i-1].as_of)))throw Error()
+      let i=Math.max(0,daily.length-65)
+      el.innerHTML='<div class="row wrap"><h2>'+esc(s.stocks[k].name)+' · 逐日回放</h2>'+btn('endReplay','退出回放','back')+'</div>'+
+        '<div class="row wrap wp-steps mt"><button class="btn" data-move="-1">前一天</button><button class="btn" data-move="1">后一天</button><button class="btn" data-move="5">后五日</button><input type="range" aria-label="逐日回放" min="0" max="'+(daily.length-1)+'"></div><div data-summary></div>'
+      const slider=el.querySelector('input'),note=el.querySelector('[data-summary]')
+      function paint(){
+        if(!alive())return
+        const q=daily[i],w=weekly.filter(r=>r.as_of<=q.as_of).at(-1)
+        slider.value=i
+        const options={mode:'detail',symbol:k,asOf:q.as_of,expectedClose:q.bar?.[3],period:'daily',visibleBars:95}
+        if(chart)chart.update(options)
+        else chart=ctx.ui?.mountStockChart?.(portal,options)
+        if(!chart)portal.textContent='请更新主程序以启用内嵌行情图'
+        note.innerHTML='<div class="row wrap mt"><b>'+q.as_of+'　'+(q.bar?esc(q.stage)+' · 收盘 '+num(q.bar[3]):'当日缺行情')+'</b><small>最近完整周 '+esc(w?.as_of||'—')+'　十周线 '+num(w?.ma10)+' · '+esc(w?.stage||'—')+'</small></div>'+
+          '<div class="sm mt">近五日阳 / 阴 '+(q.positive??'—')+' / '+(q.negative??'—')+'　平均实体 '+pct(q.red,2,false)+' / '+pct(q.green,2,false)+'　'+esc(wdLines({daily:q,h4:q.pressure}))+'</div>'+
+          '<div class="hint mt">'+(q.start?'启动 '+esc(q.start)+' · 持续 '+q.duration+' 个交易日。':'')+
+          (q.advance&&q.stage!=='反弹上攻'?'出现推进 '+esc(q.advance)+'。':'')+
+          (q.first_pause?'首次分歧 '+esc(q.first_pause)+'。':'')+(q.lower?'收盘突破上沿看延续，收破下沿复核风险。':q.lost?'失守 '+esc(q.lost)+'，重新核对支撑。':'复核周线趋势和量能。')+' 图中最后一根周线或月线可能尚未完成。</div>'
+        for(const b of el.querySelectorAll('[data-move]'))b.disabled=+b.dataset.move>0?i===daily.length-1:i===0
+      }
       slider.oninput=()=>{i=Number(slider.value);paint()}
-      for(const button of el.querySelectorAll('[data-move]'))button.onclick=()=>{i=Math.min(daily.length-1,Math.max(0,i+Number(button.dataset.move)));paint()}
-      el.querySelector('[data-span-days]').onclick=e=>{wide=!wide;e.target.textContent=wide?'近 45 日':'近五个月';paint()}
+      for(const b of el.querySelectorAll('[data-move]'))b.onclick=()=>{i=Math.min(daily.length-1,Math.max(0,i+Number(b.dataset.move)));paint()}
+      paint()
+    }catch{
+      if(alive())el.innerHTML='<p class="hint">日周行情暂不可用，请重新扫描核对日期。</p>'+btn('endReplay','返回','back')
     }
-    paint()
-  }catch{
-    if(live())el.innerHTML='<p class="hint">日周行情暂不可用，请重新扫描核对日期。</p>'
   }
+  read()
+  return ()=>{disposed=true;chart?.unmount()}
 }

@@ -1,5 +1,5 @@
 // Keep cohort statistics on the server. Search and pagination only narrow the visible records.
-function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false,trendSymbol=''}){
+function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false,trendSymbol='',state,onState,onDraw}){
   const lists={picks:'三只重点',focus:'独立八只',trend:'趋势突破',reversal:'放量收复',lead:'背离与轮动'}
   const filters={all:'全部',mature:'已到期',before:'先涨',risk:'先跌',neither:'均未触及',pending:'未到期'}
   const liveFilters={all:'全部',strong:'走强',held:'企稳',weak:'走弱',missing:'缺价'}
@@ -47,6 +47,15 @@ function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false,trendSym
   if(trendSymbol){
     listSelect.value=bucket='trend'
     input.value=trendSymbol
+  }
+  if(state){
+    listSelect.value=bucket=state.bucket
+    originSelect.value=origin=state.origin
+    preferredOrigin=state.preferredOrigin
+    input.value=state.query
+    outcome=state.outcome
+    page=state.page
+    dynamic=state.dynamic&&canTrack
   }
   function controls(){
     get('dynamic').textContent=dynamic?'返回历史统计':'往期八只动态'
@@ -142,7 +151,8 @@ function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false,trendSym
   async function load(debounce=false){
     clearTimeout(timer)
     request?.abort()
-    if(dynamic){live();return}
+    onState?.({bucket,origin,preferredOrigin,query:input.value,outcome,page,dynamic})
+    if(dynamic){live();onDraw?.();return}
     if(debounce){
       timer=setTimeout(()=>load(),240)
       return
@@ -159,6 +169,7 @@ function mountWeeklyReview(el,ctx,{day,onDay,model,signal,dynamic=false,trendSym
       summary(data)
       draw(['标的','入选周','结果','顺位','当周收盘','26 周截止','首次 +50%','首次 −20%','缺价周数'],
         data.rows.map(record),data.total)
+      onDraw?.()
     }catch(error){
       if(controller.signal.aborted)return
       const reason=[401,403].includes(error?.status)?'请检查登录状态和访问权限。':'请核对完整交易周、历史行情和归档。'

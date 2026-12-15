@@ -196,3 +196,37 @@ def test_upsert_lot_invalid_returns_400(tmp_path, monkeypatch):
         lots_api.upsert_lot(lots_api.LotModel(**_lot(cost_price=0)), request)
     assert ei.value.status_code == 400
     assert "cost_price" in str(ei.value.detail)
+
+
+def test_registration_only_has_no_alerts_and_requires_complete_position():
+    lot = _lot(target_pct=0, stop_pct=0, remind_date=None, registration_only=True)
+    lots_domain.validate_lot(lot)
+    assert lots_domain.lot_to_rules(lot) == (None, None)
+    for changes in ({"qty": 0}, {"qty": 1.1}, {"buy_date": None}, {"target_pct": 5},
+                    {"registration_only": False}, {"cost_price": float("inf")}):
+        with pytest.raises(ValueError):
+            lots_domain.validate_lot({**lot, **changes})
+
+
+def test_registered_lots_persist_without_monitor_and_do_not_remove_later_alert(tmp_path, monkeypatch):
+    request = _make_request(tmp_path, _EngineStub())
+    _patch_channels(monkeypatch)
+    reloaded = []
+    monkeypatch.setattr(lots_api, "_reload_engine", lambda r: reloaded.append(1))
+    body = lots_api.LotModel(symbol="603236.SH", qty=100, cost_price=70,
+                             buy_date="2026-09-22", registration_only=True)
+    saved = lots_api.upsert_lot(body, request)["lot"]
+    key = saved["id"]
+    assert not monitor_rules.load_one(tmp_path, key + "_p")
+    assert not monitor_rules.load_one(tmp_path, key + "_d")
+    body.id = key
+    body.qty = 300
+    lots_api.upsert_lot(body, request)
+    assert lots_api.list_lots(request)["lots"] == [{**saved, "qty": 300}]
+    assert not reloaded
+    lots_api.upsert_lot(body.model_copy(update={"registration_only": False, "target_pct": 5}), request)
+    with pytest.raises(HTTPException) as exc:
+        lots_api.upsert_lot(body, request)
+    assert exc.value.status_code == 409
+    assert monitor_rules.load_one(tmp_path, key + "_p")["enabled"]
+    assert reloaded == [1]

@@ -97,6 +97,7 @@ interface Props {
   showMA?: boolean
   showInfoBar?: boolean
   /** 初始可见蜡烛根数; 'all' = 适配显示全部数据 */
+  logarithmic?: boolean
   visibleBars?: number | 'all'
   linkedPrice?: number | null
   onPriceHover?: (price: number | null) => void
@@ -333,6 +334,7 @@ export function StockDailyKChart({
   rightOffsetPixels,
   showInfoBar = true,
   visibleBars,
+  logarithmic,
   linkedPrice,
   onPriceHover,
   focusDate,
@@ -716,6 +718,7 @@ export function StockDailyKChart({
           showMA={showMA}
           maLines={maLines}
           showInfoBar={showInfoBar}
+          logarithmic={logarithmic}
           invertPriceScale={invertPriceScale}
           markerStyle={renderer === 'lightweight' ? markerStyle : undefined}
           {...(renderer === 'lightweight' ? { showGaps } : {})}

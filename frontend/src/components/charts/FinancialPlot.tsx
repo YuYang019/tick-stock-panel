@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { createChart, CandlestickSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, createSeriesMarkers, ColorType, CrosshairMode,
+import { createChart, CandlestickSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, createSeriesMarkers, ColorType, CrosshairMode, PriceScaleMode,
   type IChartApi, type IPaneApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesType, type Time, type SeriesMarker, type MouseEventParams } from 'lightweight-charts'
 import { useChartTheme } from '@/lib/theme'
 import { fmtBigNum } from '@/lib/format'
@@ -47,6 +47,7 @@ interface Props {
   onPriceDoubleClick?: (price: number, currentPrice: number) => void
   currentPrice?: number
   pricePrecision?: number
+  logarithmic?: boolean
   invertPriceScale?: boolean
   /** 右侧预留空白带宽度(px)，给价位文字标签留位置 */
   rightOffsetPixels?: number
@@ -414,6 +415,13 @@ export function FinancialPlot(props: Props) {
       timeAxis.current.update(props.series.flatMap(series => series.data.map(row => row.time)), !!props.intraday || minuteTimes, ct)
     }
   }, [props.mainTimeAxis, props.series, props.intraday, ct])
+
+  useEffect(() => {
+    if (props.logarithmic === undefined) return
+    chartRef.current?.priceScale('right', 0).applyOptions({
+      mode: props.logarithmic ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+    })
+  }, [props.logarithmic])
 
   useEffect(() => {
     if (props.invertPriceScale === undefined) return

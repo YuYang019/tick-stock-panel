@@ -6171,7 +6171,7 @@ export const api = {
   lotsList: () =>
     request<{ lots: Lot[] }>('/api/lots'),
 
-  lotSave: (lot: Lot) =>
+  lotSave: (lot: Lot & { registration_only?: boolean }) =>
     request<{ ok: boolean; lot: Lot }>('/api/lots', {
       method: 'POST',
       body: JSON.stringify(lot),

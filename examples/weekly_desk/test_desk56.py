@@ -160,3 +160,22 @@ def test_dated_ledger_and_split():
         ],
     )
     assert attribution.calculate(book)["net"] == 90
+
+
+def test_after_close_recovery_needs_full_windows_and_valid_last_price():
+    from examples.weekly_desk.backend import daily_watch
+
+    c = [82.0] * 17 + [76.81, 81.94, 85.88]
+    prices = np.array([[p, p, p, p, 100] for p in c])
+    rows = np.repeat(prices[:, None, :], 4, axis=1)
+    rows[-4, 1] = np.nan
+    rows[-1, 2] = np.nan
+    rows[-1, 3] = [70, 70, 70, 70, 200]
+    result = daily_watch.observations(rows, ["a", "b", "c", "d"])
+    assert result["a"]["state"] == "日线修复"
+    assert round(result["a"]["two"] * 100, 2) == 11.81
+    assert result["a"]["ratio5"] == 1
+    assert "b" not in result and "c" not in result
+    assert result["d"]["state"] == "日线转弱"
+    assert result["d"]["ratio5"] == 2
+    assert daily_watch.observations(rows[-19:], ["a", "b", "c", "d"]) == {}

@@ -62,9 +62,12 @@ function MiniChart({ options }: { options: Mini }) {
 function DetailChart({ options }: { options: Detail }) {
   const { symbol, asOf, marker, level, visibleBars = 52 } = options
   const [choice, setChoice] = useState(options.period ?? 'weekly')
+  const [full, setFull] = useState(false)
+  const [logarithmic, setLogarithmic] = useState(false)
   const period = periods.find(p => p.id === choice)!
   const timeframe = choice === 'weekly' ? '1w' : choice === 'monthly' ? '1mo' : undefined
-  const range = useMemo(() => defaultDateRangeForPeriod(period, asOf, visibleBars, marker?.date), [period, asOf, visibleBars, marker?.date])
+  const range = useMemo(() => full ? { start: '1990-12-19', end: asOf }
+    : defaultDateRangeForPeriod(period, asOf, visibleBars, marker?.date), [full, period, asOf, visibleBars, marker?.date])
   const query = useQuery<KlineDailyResponse>({
     ...(timeframe ? klinePeriodQueryOptions(symbol, timeframe, range) : klineDailyQueryOptions(symbol, range)),
     placeholderData: undefined,
@@ -76,10 +79,15 @@ function DetailChart({ options }: { options: Detail }) {
   const last = rows.at(-1)
   const mismatch = query.data && (query.data.symbol !== symbol || (last?.date === asOf &&
     options.expectedClose != null && Math.abs(last.close - options.expectedClose) > 0.005))
-  const controls = <div className="flex items-center gap-1 mr-2" aria-label="图表周期">
+  const controls = <div className="flex flex-wrap items-center gap-1 mr-2" aria-label="图表周期">
     {periods.map(p => <button type="button" key={p.id} aria-pressed={choice === p.id}
       className={choice === p.id ? 'px-2 py-1 font-semibold text-accent bg-accent/10 rounded' : 'px-2 py-1 text-secondary hover:text-foreground'}
       onClick={() => setChoice(p.id as typeof choice)}>{p.label}K</button>)}
+    <button type="button" aria-label="查看全部历史" aria-pressed={full} className="px-2 py-1 text-accent"
+      onClick={() => setFull(value => !value)}>{full ? '回到近期' : '全部历史'}</button>
+    <button type="button" aria-label="对数坐标" aria-pressed={logarithmic}
+      className={logarithmic ? 'px-2 py-1 text-accent bg-accent/10 rounded' : 'px-2 py-1 text-secondary'}
+      onClick={() => setLogarithmic(value => !value)}>对数</button>
   </div>
   const outer = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(450)
@@ -96,8 +104,8 @@ function DetailChart({ options }: { options: Detail }) {
         {query.isLoading ? '加载中…' : mismatch ? '行情版本不一致' : query.isError ? '行情加载失败' : '暂无该周期的行情'}
         {!query.isLoading && <button type="button" className="ml-3 text-accent" onClick={() => query.refetch()}>重试</button>}
       </div>
-    </> : <StockDailyKChart key={symbol + choice + asOf} renderer="lightweight" customIndicators fitHeight
-      symbol={symbol} period={period} timeframe={timeframe} dateRange={range} visibleBars={visibleBars}
+    </> : <StockDailyKChart key={symbol + choice + asOf + full} logarithmic={logarithmic} renderer="lightweight" customIndicators fitHeight
+      symbol={symbol} period={period} timeframe={timeframe} dateRange={range} visibleBars={full ? 'all' : visibleBars}
       externalRows={rows} externalState={{ revision: query.dataUpdatedAt, stockInfo: query.data?.stock_info, assetType: query.data?.asset_type }}
       rangeControl={controls} height={height} rightOffsetPixels={marked ? 20 : undefined}
       markers={marked && marker ? [{ date: marked, label: marker.label, kind: 'neutral', above: true }] : []}

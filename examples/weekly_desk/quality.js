@@ -163,53 +163,22 @@ function wdQualityView(ui,s,tools) {
   return {list, rows, keys, peers, members, groupDetail}
 }
 
-// Both charts use adjustment-consistent OHLC from completed weeks. The blind view
-// omits prices and dates. The log view reuses the host's dated weekly series.
-function wdCandles(bars,lo,hi,dates=null) {
-  const full=!!dates, width=full?816:474, height=full?430:258
-  const size=(width-(full?80:6))/bars.length
-  const y=v=>12+(hi-v)*(full?295:232)/(hi-lo || 1), x=i=>4+size*(i+.5)
-  const grid=Array.from({length:5},(_,i)=>{
-    const val=hi-(hi-lo)*i/4
-    return `<path d="M0 ${y(val)}h${width-(full?72:0)}" stroke="var(--bd)"/>
-      ${full?'<text x="749" y="'+(y(val)+4)+'">'+Math.exp(val).toFixed(2)+'</text>':''}`
-  }).join('')
-  const maxVol=full?Math.max(1,...bars.map(b=>b[6]||0)):1
-  const series=bars.map(([o,h,l,c,,,v],i)=>{
+// Only the anonymous blind test uses relative prices without dates or symbols.
+function wdCandles(bars,lo,hi) {
+  const width=474,height=258,size=(width-6)/bars.length
+  const y=v=>12+(hi-v)*232/(hi-lo||1),x=i=>4+size*(i+.5)
+  const grid=Array.from({length:5},(_,i)=>
+    `<path d="M0 ${y(hi-(hi-lo)*i/4)}h${width}" stroke="var(--bd)"/>`).join('')
+  const series=bars.map(([o,h,l,c],i)=>{
     const color=c>=o?'var(--red)':'var(--green)'
-    const rect=(top,bottom)=>`<rect x="${x(i)-size*.29}" width="${size*.58}" y="${top}" height="${Math.max(bottom-top,1)}" fill="${color}"/>`
-    return `<g>${full?'<title>'+dates[i]+' · 周收 '+Math.exp(c).toFixed(2)+'</title>':''}
-      <path d="M${x(i)} ${y(h)}V${y(l)}" stroke="${color}"/>
-      ${rect(y(Math.max(c,o)),y(Math.min(c,o)))}${full&&v?rect(394-59*v/maxVol,394):''}</g>`
+    return `<path d="M${x(i)} ${y(h)}V${y(l)}" stroke="${color}"/>
+      <rect x="${x(i)-size*.29}" width="${size*.58}" y="${y(Math.max(c,o))}" height="${Math.max(Math.abs(y(o)-y(c)),1)}" fill="${color}"/>`
   }).join('')
   function average(index,color) {
     const path=bars.map((b,i)=>b[index]==null?'':(bars[i-1]?.[index]==null?'M':'L')+x(i)+' '+y(b[index])).join(' ')
     return `<path d="${path}" fill="none" stroke="var(--${color})" stroke-width="1.7"/>`
   }
-  const labels=full?`<text x="6" y="328">周成交量</text><text x="4" y="418">${dates[0]}</text><text x="663" y="418">${dates.at(-1)}</text>`:''
-  return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" fill="var(--dim)" font-size="13"
-    aria-label="${full?'对数周线':'匿名相对价格和十周线'}">${grid}${series}${average(4,'amber')}${full?average(5,'blue'):''}${labels}</svg>`
-}
-
-function wdLogChart(rows,r,day,period) {
-  const subset=rows.slice(-period)
-  if(!subset.length || subset.at(-1).date!==day || !Number.isFinite(r.close) ||
-      Math.abs(subset.at(-1).close-r.close)>.005 ||
-      subset.some(b=>![b.open,b.high,b.low,b.close].every(n=>Number.isFinite(n)&&n>0)))
-    return '对数周线缺价或版本不一致，请核对行情。'
-  const slow=r.reversal_rank&&!r.lead?24:30
-  const bars=subset.map((b,i)=>{
-    const end=rows.length-subset.length+i+1
-    const ma=n=>{
-      if(end<n)return null
-      const a=rows.slice(end-n,end)
-      return a.every(p=>p.close>0)?Math.log(a.reduce((sum,p)=>sum+p.close,0)/n):null
-    }
-    return [...[b.open,b.high,b.low,b.close].map(Math.log),ma(10),ma(slow),b.volume]
-  })
-  const values=bars.flatMap(b=>b.slice(0,6)).filter(Number.isFinite)
-  return '<div data-log style="color:var(--mut);font-size:13px;padding:16px 0">周 K · 对数坐标 · <span class="amber">十周线</span> · <span class="blue">'+slow+' 周线</span></div>'+
-    wdCandles(bars,Math.min(...values),Math.max(...values),subset.map(b=>b.date))
+  return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="匿名相对价格和十周线">${grid}${series}${average(4,'amber')}</svg>`
 }
 
 async function wdQualityReview(node,ctx,asOf,day,symbol,onDay) {

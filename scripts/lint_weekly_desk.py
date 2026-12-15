@@ -185,6 +185,7 @@ def backend():
                 "scripts/test_stock_checks.py",
                 "examples/weekly_desk",
                 "backend/tests/test_extension_packages.py",
+                "backend/tests/test_lots.py",
             ],
             cwd=ROOT,
             env=env,

@@ -102,6 +102,7 @@ export interface DailyChartProps {
   showMA?: boolean
   maLines?: readonly MaKey[]
   showInfoBar?: boolean
+  logarithmic?: boolean
   invertPriceScale?: boolean
   showMarkers?: boolean
   markerStyle?: DailyMarkerStyle

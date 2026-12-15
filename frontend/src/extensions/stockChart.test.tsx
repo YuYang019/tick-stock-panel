@@ -89,3 +89,15 @@ it('keeps the selected period on stock switch with the same cutoff for candles, 
   expect(received.mock.lastCall![0].markers).toEqual([])
   expect(weekly).toHaveBeenCalledOnce()
 })
+
+it('expands history without moving the cutoff, leaking future bars or resetting the selected period', async () => {
+  const older = { ...bar, date: '2010-01-08' }
+  const daily = vi.spyOn(api, 'klineDaily').mockResolvedValue({ symbol: stock.symbol, rows: [older, bar, later] })
+  const { host } = await mount({ ...stock, mode: 'detail', period: 'daily' })
+  await ready(() => expect(received.mock.lastCall?.[0].externalRows).toEqual([bar]))
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看全部历史"]')!.click())
+  await ready(() => expect(received.mock.lastCall?.[0]).toMatchObject({ externalRows: [older, bar], visibleBars: 'all' }))
+  expect(daily.mock.lastCall![2]?.end).toBe(stock.asOf)
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="对数坐标"]')!.click())
+  await ready(() => expect(received.mock.lastCall?.[0].logarithmic).toBe(true))
+})

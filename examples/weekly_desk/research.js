@@ -636,6 +636,8 @@ function weeklyScreens(ui, s) {
   function detail() {
     const k = stock,
       r = st(k),
+      recent = ui.tape&&wdTracking(ui.tape,s,k),
+      live = ui.live&&recent,
       a = r.lead,
       alert = weeklyAlert(s, r),
       revOnly = (!!rev(k) || (view === 1 && mode === 4 && !ui.qSector && s.sec[sec]?.route === 'reclaim')) && !a,
@@ -723,15 +725,15 @@ function weeklyScreens(ui, s) {
     }
     return (
       '<div class="row intro wrap"><div class="flex">' +
-      btn('back', '返回' + (warning ? routes[5] : nav[view]), 'back') +
+      btn('back', '返回' + esc(ui.origin||nav[view]), 'back') +
       '<span class="rule"></span>' +
-      btn('switch:-1', '', 'prev', 'btn square', '上一只') +
+      (source.length>1?btn('switch:-1', '', 'prev', 'btn square', '上一只') +
       btn('switch:1', '', 'next', 'btn square', '下一只') +
       '<span class="sm">' +
       (source.indexOf(k) + 1) +
       ' / ' +
       source.length +
-      '</span></div><div class="flex wrap">' +
+      '</span>':'')+'</div><div class="flex wrap">' +
       (canPreview ? btn('quote', '完整行情', 'stock') : '') +
       btn('watch:' + k, watches.has(k) ? '已星标' : '加入星标', watches.has(k) ? 'check' : 'star') +
       btn('export', '交给金融 Agent', 'agent', alert ? 'btn primary' : 'btn') +
@@ -746,17 +748,17 @@ function weeklyScreens(ui, s) {
       '</div>' +
       (alert ? tag(routes[5], inks[5]) : '') +
       rts(k) +
-      '</div><div class="flex"><b class="big">' +
-      num(r.close) +
+      '</div><div class="flex"><small>'+ (live?esc(live.day)+' 日收':day+' 周收')+'</small><b class="big">' +
+      num(live?live.close:r.close) +
       '</b>' +
-      ret(diff(k), 2) +
+      ret(live?live.change:diff(k), 2) +
       '</div></div>' + topics(k,true) + '<div class="row cap wrap"><div class="legend flex"><span class="amber">MA10　' +
       num(r.m10) +
       '</span><span class="blue">MA' +
       line +
       '　' +
       num(r['m' + line]) +
-      '</span><span class="quiet">周 K · 前复权</span></div>' +
+      '</span><span class="quiet">周收 · '+day+' · 前复权</span></div>' +
       options(
         [
           [26, '26 周'],
@@ -765,7 +767,8 @@ function weeklyScreens(ui, s) {
         'period',
         period
       ) +
-      btn('qlog','对数','','ch '+(ui.log?'on':'')) +
+      (recent?btn('track',ui.live?'回看周收 '+day:'最新日 '+ui.tape.tracking.day,'','btn'):'') +
+      (s.insights?btn('wpReplay:'+k,'逐日回放','history','link'):'') +
       '</div><div class="chartwrap">' +
       '<slot name="native-chart"></slot></div></section><section class="panel grid g4 deskStats pad gap">' +
       (alert
@@ -784,7 +787,7 @@ function weeklyScreens(ui, s) {
       )
         .map(([l, v]) => '<div><small>' + l + '</small><h2 class="mt6">' + v + '</h2></div>')
         .join('') +
-      '</section>' + (s.insights?'<div class="panel gap pad" id="wp-timeline">正在核对日周行情…</div>':'')+'</div>' +
+      '</section></div>' +
       '<section class="panel">' +
       (s.insights?wdEvidenceDetail(ui,s,k):'')+
       wdQualityDetail(s.quality?.rows[k],r) +

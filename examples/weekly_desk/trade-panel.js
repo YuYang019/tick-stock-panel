@@ -17,12 +17,12 @@ function wdTradePanel(el,plan,tools,onCycle){
     buys+' 只符合'+(trial?'试仓':rules.allowAdd?'买入或追加':'开仓')+'条件':'本周暂无新增'
   const note=blocked?'先复核持仓风险，不预支卖出款。':'先复核持仓，再按加星顺序分配现有现金。'
   const row=(i,index)=>`<div class="tp-row ${tone(i)}" data-order="${index}">
-    <span class="tp-stock"><strong>${esc(i.name)}</strong><small>${esc(i.symbol.slice(0,6))} · ${i.qty?i.cycle?'周期持仓':'持仓':'关注'}</small></span>
+    <span class="tp-stock" data-symbol="${esc(i.symbol)}"><strong>${tools.inspect&&data.stocks[i.symbol]?btn('stk:'+i.symbol,esc(i.name),'','link'):esc(i.name)}</strong><small>${esc(i.symbol.slice(0,6))} · ${i.qty?i.cycle?'周期持仓':'持仓':'关注'}</small></span>
     <span class="plot mini" data-mode="mini" data-plot="${esc(i.symbol)}"></span>
     <span class="tp-action">${i.action}</span>
     <span class="tp-weight">${transition(i.value,i.delta?i.target*i.price:i.value)}</span>
     <span class="tp-size">${operation(i)}</span>
-    <span class="tp-why">${esc(i.reason)}</span>
+    <span class="tp-why">${esc(data.day)} 周收 · ${esc(i.reason)}${tools.tape?wdDailyText(tools.tape,data,i.symbol):''}</span>
     <button type="button" data-select="${index}" aria-label="查看${esc(i.name)}的${i.action}依据">${ic('next')}</button>
   </div>`
   const overflow=invested>rules.totalCap*assets?'总仓已超上限，暂停新增。':count>rules.slots?'持股数量超限，先复核已有持仓。':''
@@ -52,7 +52,7 @@ function wdTradePanel(el,plan,tools,onCycle){
     for(const row of table.querySelectorAll('[data-order]')){
       const active=items[row.dataset.order]===i
       row.classList.toggle('chosen',active)
-      row.querySelector('button').setAttribute('aria-pressed',String(active))
+      row.querySelector('[data-select]').setAttribute('aria-pressed',String(active))
     }
     const above=q.close>=line*(1-1e-12)
     const ma=weeks+' 周线'
@@ -83,11 +83,12 @@ function wdTradePanel(el,plan,tools,onCycle){
         <div class="flex">${[18,26,40].map(n=>'<button data-span="'+n+'" aria-pressed="'+(period===n)+'">'+n+' 周</button>').join('')}</div></div>
       ${data.stocks[symbol]?.concepts?.length?'<div class="wd-tags">东财 '+esc(data.conceptDay)+' · '+esc(data.stocks[symbol].concepts.slice(0,3).join(' / '))+'</div>':''}
       <div class="tp-legend">— 10 周均线 ${money(q.m10)}　<span>┄ ${guide} ${money(level)}</span>　距 ${ma} ${pct(gap)}</div>
-      ${ok?`<div class="plot" data-mode="plan" data-plot="${symbol}" data-bars="${period}"></div>
+      ${ok?`<div data-mode="plan" data-bars="${period}"><slot name="native-chart"></slot></div>
       <div class="row"><small>${data.day} · 最近 ${period} 周</small>${btn('stk:'+symbol,'周线详情','stock','link')}</div>`:'<p>该周暂无同源行情。</p>'}
     </div>
     <section class="tp-evidence">
-      <div class="row wrap"><h3>${esc(reason)}</h3>${ok?btn('edit:'+symbol,'备注','edit','link'):''}</div>
+      ${tools.tape?wdDailyText(tools.tape,data,symbol,true):''}
+      <div class="row wrap"><h3>周收 · ${esc(reason)}</h3>${ok?btn('edit:'+symbol,'备注','edit','link'):''}</div>
       ${i.action==='待核对'?'<p>行情或持仓有缺项，不推算买卖数量。</p>':
         section('stock','触发依据',trigger)+section('date','执行时点',when)+section('history','下次复核',next)}
       ${i.pressure&&typeof wdTradeRisk==='function'?wdTradeRisk(i,plan,data):''}
@@ -102,7 +103,7 @@ function wdTradePanel(el,plan,tools,onCycle){
         </details>
       </div>
     </section>`
-    if(ok)stop=tools.attachCharts(details,[{symbol,entry:{h4:level},expected:q.close}])
+    if(ok)stop=tools.mountPlan?.(symbol,period,q.close)
     const cycle=details.querySelector('[data-cycle]')
     if(cycle)cycle.onchange=()=>onCycle(symbol)
     for(const button of details.querySelectorAll('[data-span]'))button.onclick=()=>{
@@ -112,6 +113,7 @@ function wdTradePanel(el,plan,tools,onCycle){
     }
   }
   table.onclick=e=>{
+    if(e.target.closest('[data-a]'))return
     const row=e.target.closest('[data-order]')
     if(row)select(items[row.dataset.order])
   }

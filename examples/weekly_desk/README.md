@@ -2,7 +2,7 @@
 
 [使用与研究说明](../../docs/research/weekly-desk.md) ｜ [日线三库资源](library/README.md) ｜ [宿主安装契约](../../docs/extension-packages.md)
 
-保持本目录可单独复制。运行时通过宿主管理的包和三库资源接入，无需合并主导航、路由、内置策略、数据仓库或账户代码。单独的 `weekly_desk.js` 仍可作为仅有自选和详情的轻量页面使用。轻量版与完整扩展的 ID、路径一致，只启用其中一个。
+保持本目录可单独复制。运行时通过宿主管理的包和三库资源接入，沿用主导航、路由、内置策略和数据仓库。5.7 的仅登记批次、全部历史及对数坐标需要配套的宿主代码。单独的 `weekly_desk.js` 仍可作为仅有自选和详情的轻量页面使用。轻量版与完整扩展的 ID、路径一致，只启用其中一个。
 
 ## 构建和验证
 
@@ -15,17 +15,26 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.6.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.7.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
 
+## 5.7.0 导航、单图回放与持仓登记
+
+[操作、数据边界与验收](../../docs/research/weekly-desk-57.md)
+
+1. 先同步本次提交的宿主后端和前端，在 frontend 运行 `pnpm build`。导入上方生成的 `weekly-desk-v5.7.0.zip`，重启宿主并刷新 `/weekly-desk`。单独安装扩展不会升级宿主。旧宿主可能拒绝无提醒批次，无需填入虚假的提醒条件。
+2. 首页观察位默认让出银行、保险与长江电力。偏好只存当前浏览器。机会发现按行业就地筛选，点击分数查看依据。详情和逐日回放通过宿主的 `mountStockChart` 显示同一张图。匿名盲测仍只展示相对价格。
+3. 最新周的持仓与决策页可登记和修改批次。现有批次和模拟盘继续使用原来源。总资产、历史高点与试算只在当前会话中使用。当前页登记批次会持久化到宿主，绝不自动下单。
+4. 同步个股和指数日线后，定时任务生成独立的价格跟踪文件。P0 未更新时全市场事件仍标为滞后。日线跟踪不参与周线选股、评分、正式交易动作及公开证据导出。
+
 ## 5.6.0 评分与日周证据
 
 [功能和使用说明](../../docs/research/weekly-desk-56.md) · [Agent 与 MCP](../../docs/research/weekly-agent.md)
 
-1. 同步本 fork 的前端、后端和 MCP 客户端。在前端运行 `pnpm build`，保证 Page Pack SDK 支持 `extensionRequest`。用上方命令生成 5.6.0 ZIP，在设置中预览、升级并重启。扩展 ID 和四个主入口不变，沿用旧三库。旧宿主缺少安装包定时钩子时，盘后区域仅手动运行。
+1. 同步本 fork 的前端、后端和 MCP 客户端。在前端运行 `pnpm build`，保证 Page Pack SDK 支持 `extensionRequest`。在相应版本源码上生成 5.6.0 ZIP，在设置中预览、升级并重启。扩展 ID 和四个主入口不变，沿用旧三库。旧宿主缺少安装包定时钩子时，盘后区域仅手动运行。
 2. 新增 `backend/motion.py` 和 `structure.py` 做逐日推进、严格三柱分型以及周线峰谷、区间、回试和力度。通过 `evidence.py` 的日周月证据与 `scores.py` 的六类权重提供只读观察。一次读取全池，单股日周图按需取数。复用原有截面、价格数组、质量、交易日和 P0。独立证据键包含市场来源、P0、行情分区时间和大小、算法与研究参数，计算前后核对输入。账户不进入共享缓存。
 3. 会话路由沿用 `/api/extensions/research.weekly-desk` 前缀。POST insights 仅传阈值与权重，GET timeline 传 symbol 和 as_of。周线以北京时间周五 16 点为界，短周用历史日历核对。GET after-close 查询状态，POST after-close 补跑。attribution 和 missed 只接收调用者主动核对的成交输入，禁止落盘或加入公共快照。缺指标时保留原榜，无法验证账户版本时暂停输出数量。
 4. `register_scheduled_jobs` 在宿主定时器就绪后注册 15 分钟检查。它读取已成功同步的日线、指数与 P0，不负责上游拉取。首轮约 30 秒后触发。按当日 16 点前后的可见交易日确定截止，行情未到、假期延迟或缺口时显示日期和状态。来源无变化复用归档，修订按摘要保留多版。公开文件位于数据目录下 `research/weekly-daily/<日期>/<版本>.json`，单写者校验后原子更新 status.json。旧版本仍可核查，失败不覆盖已成功记录。手动补跑与定时回调互斥。

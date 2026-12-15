@@ -11,8 +11,8 @@ export function boot(doc,api,ui){
   document=doc
   return weeklyDeskPack.routes[0].mount(doc.querySelector('main'),{api,ui})
 }
-export {deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot,weeklyUI,wdPullback,wdRecapGroups,wdRecapRows,wdRecapAccount}`
-const {default:pack,boot,deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot,weeklyUI,wdPullback,wdRecapGroups,wdRecapRows,wdRecapAccount}=
+export {deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot,weeklyUI,wdPullback,wdRecapGroups,wdRecapRows,wdRecapAccount,wdTracking,wdTimeline}`
+const {default:pack,boot,deskBars,deskSeries,reviewFriday,cutoff,deskSnapshot,weeklyScreens,deskPublicTask,decodeSnapshot,weeklyUI,wdPullback,wdRecapGroups,wdRecapRows,wdRecapAccount,wdTracking,wdTimeline}=
   await import('data:text/javascript;base64,'+Buffer.from(harness).toString('base64'))
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 const end=reviewFriday(cutoff())
@@ -672,8 +672,8 @@ test('score the whole pool before paging, keep the original order and do not con
     if(path.startsWith('discover?')){
       r.evidence_version='structure-1'
       r.swing.market=market
-      r.columns.push('vol','r13','prev_close','m10','l3_name','rps')
-      r.rows=keys.map((k,i)=>[k,'样本'+(i+1),35,1.2,k===last ? .8 : .2,34,30,'电子',98])
+      r.columns.push('vol','r13','prev_close','m10','l3_name','rps','l1_name')
+      r.rows=keys.map((k,i)=>[k,'样本'+(i+1),35,1.2,k===last ? .8 : .2,34,30,'电子',98,'电子'])
       r.quality_v1={day:end,version:'quality-v1',watch_only:true,total:keys.length,days:[end],industries:[],
         rows:rows((k,i)=>({rank:i+1,total:keys.length,score:95-i,top:i===0,intact:true,hold:20}))}
     }else if(path.startsWith('plans?')){
@@ -698,6 +698,15 @@ test('score the whole pool before paging, keep the original order and do not con
   assert.equal(root.querySelectorAll('.wp-factors .bar').length,5)
   click('[data-a="pg:1"]')
   assert.deepEqual(visible(),[keys[1],keys[0]])
+  click('[data-a="parts:'+keys[1]+'"]')
+  click('[data-a="v:0"]')
+  click('[data-a="v:1"]')
+  assert.deepEqual(visible(),[keys[1],keys[0]])
+  assert.ok(find('.wp-factors'))
+  click('[data-a="sectors"]')
+  click('[data-a="sector:'+encodeURIComponent('电子')+'"]')
+  assert.match(find('#results').textContent,/本周先看 · 电子 · 第 1 页/)
+  assert.deepEqual(visible(),keys.slice(-10).reverse())
   find('#query').value=last
   change(find('#query'),'input')
   assert.deepEqual(visible(),[last])
@@ -723,4 +732,72 @@ test('public evidence carries confirmation dates but not private context or late
   assert.deepEqual(record.events,[event])
   assert.ok(record.counter.includes('十周线失守'))
   assert.doesNotMatch(JSON.stringify(record),/SENTINEL|future_return|star_order|"cost"/)
+})
+
+test('research preferences replace positions within each source and never remove the original pool',()=>{
+  const bank='601988.SH',ins='601318.SH',utility='600900.SH',other='600905.SH',broker='600030.SH'
+  const ranked=[bank,ins,utility,other,broker]
+  const stocks=Object.fromEntries(ranked.map((k,i)=>[k,{l1_name:['银行','非银金融','公用事业','公用事业','非银金融'][i],
+    l2_name:['银行','保险Ⅱ','电力','电力','证券Ⅱ'][i],close:11,prev_close:12}]))
+  const s={pool:ranked,stocks,quality:{ranked,rows:Object.fromEntries(ranked.map(k=>[k,{top:true,intact:true,gap:.02}]))}}
+  const prefs={bank:true,insurance:true,exclude:[utility]}
+  assert.deepEqual(wdRecapRows(s,'near',[],prefs).map(r=>r.key),[other,broker])
+  assert.deepEqual(wdRecapRows(s,'near',[broker],prefs).map(r=>r.key),[other])
+  assert.deepEqual(wdRecapRows(s,'near',[]).map(r=>r.key),ranked)
+})
+
+test('recap stock goes straight into exactly one native detail chart, then returns to the original row',async t=>{
+  const f=fixture(t);if(!f)return
+  const {root,find,click,detail,box}=f.mount()
+  await tick()
+  const row=find('.recap-row[data-source]'),key=row.dataset.a.split(':')[1]
+  box.scrollTop=153
+  row.click()
+  assert.equal(detail().symbol,key)
+  assert.equal(detail().asOf,end)
+  assert.equal(root.querySelectorAll('slot[name=native-chart]').length,1)
+  assert.equal(find('.sheet, .wp-chart, .recap-plot'),null)
+  click('[data-a="back"]')
+  assert.equal(box.scrollTop,153)
+  assert.ok(find('.recap-row.wp-read'))
+  assert.equal(detail(),undefined)
+})
+
+test('daily observations reject stale bases and weekly decisions stay in the original window',()=>{
+  const tracking=wdTracking
+  const s={day:'2026-12-11',stocks:{a:{close:76.81}}}
+  const q={close:85.88,ma:[80,83,83],recent:[76.81,81.94,85.88],state:'日线修复'}
+  const data={day:'2026-12-15',days:[s.day,'2026-12-14','2026-12-15'],rows:{a:q}}
+  assert.equal(tracking({tracking:data},s,'a').state,'日线修复')
+  assert.equal(tracking({tracking:data},{...s,day:'2026-12-04'},'a'),null)
+  assert.equal(tracking({tracking:data},{...s,stocks:{a:{close:66}}},'a'),null)
+  assert.equal(tracking({tracking:data},s,'b'),null)
+})
+
+test('replay updates one native chart, hides later labels and leaves portal disposal to the host',async t=>{
+  const f=fixture(t);if(!f)return
+  const doc=f.window.document,area=doc.createElement('section'),target=doc.createElement('div')
+  doc.body.append(area,target)
+  const daily=[{as_of:'2026-09-01',stage:'起点'},{as_of:end,stage:'后续变化'}]
+  const state={day:end,stocks:{a:{name:'样本'}},insights:{source_id:'s'}}
+  const calls=[]
+  let cleanup
+  const ctx={api:{extensionRequest:async()=>({meta:{day:end,source_id:'s'},symbol:'a',daily,weekly:daily})},
+    ui:{mountStockChart:(node,opts)=>{
+      calls.push(opts)
+      const canvas=doc.createElement('canvas')
+      node.append(canvas)
+      return {update:o=>calls.push(o),unmount(){cleanup=()=>node.removeChild(canvas)}}
+    }}}
+  const stop=wdTimeline(area,target,ctx,state,'a')
+  await tick()
+  area.querySelector('[data-move="1"]').click()
+  area.querySelector('[data-move="-1"]').click()
+  assert.deepEqual(calls.map(o=>o.asOf),['2026-09-01',end,'2026-09-01'])
+  assert.equal(calls.at(-1).mode,'detail')
+  assert.equal(target.querySelectorAll('canvas').length,1)
+  assert.doesNotMatch(area.textContent,/后续变化/)
+  stop()
+  target.replaceChildren()
+  assert.doesNotThrow(cleanup)
 })
