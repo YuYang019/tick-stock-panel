@@ -69,10 +69,18 @@ def register_weekly(mcp, has, call):
             return read("research-universe", locals())
 
         @mcp.tool()
+        def get_catalyst_reaction(
+            symbol: str, event_at: str, as_of: str | None = None
+        ) -> str:
+            """5.15 按原文首次公开时间（带时区 ISO）核对随后 1 / 5 个交易日相对同行的表现。
+            基准为披露前最后收盘。须先核实事件和预期。pending、missing 或同行不足均不可推断共识。"""
+            return read("research-context", locals())
+
+        @mcp.tool()
         def get_research_context(
             symbol: str, as_of: str | None = None, mode: str = "auto", compare: str | None = None
         ) -> str:
-            """按周读标的研究方法、公开证据与回传模板。核实主营后选择 methods，可用 compare 模式和逗号分隔的对照代码。"""
+            """按周读标的研究方法、公开证据与回传模板。5.15 先读 narrative_questions 和同行证据，核实主营后选择 methods，可用 compare 模式和逗号分隔的对照代码。"""
             return read("research-context", locals())
 
 

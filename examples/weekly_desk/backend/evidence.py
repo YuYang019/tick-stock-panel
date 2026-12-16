@@ -305,10 +305,12 @@ def compute(view, weeks, settings, keys):
             known = np.isfinite(c[i] + c[i - 1])
             comparable += known
             defensive += known & (c[i] > c[i - 1] * (1 + ret))
-    from . import industries
+    from . import industries, narrative
     from .research_task import drivers, scenario
 
     facts = scores.sectors(view.stocks)
+    recent = narrative.compare(view.stocks, keys, c[-5:])
+    prior = narrative.compare(view.stocks, keys, c[-9:-4])
     quality = view.snap["quality_v1"]["rows"]
     weights = scores.WEIGHTS | settings.weights
     for j, k in enumerate(keys):
@@ -359,6 +361,9 @@ def compute(view, weeks, settings, keys):
         )
         x["scores"] = scores.calculate(s, q, x, weights)
         x.update(drivers(s, x))
+        x["relative_windows"] = dict(
+            recent=recent[k], prior=prior[k], dates=[wd[-9], wd[-5], wd[-1]]
+        )
         x["lenses"] = industries.match(
             s, view.concepts_for(k) or [] if hasattr(view, "concepts_for") else []
         )

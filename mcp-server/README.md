@@ -49,6 +49,8 @@ uv --directory mcp-server run --frozen python smoke_test.py
 
 ### 可选的周线观察台
 
+5.15 沿用 `read:weekly`，可传有时区的首发时间给 `get_catalyst_reaction` 核对事件后 1 和 5 个收盘。行业研究增加相对表现、市场预期与路线问题。见[口径和使用流程](../docs/research/weekly-desk-515.md)。
+
 5.14 新增[行业研究与本地 Agent 工作流](../docs/research/weekly-desk-514.md)。仅用 `read:weekly` 即可调用 `get_research_context`、`get_research_universe` 和 `explore_research_theme`。服务档案的读取与追加权限分别为 `read:research`、`write:research`，需配套更新宿主和观察台。详见[接口和隐私边界](../docs/research/weekly-agent.md)。
 
 5.13 的 `get_stock_weekly_profile` 可传 `include_research=true`。同时传 `mode="compare", compare="600000.SH"` 可加入对照公司。研究结论由用户在页面预览并导入。单独使用财报工具需要 `read:market`，详见[任务格式和披露时点](../docs/research/weekly-agent.md)。

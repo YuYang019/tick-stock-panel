@@ -43,7 +43,7 @@ function drFinding(input,task){
     if(v.review_on!=null&&(!drDate(v.review_on)||v.review_on<=task.day))throw Error('复核日期应晚于观察周')
     const above=v.price_above??null,below=v.price_below??null
     if([above,below].some(p=>p!=null&&(!Number.isFinite(p)||p<=0))||above!=null&&below!=null&&above<=below)throw Error('请核对上下观察价，必须为正数且上限高于下限')
-    return {symbol,priority:v.priority,thesis:drText(v.thesis),fact:drText(v.fact),counter:drText(v.counter),invalidate:drText(v.invalidate),next_check:drText(v.next_check),sources,missing,review_on:v.review_on??null,price_above:above,price_below:below}
+    return {symbol,priority:v.priority,narrative:nrFinding(v.narrative,sources),thesis:drText(v.thesis),fact:drText(v.fact),counter:drText(v.counter),invalidate:drText(v.invalidate),next_check:drText(v.next_check),sources,missing,review_on:v.review_on??null,price_above:above,price_below:below}
   })
   return {schema:input.schema,mode:task.mode,symbol:task.symbol,task_id:task.task_id,as_of:task.day,conclusion:drText(input.conclusion),findings}
 }
@@ -159,6 +159,7 @@ function drCard(ui,s,k){
     <div><span>支持</span><div class="dr-excerpt">${esc(v?.fact||e.support?.slice(0,2).join('、')||e.weekly.stage)}</div></div>
     <div><span>风险</span><div class="dr-excerpt">${esc(v?.counter||[e.counter?.[0],lens?.reversal].filter(Boolean).join(" · ")||caution)}</div></div>
     <div><span>再看</span><div class="dr-excerpt">${esc(v?.next_check||lens?.checks||(mode==='risk'?'查公告、订单变化和同业是否同步走弱':mode==='profit'?'核查利润兑现、产能扩张与估值预期':'核实收入来源、客户订单与现金回款'))}</div></div>
+    ${nrSummary(e.relative_windows,v?.narrative,old?.narrative)}
     ${r?'<small>'+(r.server?'Agent 档案':'本浏览器研究')+' · '+r.task.day+' · '+(v.sources.length?v.sources.length+' 条待核原文':'无可验证来源')+'</small>':''}
     <div class="flex wrap">${btn('export',r?'更新研究':'发起深研','agent','link')+btn('contrast','对比持仓','list','link')+btn('archive:'+k,r?'对照历次判断':'研究档案','book','link')}</div>
   </section>`
@@ -177,11 +178,13 @@ function drPrompt(task){
     x.name+' '+x.symbol+' · '+(x.industry||'行业资料不足')+' · '+(x.concepts.join('、')||'无概念快照'),
     ...x.methods.map(m=>'候选研究方法 '+m.name+'。'+m.question+m.checks+'。估值思路　'+m.valuation+'。检验反面情形　'+m.reversal+'。'),
     '周收 '+num(x.close)+'，十周线 '+num(x.ma10)+'，二十周线 '+num(x.ma20)+'，前四周最高 '+num(x.prior_high)+'。13 周涨幅 '+pct(x.gain13,2)+'，相对强度 '+num(x.rps,1)+'，周量比 '+num(x.volume_ratio)+'。',
-    '周线 '+x.weekly+'，截至周收的日线 '+x.daily_at_week_close+'。支持证据 '+(x.support.join('、')||'未识别')+'。反证及限制 '+([...new Set([...x.counter,...x.restrictions])].join('、')||'未识别，仍须查证')+'。',
+    '周线 '+x.weekly+'，截至周收的日线 '+x.daily_at_week_close+'。支持证据 '+(x.support.join('、')||'未识别')+'。反证及限制 '+(nrLimits(x).join('、')||'未识别，仍须查证')+'。',
+    nrLine(x.relative_windows),
     '同业站上十周线 '+x.industry_above+' / '+x.industry_total+'。首次趋势信号 '+(x.first_trend||'未核实')+'。'
   ].join('\n')).join('\n\n')
   return ['# '+task.title,'截至 '+task.cutoff+'，前复权。研究 A 股中长期趋势，重视行业地位、业绩兑现、风险和机会成本。',facts,
-    ...task.questions,...task.instructions.slice(0,2),
+    ...(task.narrative_questions||[]),...task.questions,...task.instructions.slice(0,2),
+    '先说市场可能在交易的预期及证据，再给经营兑现判断。用同业、不同技术路线、替代供应商和反例检验。分开判断概念稀缺、环节必要、产品必要和利润可得性。比较利好与利空后的相对表现。不能仅凭涨跌判断拥挤或见顶。',
     '先核实主营和利润来源，再选择匹配的方法，剔除只有概念关联的业务。沿终端需求、关键部件、有效供给、替代风险寻找利润归属，避免重复计算。没有足够资料就列出缺口。',
     '直接用中文写给投资者。先给一句结论，列最有力的支持、最强反证和下一检查点。区分事实与假设，附首发时间和原文链接。按适用估值口径列出下行、基准、上行情景和当前价格隐含条件。不可编造目标价或给出交易指令。'].join('\n\n')
 }
@@ -189,6 +192,7 @@ function drComparison(task){
   const {num,pct}=weeklyUI
   const cols=[
     ['研究方法',x=>x.methods.map(m=>m.name).join(' · ')],['周线结构',x=>x.weekly],['13 周涨幅',x=>pct(x.gain13,2)],['相对强度',x=>num(x.rps,1)],
+    ['近四周相对同行',x=>nrSpread(x.relative_windows?.recent)],['此前四周相对同行',x=>nrSpread(x.relative_windows?.prior)],
     ['同行站上十周线',x=>x.industry_above+' / '+x.industry_total],['周量比',x=>num(x.volume_ratio)+' ×'],
     ['十周 / 二十周',x=>num(x.ma10)+' / '+num(x.ma20)],['默认趋势条件',x=>x.restrictions.join('、')||x.default_trend_checks],
     ['仍需核实',()=> '产业地位、利润弹性与估值']]
@@ -273,9 +277,12 @@ function drCompose(node,ctx,ui,s,k,compare,toast,close){
       out.innerHTML=`${reminder}<div class="dr-problem"><div class="flex wrap">${tag(esc(t.mode_label),'blue')}<h3>${esc(t.title)}</h3></div>
         <p>${t.subjects.map(q=>esc(q.name)+' '+q.symbol).join('　·　')}</p></div>
         ${mode==='compare'?drComparison(t):`<div class="dr-figures">${[['周收盘',num(x.close)],['13 周涨幅',pct(x.gain13,2)],['相对强度',num(x.rps,1)],['周量比',num(x.volume_ratio)+' ×']].map(([n,v])=>'<span>'+n+'<b>'+v+'</b></span>').join('')}</div>
-        <p>支持　${esc(x.support.join('、')||x.weekly)}</p><p>反证与限制　${esc([...new Set([...x.counter,...x.restrictions])].join(' · ')||'暂缺明确反证，仍需核实经营情况')}</p>`}
+        <p>支持　${esc(x.support.join('、')||x.weekly)}</p><p>反证与限制　${esc(nrLimits(x).join(' · ')||'暂缺明确反证，仍需核实经营情况')}</p>`}
         ${mode==='compare'?'':'<div class="flex wrap mt">'+x.methods.map(m=>tag(esc(m.name),'blue')).join('')+'</div>'}
-        <h3 class="gap">本次重点核查</h3><ol>${t.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol>
+        <h3 class="gap">市场在定价什么？</h3>
+        ${mode==='compare'?'':nrPanel(x.relative_windows)}
+        <ol>${t.narrative_questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol>
+        <details class="mt"><summary>经营与估值 · 展开核查依据</summary><ol>${t.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol></details>
         <details class="mt"><summary>预览给网页 AI 的问题</summary><textarea class="field" rows="11" readonly></textarea></details>
         <small>网页 AI 直接回答，无需回填。已连接本机 MCP 的 Agent 可按授权归档。深研任务采用公开默认规则。下载的完整文件另附本页研究评分权重及阈值。</small>`
       get('textarea').value=drPrompt(t)
@@ -294,7 +301,7 @@ function drCompose(node,ctx,ui,s,k,compare,toast,close){
     if(!task)return
     const saved=issue(task)
     try{await doc.defaultView.navigator.clipboard.writeText(drPrompt(task));if(saved)message.textContent='已复制，粘贴给金融 Agent 即可。'}
-    catch{get('details').open=true;get('textarea').select();message.textContent='请手动复制已选中的任务。'}
+    catch{get('textarea').closest('details').open=true;get('textarea').select();message.textContent='请手动复制已选中的任务。'}
   }
   download.onclick=async()=>{
     if(!task)return
@@ -325,6 +332,7 @@ function drDiff(v,prior){
   if(!prior)return '首次记录'
   const changes=[]
   for(const [k,label] of [['priority','优先级'],['thesis','投资假设'],['fact','已核实依据'],['counter','反证'],['invalidate','失效条件'],['next_check','下次检查']])if(prior[k]!==v[k])changes.push(label)
+  if(JSON.stringify(v.narrative)!==JSON.stringify(prior.narrative))changes.push('市场叙事')
   return changes.length?'变化项　'+changes.join('、'):'核心判断未变'
 }
 function drResult(result,task,store,s){
@@ -336,6 +344,7 @@ function drResult(result,task,store,s){
     const checks=[v.review_on,'上看 '+(v.price_above??'—'),'下看 '+(v.price_below??'—')].filter(Boolean)
     return `<section class="dr-report"><div class="row wrap"><b>${esc(sub.name)}　${v.symbol}</b>${weeklyUI.tag(esc(v.priority),'blue')}</div>
       <small>${drDiff(v,prev)}</small>
+      ${nrReport(v,prev)}
       ${[['thesis','投资假设'],['fact','事实依据'],['counter','最强反证'],['invalidate','失效条件'],['next_check','下次检查'],['missing','仍需核对']].map(([k,label])=>!v[k]?'':`<div class="dr-fact"><span>${label}</span><div>${esc(v[k])}${prev&&prev[k]&&prev[k]!==v[k]?'<small>此前　'+esc(prev[k])+'</small>':''}</div></div>`).join('')}
       <p>复核条件　${checks.join(' · ')}</p>
       ${v.sources.length?v.sources.map(a=>'<p><a class="link" target="_blank" rel="noreferrer noopener" href="'+esc(a.url)+'">'+esc(a.title)+'</a>　'+esc(a.published_at)+'</p>').join(''):'<small>暂无可验证来源</small>'}
@@ -423,6 +432,7 @@ function drArchive(node,ctx,ui,s,k,changed){
     node.onclick=async e=>{
       const b=e.target.closest('button')
       if(!b)return
+      if(b.dataset.nrEvent)return nrReaction(b,ctx,s)
       const d=b.dataset
       if(d.drExport!=null){drSaveFile(doc,'weekly-finding-'+rows[+d.drExport].task.day,rows[+d.drExport].result);return}
       if(d.drDelete==null&&d.drRemove==null&&d.drClear==null)return
@@ -493,7 +503,7 @@ function drReview(store,s,fills){
   if(!rows.length)return trades
   return `<section class="panel pad"><div class="row wrap"><h2>我的判断有变化吗？</h2>${btn('archive','全部研究档案','book','link')}</div>
     ${rows.slice(0,10).map(({k,r,v,old,reasons})=>`<div class="dr-notice"><b>${esc(s.stocks[k]?.name||k)}<small>　${r.task.day}</small></b>
-    ${tag(esc((old?old.priority+' → ':'')+v.priority),'blue')}<span>${esc(reasons.length?reasons.join('、'):drDiff(v,old))}<br>下次核对　${esc(v.next_check)}</span>
+    ${v.narrative?tag(esc(v.narrative.phase),'blue'):''}${tag(esc((old?old.priority+' → ':'')+v.priority),'blue')}<span>${esc(reasons.length?reasons.join('、'):drDiff(v,old))}<br>下次核对　${esc(v.next_check)}</span>
     ${btn('archive:'+k,'查看依据','next','link')}</div>`).join('')||'<p class="sm gap">在个股页发起深研，导入结论后，这里会列出投资假设、反证和需要复核的变化。</p>'}
     <small>${rows.length?'优先展示需复核的公司，最多十只。'+drCoverage(s):'可直接复核历史名单和个人成交。'}</small></section>
     ${trades}`

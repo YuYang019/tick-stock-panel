@@ -13,6 +13,9 @@ test('研究任务、无来源拦截、跨浏览器回传、复核与删除', as
   const prompt = app.locator('[data-dr-out] textarea')
   await expect(prompt).toHaveValue(/最强反证/)
   expect(await prompt.inputValue()).not.toMatch(/weekly.finding|task_id|JSON/)
+  await expect(prompt).toHaveValue(/旧预期与新预期/)
+  await expect(app.locator('.nr-window')).toContainText('同行中位')
+  await expect(app.locator('.nr-summary')).toContainText('叙事待核实')
   await capture('web-brief')
   await click('close')
   await click('contrast')
@@ -53,6 +56,20 @@ test('研究任务、无来源拦截、跨浏览器回传、复核与删除', as
   await preview()
   await expect(app.locator('.dr-message')).toContainText('待核实')
   result.findings[0].priority = '待核实'
+  const story = {
+    phase: '形成', source_no: 1, story: '演示预期', previous: '样品',
+    change: '假设转为批量交付', priced_in: '未知', leadership: '候选稀缺',
+    substitute: '同行', alternative: '市场普涨', catalyst: '新增交付',
+    routes: ['甲', '乙'].map(name => ({
+      name, link: '环节', product: '可选', company: '可替代', profit: '未知', bypass: '自研',
+    })),
+  }
+  result.findings[0].narrative = story
+  await preview()
+  await expect(app.locator('.dr-message')).toContainText('原文')
+  result.findings[0].sources = [{
+    title: '演示', url: 'https://example.org/report', published_at: desk.day + 'T14:00:00+08:00',
+  }]
   await preview()
   await app.locator('[data-dr-save]').click()
   await expect(app.locator('[data-dr-delete]')).toHaveCount(1)
@@ -62,6 +79,10 @@ test('研究任务、无来源拦截、跨浏览器回传、复核与删除', as
   await expect(app.locator('#wp-history')).not.toContainText('模拟')
   await click('archive:600001.SH')
   await expect(app.locator('.dr-list')).toContainText('客户退出')
+  await expect(app.locator('.dr-list .nr-report')).toContainText('市场普涨')
+  await app.locator('.dr-list [data-nr-event]').click()
+  await expect(app.locator('.dr-list [data-nr-result]')).toContainText('窗口未结束')
+  await fit(app)
   await capture('research-archive')
   const del = app.locator('[data-dr-delete]')
   await del.click()

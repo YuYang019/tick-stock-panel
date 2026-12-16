@@ -1,4 +1,22 @@
 const drCss=`
+.nr-summary,.nr-report{border-top:1px solid var(--bd);padding-top:10px;margin-top:10px}
+.nr-summary small,.nr-report small{display:block;color:var(--mut);line-height:1.6}
+.nr-summary p,.nr-report p{margin:5px 0}
+.nr-report{margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--bd)}
+.nr-report .dr-fact{margin:7px 0}
+.nr-report [data-nr-result]{font-size:12px}
+.nr-window{margin:10px 0 6px;border:1px solid var(--bd);border-radius:6px;overflow:hidden}
+.nr-window>div{display:grid;grid-template-columns:1fr 1fr 1fr 1.5fr;gap:5px;padding:6px 10px;align-items:center;font-size:12px;font-variant-numeric:tabular-nums}
+.nr-window>div:first-child{background:var(--lift);color:var(--mut)}
+.nr-window>div+div{border-top:1px solid var(--bd)}
+@container(max-width:560px){
+  .nr-report .dr-table td,.nr-report .dr-table th{padding:7px 5px;min-width:100px}
+  .nr-report .dr-table td:first-child,.nr-report .dr-table th:first-child{min-width:64px;max-width:82px}
+  .nr-report [data-nr-result]{padding-right:16px}
+}
+.nr-window b{color:var(--blue);font-weight:500}
+.nr-window span:not(:first-child),.nr-window b{text-align:right}
+
 .wd5 .sheet.dr-wide{width:min(790px,100%);padding:22px 24px}
 .dr-block{padding:15px 16px;border-bottom:1px solid var(--bd);font-size:12px;line-height:1.68;overflow-wrap:anywhere}
 .dr-block h3,.dr-wide h3{font-size:14px;font-weight:600}

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {webcrypto} from 'node:crypto'
-const source=await readFile(new URL('deep_research.js',import.meta.url),'utf8')
+const source=(await Promise.all(['narrative.js','deep_research.js'].map(f=>readFile(new URL(f,import.meta.url),'utf8')))).join('\n')
 const {drStore,drFinding,drTriggers,drDiff}=Function('swingCode',source+';return {drStore,drFinding,drTriggers,drDiff}')(x=>/^\d{6}\.SH$/.test(x))
 const symbol='600001.SH'
 const task={symbols:[symbol],day:'2025-07-04',cutoff:'2025-07-04T15:00:00+08:00',task_id:'t',
@@ -72,4 +72,18 @@ test('server tracking respects opt-in, remains out of browser storage and ignore
   assert.deepEqual(store.following(task.day),[symbol])
   store.clear()
   assert.equal(store.history(symbol,task.day).length,1)
+})
+
+test('narrative phases require dated sources and public copy never includes a private theory',()=>{
+  const {nrFinding,nrSpread,drPrompt}=Function('weeklyUI',source+';return {nrFinding,nrSpread,drPrompt}')({pct:String,num:String})
+  const data={phase:'钝化',story:'本机判断',previous:'高预期',change:'落空',leadership:'稀缺',substitute:'同业',priced_in:'未知',alternative:'市场走弱',catalyst:'订单',source_no:1}
+  assert.throws(()=>nrFinding(data,[]))
+  const v=reply()
+  v.findings[0].narrative=data
+  assert.deepEqual(drFinding(v,task).findings[0].narrative,{...data,routes:[]})
+  assert.throws(()=>nrFinding({...data,phase:'押注'},[{}]))
+  assert.equal(nrSpread({gain:.4,spread:null}),'同行不足')
+  const prompt=drPrompt({...task,subjects:[{...task.subjects[0],concepts:[],methods:[],support:[],counter:[],restrictions:[],narrative:data}],questions:[],instructions:[],narrative_questions:['比较不同预期']})
+  assert.match(prompt,/比较不同预期/)
+  assert.doesNotMatch(prompt,/本机判断|source_no/)
 })

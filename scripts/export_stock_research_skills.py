@@ -7,6 +7,13 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1] / ".agents" / "skills"
 SKILLS = (
     "equity-research",
+    "narrative",
+    "narrative-cycle",
+    "expectation-gap",
+    "route-robustness",
+    "narrative-leader",
+    "catalyst",
+    "narrative-failure",
     "new-theme",
     "tech-growth",
     "metals-cycle",

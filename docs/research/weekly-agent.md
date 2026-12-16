@@ -6,6 +6,35 @@
 
 5.5 的「本周复盘」只调整前端展示。首页默认最多五个观察样本，可能因本页已核对的持仓去重。Agent 查全量仍用原来的路线和分页，无法由公开接口推断账户。分享单只时在复盘页点开个股 →「交给金融 Agent」→「下载研究文件」。不会自动对外发送，文件不含个人持仓和星标顺序。
 
+## 5.15 市场叙事、路线对照与催化复核
+
+[产品设计、计算口径和反例](weekly-desk-515.md)。原 get_research_context 与 get_stock_weekly_profile 的可选 research_task 附 narrative_questions、narrative_guide 和每家公司的 relative_windows。近四周与此前四周分别列出收益、同行中位数、差值和样本数。条件相同的任务在页面与 MCP 中保持一致。公开接口不读取私人判断。
+
+使用 `read:weekly` 可以调用 `get_catalyst_reaction(symbol="688498.SH", event_at="2026-03-30T17:00:00+08:00", as_of="2026-04-10")`。此处是演示时刻，不代表真实公告。HTTP 用 GET research-context 同名参数，提供 event_at 时只返回事件窗口，URL 中的加号须编码为 %2B。没有明确首次发布时间时不要捏造。每个窗口的 status 可取 ok、pending 或 missing。窗口完成但 spread 为空表示不能比较同行。事件回报不能自动证明预期差。
+
+按既有授权保存结论。findings 内可选填 narrative，不分析时留 null。以下为单家公司嵌套对象示例，演示内容不代表经营事实。
+
+```json
+{
+  "phase": "待核实",
+  "source_no": null,
+  "story": "市场可能重新评估多种路线下的共同需求",
+  "previous": "原先仅关注一种路线",
+  "change": "据称出现新用途，仍缺独立客户确认",
+  "leadership": "同类上市公司供给待核对",
+  "substitute": "客户自研或第二供应商",
+  "priced_in": "缺少同日市值，不能量化",
+  "alternative": "行业整体反弹",
+  "catalyst": "下次交付进度披露",
+  "routes": [
+    {"name":"路线甲","link":"功能相同","product":"规格待核","company":"客户认证待核","profit":"未知","bypass":"自研"},
+    {"name":"路线乙","link":"需求可能保留","product":"用量可能降低","company":"可替代","profit":"可能集中于下游","bypass":"集成"}
+  ]
+}
+```
+
+source_no 指向该公司 sources 数组，从 1 开始。阶段非待核实时必须指定已通过时间校验的原文。格式校验无法验证原文的真实性和相关性。每项文字不超过 280 字，最多六条不同路线。无来源时整条研究优先级也只能待核实，并填缺口。前端与服务端保留旧记录，不把后填判断作为历史时点的预测。研究名单与变化接口返回最新判断、叙事和当周相对表现。外部 Agent 只写入研究，不能修改正式交易建议。
+
 ## 5.14 本地研究与开放主题
 
 参阅[使用场景和技能安装](weekly-desk-514.md)。复制给网页 AI 时只要求中文报告，不必回填。旧版手动导入保留。已授权的本机 Agent 可走以下路径，接口前缀为 `/api/extensions/research.weekly-desk/v1/`。
@@ -73,7 +102,7 @@ uv run --project mcp-server --frozen python mcp-server/weekly_smoke.py --evidenc
 
 ## 首次接入
 
-1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.14.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
+1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.15.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
 2. 同步全市场前复权和未复权行情、指数与 P0 历史成分、上市和风险警示、市值及交易日历。先在页面确认所选周可用。启动预警需要至少 53 个完整交易周，历史复核还取决于更早的可用数据。概念依赖东财 `dc_index` 与 `dc_member` 同日快照。
 3. 进入「设置 → 开放接口」，为每个 Agent 独立新建 Token。仅研究时只勾选「周线观察台（只读）」。需要仓位计算时增加「周线仓位试算」。保存在客户端密钥管理中，避免粘贴到提示词、仓库和日志。Token 通道默认只接受本机和内网，远端可使用 SSH 隧道。
 4. 采用 [MCP stdio 配置](../../mcp-server/README.md)，启动命令为 `uv --directory /绝对路径/mcp-server run --frozen tsp-mcp-server`。设置 `TSP_BASE` 为后端地址，注入 `TSP_TOKEN`，并设置 `TSP_SCOPES=read:weekly` 或 `TSP_SCOPES=read:weekly,read:advice`。修改后重启 MCP 客户端。变量只控制展示，权限由网关裁决。建议客户端超时至少 200 秒，初次计算可能较慢。

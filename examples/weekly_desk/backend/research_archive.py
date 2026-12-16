@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from fastapi import Depends, HTTPException, Query
 from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
-from . import advice, industries, research_task
+from . import advice, industries, research_task, narrative as narratives
 
 Text = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=700)
@@ -52,6 +52,7 @@ class Finding(advice.StrictInput):
     symbol: advice.Symbol
     priority: Literal["重点研究", "继续跟踪", "待核实", "暂缓"]
     thesis: Text
+    narrative: narratives.Narrative | None = None
     fact: Text
     counter: Text
     invalidate: Text
@@ -64,6 +65,8 @@ class Finding(advice.StrictInput):
 
     @model_validator(mode="after")
     def qualified(self):
+        if self.narrative and (self.narrative.source_no or 0) > len(self.sources):
+            raise ValueError("叙事引用序号错误")
         if not self.sources and (not self.missing.strip() or self.priority != "待核实"):
             raise ValueError("missing sources")
         if (
@@ -212,6 +215,10 @@ def changes(view, row, finding, study):
         id=row["id"],
         watch=k in row["watch"],
         priority=finding["priority"],
+        narrative=finding.get("narrative"),
+        relative_windows=study["rows"][k].get("relative_windows")
+        if study and k in study["rows"]
+        else None,
         thesis=finding["thesis"],
         counter=finding["counter"],
         invalidate=finding["invalidate"],
@@ -294,10 +301,21 @@ def register(internal, api, view, context):
         symbol: advice.Symbol,
         mode: research_task.Mode = "auto",
         compare: str = Query("", max_length=48),
+        event_at: str | None = Query(None, max_length=40),
         v=Depends(view),
     ):
         """同周行业研究、反证、估值方法与可选归档格式。"""
+        if event_at is not None:
+            return narratives.reaction(v, symbol, event_at)
         return v.reply(research_task=research_task.build(v, symbol, mode, compare))
+
+    @internal.get("/catalyst-reaction", include_in_schema=False)
+    def reaction(
+        symbol: advice.Symbol,
+        event_at: str = Query(..., max_length=40),
+        v=Depends(view),
+    ):
+        return narratives.reaction(v, symbol, event_at)
 
     @api.post("/research-result")
     def save(payload: Submission, v=Depends(view)):

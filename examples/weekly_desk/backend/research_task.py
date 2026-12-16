@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import HTTPException
 import polars as pl
 
-from . import evidence, advice, industries
+from . import evidence, advice, industries, narrative
 
 Mode = Literal[
     "auto",
@@ -146,6 +146,7 @@ def subject(v, k, study, plan, ranked):
         sector=s.get("l1_name"),
         concepts=(v.concepts_for(k) or [])[:8],
         methods=industries.methods(industries.match(s, v.concepts_for(k) or [])),
+        relative_windows=row.get("relative_windows"),
         concept_day=(v.concepts or {}).get("day"),
         close=s.get("close"),
         ma10=s.get("m10"),
@@ -272,13 +273,15 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
         title=MODES[mode][1],
         mode_label=MODES[mode][0],
         subjects=members,
+        narrative_guide=narrative.GUIDE,
+        narrative_questions=narrative.questions(main["methods"][0]["id"]),
         questions=questions(mode, main),
         instructions=[
             "仅使用截止时点已公开的资料。优先交易所、巨潮资讯、定期报告原文，列出处、首次公开时间及链接。无法确认同日发布时间时不采用。",
             "严格区分事实、推断与待核实事项。找不到可信来源时返回证据不足，不编造数字或引用。不可用事后涨跌证明当初判断。",
             "只给研究优先级，不下单、不改变正式规则。按返回模板仅输出一个 JSON 对象，覆盖全部标的。",
         ],
-        definitions="强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
+        definitions="relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
     )
     task_id = sha256(
         json.dumps(
@@ -297,6 +300,7 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
                 symbol=k,
                 priority="待核实",
                 thesis="一句可证伪的产业假设",
+                narrative=None,
                 fact="已证实事实或暂无可核实资料",
                 counter="最强反证",
                 invalidate="改变判断的条件",
@@ -314,7 +318,7 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
         **content,
         task_id=task_id,
         response_template=template,
-        response_rules="priority 取 重点研究、继续跟踪、暂缓、待核实。sources 每项包含 title、url、published_at（带时区 ISO 时间）。缺来源只能待核实并填写 missing。review_on 填后续 YYYY-MM-DD 日期或 null；price_above、price_below 为前复权价格或 null。",
+        response_rules="研究市场叙事时按 narrative_guide 填各公司的 narrative，无法核实时填 null。priority 取 重点研究、继续跟踪、暂缓、待核实。sources 每项包含 title、url、published_at（带时区 ISO 时间）。缺来源只能待核实并填写 missing。review_on 填后续 YYYY-MM-DD 日期或 null；price_above、price_below 为前复权价格或 null。",
     )
 
 

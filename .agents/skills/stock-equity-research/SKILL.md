@@ -13,7 +13,8 @@ description: 用户希望用 Stock 发现股票、从产业反查公司、理解
 1. 周末发现。用 get_sector_rotation、get_weekly_candidates、get_early_alerts 查同一周。保留不同名单与原排名，合并重复代码。查每周持续强度、行业扩散和阻碍新增的条件，额外保留少量榜外异动。若行情覆盖不足，停止排序并说明原因。
 2. 产业反查。先拆终端、关键材料、部件和设备，分别用 get_research_universe(q=产品或行业) 查命中理由和总数，按 offset 翻页。产品无命中时换上位行业或同义词，不能以此认定没有供应商。用公开分部数据核实收入、客户认证和供给稀缺性。去掉只参股或只蹭概念的公司。
 3. 个股。用 get_research_context(symbol=完整代码, as_of=观察周五)，检查 meta.as_of、day、cutoff、source_id。需要技术时间线时另查 get_stock_weekly_profile(include_lifecycle=true)。读 methods，核对[业务导航](references/business.md)，按实际利润来源选择一到三种方法。概念标签只是待核实线索，多业务分部计算。
-4. 需要数字时按 stock-valuation-cases 做正推和反推。跨公司取舍和反方审查用 stock-thesis-review。研究期间不向外部搜索发送账户、私有结论和令牌。只有公共行情权限即可做初筛。
+4. 研究股价驱动、强势代表或市场预期时先用 stock-narrative，对照经营、认知和相对价格三条时间线。不得因没有当期盈利就排除研究，也不得因为走强就认定有共识。不同技术路线按 stock-route-robustness 交叉验证。
+5. 需要数字时按 stock-valuation-cases 做正推和反推。跨公司取舍和反方审查用 stock-thesis-review。研究期间不向外部搜索发送账户、私有结论和令牌。只有公共行情权限即可做初筛。
 
 ## 证据和交付
 

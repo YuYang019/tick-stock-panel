@@ -41,6 +41,13 @@
 
 | 投研场景 | 技能 |
 | --- | --- |
+| 市场叙事与竞争解释 | [stock-narrative](.agents/skills/stock-narrative/SKILL.md) |
+| 叙事阶段与演化 | [stock-narrative-cycle](.agents/skills/stock-narrative-cycle/SKILL.md) |
+| 预期差与选择权代价 | [stock-expectation-gap](.agents/skills/stock-expectation-gap/SKILL.md) |
+| 跨路线受益与绕过风险 | [stock-route-robustness](.agents/skills/stock-route-robustness/SKILL.md) |
+| 叙事核心与标的稀缺性 | [stock-narrative-leader](.agents/skills/stock-narrative-leader/SKILL.md) |
+| 催化与价格反应 | [stock-catalyst](.agents/skills/stock-catalyst/SKILL.md) |
+| 叙事失效与再入复核 | [stock-narrative-failure](.agents/skills/stock-narrative-failure/SKILL.md) |
 | 新产业、新概念或现有行业框架解释不了的异动 | [stock-new-theme](.agents/skills/stock-new-theme/SKILL.md) |
 | A 股投研入口 | [stock-equity-research](.agents/skills/stock-equity-research/SKILL.md) |
 | 盈利情景与价格反推 | [stock-valuation-cases](.agents/skills/stock-valuation-cases/SKILL.md) |

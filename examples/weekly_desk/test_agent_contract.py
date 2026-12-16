@@ -229,7 +229,22 @@ async def verify_mcp():
             )
             print("get_trade_advice POST", WEEKLY + "advice", "OK")
         else:
-            assert listed.keys() == WEEKLY_TOOLS.keys() | {"explore_research_theme"}
+            assert listed.keys() == WEEKLY_TOOLS.keys() | {
+                "explore_research_theme",
+                "get_catalyst_reaction",
+            }
+            event = await server.mcp.call_tool(
+                "get_catalyst_reaction",
+                dict(
+                    symbol="301377.SZ", event_at="2025-12-24T16:00:00+08:00", as_of=day
+                ),
+            )
+            assert (
+                not event.is_error
+                and json.loads(event.content[0].text)["params"]["event_at"]
+                == "2025-12-24T16:00:00+08:00"
+            )
+            print("get_catalyst_reaction OK")
             for name, (endpoint, params) in WEEKLY_TOOLS.items():
                 args = dict(params, as_of=day)
                 if endpoint in {"profile", "risk"}:

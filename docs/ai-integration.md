@@ -7,7 +7,7 @@
 | 在面板里问行情、分析持仓或生成策略草稿 | 「设置 → AI 设置」测试模型连接，再打开工作台的 AI 助手 | 能读到本机工作台的数据并核对引用 |
 | 在外部 AI 客户端查行情、读策略或提交回测 | [MCP stdio](../mcp-server/README.md) | 客户端能列出并调用已授权工具 |
 | 让 Agent 复盘交割单、比较买卖时点 | [实盘复盘与交易研究](./tsp-core-research.md#实盘复盘与交易研究) | 以 `read:ledger` 用同一快照核对绩效、交易特征和样本量 |
-| 用 Agent 查周线候选、预警、概念和风险 | [周线观察台 5.14](./research/weekly-agent.md) | 以 `read:weekly` 运行周线自检。需要虚拟仓位试算时再加 `read:advice` |
+| 用 Agent 查周线候选、预警、概念和风险 | [周线观察台 5.15](./research/weekly-agent.md) | 以 `read:weekly` 运行周线自检。需要虚拟仓位试算时再加 `read:advice` |
 | 让脚本按固定参数读取、写表或执行回测 | [Open API 的 Tier A 契约](./features.md#-开放接口open-api--tier-a) | 能用对应 scope 的 Token 调通一个最小请求 |
 | 让 AI 做新指标、接入数据源或定制页面 | [开发并导入扩展](#开发并导入扩展) | 交付物能在同版工作台预览、导入并生效 |
 | 复跑有固定输入和归档的研究任务 | [引擎研究](./engine-platform/workbench-research-jobs.md) | 能预检输入、读取任务结果并复核价格口径 |

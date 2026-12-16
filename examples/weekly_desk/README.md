@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.14.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.15.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.15.0 市场叙事与催化
+
+在 5.14 配套宿主上导入 `weekly-desk-v5.15.0.zip`，重启并同步本机 MCP 和投研 Skills。见[设计与复核说明](../../docs/research/weekly-desk-515.md)。本次复用原有权限，不修改宿主、排序和交易规则。
 
 ## 5.14.0 行业研究和本地 Agent
 
