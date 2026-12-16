@@ -19,7 +19,62 @@ def register_weekly(mcp, has, call):
         params = {k: v for k, v in kwargs.items() if v is not None and k != "read"}
         return call("GET", prefix + endpoint, params=params, timeout=180)
 
+    if has("read:research"):
+
+        @mcp.tool()
+        def get_research_history(
+            symbol: str | None = None, as_of: str | None = None, limit: int = 5, offset: int = 0
+        ) -> str:
+            """可信本地 Agent 调取已归档报告，含同一比较任务的其他公司。仅在用户允许时读取。历史回填看 when。"""
+            return read("research-history", locals())
+
+        @mcp.tool()
+        def get_research_changes(
+            symbol: str | None = None, as_of: str | None = None, limit: int = 30, offset: int = 0
+        ) -> str:
+            """按截止周复核上次判断、价格、行业广度和已披露报表。检查 coverage，另查同期公告。"""
+            return read("research-changes", locals())
+
+        @mcp.tool()
+        def get_research_watchlist(as_of: str | None = None, limit: int = 30, offset: int = 0) -> str:
+            """仅列出最新研究版本明确跟踪的公司与到期原因。不会读取账户。"""
+            return read("research-watchlist", locals())
+
+    if has("write:research"):
+
+        @mcp.tool()
+        def save_research_result(result: dict, as_of: str, watch: list[str]) -> str:
+            """仅按用户授权追加本机研究。result 填完整 response_template，as_of 传原 meta.as_of。
+            watch 明确列出此任务继续跟踪的代码，空列表表示仅存档并移出研究跟踪。不得包含账户或交易记录。"""
+            return call("POST", prefix + "research-result", params={"as_of": as_of},
+                        json={"result": result, "watch": watch}, timeout=180)
+
     if has("read:weekly"):
+
+        @mcp.tool()
+        def explore_research_theme(
+            theme: str, clues: list[str], as_of: str | None = None, limit: int = 8
+        ) -> str:
+            """探查任意新概念。先查公开资料，clues 传最多八个别名、产品、工艺或已披露公司代码。
+            不依赖固定行业字典。逐词保留零命中和截断，字段命中不证明业务关系。"""
+            from .theme import explore
+
+            return explore(read, theme, clues, as_of, limit)
+
+        @mcp.tool()
+        def get_research_universe(
+            q: str, as_of: str | None = None, limit: int = 20, offset: int = 0
+        ) -> str:
+            """从行业、概念、名称或代码反查当周完整股票池，含趋势榜外。按相对强度列出命中理由，须再核实业务。"""
+            return read("research-universe", locals())
+
+        @mcp.tool()
+        def get_research_context(
+            symbol: str, as_of: str | None = None, mode: str = "auto", compare: str | None = None
+        ) -> str:
+            """按周读标的研究方法、公开证据与回传模板。核实主营后选择 methods，可用 compare 模式和逗号分隔的对照代码。"""
+            return read("research-context", locals())
+
 
         @mcp.tool()
         def get_weekly_candidates(

@@ -23,7 +23,7 @@ from app.services import api_tokens
 
 # Fork integration: grant only these versioned projections, never extension prefixes.
 _WEEKLY = "/api/extensions/research.weekly-desk/v1/"
-_WEEKLY_READS = frozenset({"candidates", "alerts", "sectors", "profile", "history", "concepts", "risk"})
+_WEEKLY_READS = frozenset({"candidates", "alerts", "sectors", "profile", "history", "concepts", "risk", "research-context", "research-universe"})
 
 CORE_PREFIX = "/api/core/v1"
 _CORE_EXACT = {
@@ -207,6 +207,10 @@ def required_scope(method: str, path: str) -> str | None:
         name = path[len(_WEEKLY):]
         if method == "GET" and name in _WEEKLY_READS:
             return "read:weekly"
+        if method == "GET" and name in {"research-history", "research-changes", "research-watchlist"}:
+            return "read:research"
+        if method == "POST" and name == "research-result":
+            return "write:research"
         if method == "POST" and name == "advice":
             return "read:advice"
         return None

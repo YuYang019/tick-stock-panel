@@ -49,6 +49,8 @@ uv --directory mcp-server run --frozen python smoke_test.py
 
 ### 可选的周线观察台
 
+5.14 新增[行业研究与本地 Agent 工作流](../docs/research/weekly-desk-514.md)。仅用 `read:weekly` 即可调用 `get_research_context`、`get_research_universe` 和 `explore_research_theme`。服务档案的读取与追加权限分别为 `read:research`、`write:research`，需配套更新宿主和观察台。详见[接口和隐私边界](../docs/research/weekly-agent.md)。
+
 5.13 的 `get_stock_weekly_profile` 可传 `include_research=true`。同时传 `mode="compare", compare="600000.SH"` 可加入对照公司。研究结论由用户在页面预览并导入。单独使用财报工具需要 `read:market`，详见[任务格式和披露时点](../docs/research/weekly-agent.md)。
 
 安装本 fork 的工作台和周线观察台 5.3 后，设置 `TSP_SCOPES=read:weekly` 可启用七个工具。加上 `,read:advice` 启用试算。需同步给实际 Token 授权。默认配置保持原样。只查周线时使用专门的真实连接测试，避免通用冒烟脚本因跳过无关工具而误判成功。

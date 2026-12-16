@@ -63,6 +63,15 @@ function drStore(win){
       state=v
     }
   }catch{blocked=true}
+  let remote=[],unavailable=false
+  function sync(rows){
+    unavailable=!Array.isArray(rows)
+    remote=(rows||[]).map(r=>{
+      if(!r.server||!/^[a-f0-9]{64}$/.test(r.id)||!drDate(r.task?.day)||!r.task.symbols.every(swingCode))throw Error('档案格式异常')
+      return {...r,result:drFinding(r.result,r.task)}
+    })
+  }
+  const merged=()=>[...state.records,...remote].sort((a,b)=>b.task.day.localeCompare(a.task.day)||b.when.localeCompare(a.when))
   function write(change){
     if(blocked)throw Error('浏览器存储不可用或档案损坏，请先备份并检查站点数据')
     const next={...state,...change}
@@ -79,9 +88,15 @@ function drStore(win){
     write({records:[record,...state.records]})
   }
   function history(k,day){
-    return state.records.filter(r=>r.task.day<=day&&r.task.symbols.includes(k)).sort((a,b)=>b.task.day.localeCompare(a.task.day)||b.when.localeCompare(a.when))
+    return merged().filter(r=>r.task.day<=day&&r.task.symbols.includes(k))
   }
-  return {save,remember,history,get blocked(){return blocked},get state(){return state},
+  function following(day){
+    const latest=new Map()
+    for(const r of remote)if(r.task.day<=day)for(const k of r.task.symbols)if(!latest.has(k))latest.set(k,r.watch.includes(k))
+    return [...new Set([...state.records.filter(r=>r.task.day<=day).flatMap(r=>r.task.symbols),...[...latest].filter(([,on])=>on).map(([k])=>k)])]
+  }
+  return {save,remember,history,sync,following,removed:id=>{remote=remote.filter(r=>r.id!==id)},
+    get unavailable(){return unavailable},get blocked(){return blocked},get state(){return {...state,records:merged()}},
     forget:id=>write({records:state.records.filter(r=>r.id!==id)}),
     clear:()=>write({records:[],sent:[],news:[]}),
     note:(symbol,day,note)=>write({news:[{symbol,day,note:drText(note,240),id:uid()},...state.news]}),
@@ -112,17 +127,17 @@ function drLookup(store,k,day){
   return {rows,r:rows[0],v:one(rows[0]),old:one(rows[1])}
 }
 function drNotices(store,s){
-  if(!store||!s?.stocks)return ''
+  if(!store||!s?.stocks||!store.following(s.day).length)return ''
   const {btn,tag}=weeklyUI
-  const symbols=new Set(store.state.records.filter(r=>r.task.day<=s.day).flatMap(r=>r.task.symbols))
+  const symbols=new Set(store.following(s.day))
   const items=[]
   for(const k of symbols){
     const {r,v}=drLookup(store,k,s.day)
     const reasons=drTriggers(store,r,s,k)
     if(reasons.length)items.push(`<div class="dr-notice"><b>${esc(s.stocks[k]?.name||k)}</b>${tag(esc(reasons[0]),'amber')}<span>${esc(v.next_check)}</span>${btn('archive:'+k,'查看依据','next','link')}</div>`)
   }
-  if(!symbols.size)return ''
-  return `<section class="panel pad gap"><div class="row wrap"><h2>投资逻辑复核　${items.length} 只</h2>${btn('archive','研究档案','book','link')}</div>${items.slice(0,3).join('')||'<small>暂未触发已记录条件</small>'}<small>${drCoverage(s)}　·　只提示复查，不改变仓位。</small></section>`
+  if(!items.length)return ''
+  return items.slice(0,2).join('')+(items.length>2?btn('v:3','全部复核 '+items.length+' 只','next','link'):'')
 }
 function drCoverage(s){
   const all=Object.values(s.drCalendar?.coverage||{})
@@ -133,16 +148,19 @@ function drCard(ui,s,k){
   const {r,v,old}=drLookup(store,k,s.day)
   const mode=drScenario(ui,s,k)
   const e=s.insights.rows[k]
+  const lenses=(e.lenses||[]).map(id=>s.insights.methods?.[id]).filter(Boolean)
+  const lens=lenses[0]
   const caution=e.counter?.[0]||(!e.complete?'部分行情缺失':'经营逻辑仍需外部验证')
   return `<section class="dr-block">
     <div class="row wrap"><h3>投资逻辑</h3>${r?tag(esc(v.priority),'blue'):tag(drModes[mode],'blue')}</div>
-    <b class="dr-headline">${esc(v?.thesis||drTitles[mode])}</b>
+    ${lenses.length?'<small>研究线索　'+lenses.map(l=>esc(l.name)).join(' · ')+'</small>':''}
+    <b class="dr-headline">${esc(v?.thesis||lens?.question||drTitles[mode])}</b>
     ${old?'<small>上次 '+esc(old.priority)+' → 本次 '+esc(v.priority)+' · '+esc(r.task.day)+'</small>':''}
     <div><span>支持</span><div class="dr-excerpt">${esc(v?.fact||e.support?.slice(0,2).join('、')||e.weekly.stage)}</div></div>
-    <div><span>反证</span><div class="dr-excerpt">${esc(v?.counter||caution)}</div></div>
-    <div><span>再看</span><div class="dr-excerpt">${esc(v?.next_check||(mode==='risk'?'查公告、订单变化和同业是否同步走弱':mode==='profit'?'核查利润兑现、产能扩张与估值预期':'核实收入来源、客户订单与现金回款'))}</div></div>
-    ${r?'<small>本机研究 · '+r.task.day+' · '+(v.sources.length?v.sources.length+' 条待核原文':'无可验证来源')+'</small>':''}
-    <div class="flex wrap">${btn('export',r?'更新研究':'发起深研','agent','link')+btn('contrast','对比持仓','list','link')+btn('archive:'+k,r?'对照历次判断':'导入结论','book','link')}</div>
+    <div><span>风险</span><div class="dr-excerpt">${esc(v?.counter||[e.counter?.[0],lens?.reversal].filter(Boolean).join(" · ")||caution)}</div></div>
+    <div><span>再看</span><div class="dr-excerpt">${esc(v?.next_check||lens?.checks||(mode==='risk'?'查公告、订单变化和同业是否同步走弱':mode==='profit'?'核查利润兑现、产能扩张与估值预期':'核实收入来源、客户订单与现金回款'))}</div></div>
+    ${r?'<small>'+(r.server?'Agent 档案':'本浏览器研究')+' · '+r.task.day+' · '+(v.sources.length?v.sources.length+' 条待核原文':'无可验证来源')+'</small>':''}
+    <div class="flex wrap">${btn('export',r?'更新研究':'发起深研','agent','link')+btn('contrast','对比持仓','list','link')+btn('archive:'+k,r?'对照历次判断':'研究档案','book','link')}</div>
   </section>`
 }
 
@@ -157,17 +175,20 @@ function drPrompt(task){
   const {num,pct}=weeklyUI
   const facts=task.subjects.map(x=>[
     x.name+' '+x.symbol+' · '+(x.industry||'行业资料不足')+' · '+(x.concepts.join('、')||'无概念快照'),
+    ...x.methods.map(m=>'候选研究方法 '+m.name+'。'+m.question+m.checks+'。估值思路　'+m.valuation+'。检验反面情形　'+m.reversal+'。'),
     '周收 '+num(x.close)+'，十周线 '+num(x.ma10)+'，二十周线 '+num(x.ma20)+'，前四周最高 '+num(x.prior_high)+'。13 周涨幅 '+pct(x.gain13,2)+'，相对强度 '+num(x.rps,1)+'，周量比 '+num(x.volume_ratio)+'。',
     '周线 '+x.weekly+'，截至周收的日线 '+x.daily_at_week_close+'。支持证据 '+(x.support.join('、')||'未识别')+'。反证及限制 '+([...new Set([...x.counter,...x.restrictions])].join('、')||'未识别，仍须查证')+'。',
     '同业站上十周线 '+x.industry_above+' / '+x.industry_total+'。首次趋势信号 '+(x.first_trend||'未核实')+'。'
   ].join('\n')).join('\n\n')
   return ['# '+task.title,'截至 '+task.cutoff+'，前复权。研究 A 股中长期趋势，重视行业地位、业绩兑现、风险和机会成本。',facts,
-    ...task.questions,...task.instructions,task.response_rules,JSON.stringify(task.response_template,null,2)].join('\n\n')
+    ...task.questions,...task.instructions.slice(0,2),
+    '先核实主营和利润来源，再选择匹配的方法，剔除只有概念关联的业务。沿终端需求、关键部件、有效供给、替代风险寻找利润归属，避免重复计算。没有足够资料就列出缺口。',
+    '直接用中文写给投资者。先给一句结论，列最有力的支持、最强反证和下一检查点。区分事实与假设，附首发时间和原文链接。按适用估值口径列出下行、基准、上行情景和当前价格隐含条件。不可编造目标价或给出交易指令。'].join('\n\n')
 }
 function drComparison(task){
   const {num,pct}=weeklyUI
   const cols=[
-    ['周线结构',x=>x.weekly],['13 周涨幅',x=>pct(x.gain13,2)],['相对强度',x=>num(x.rps,1)],
+    ['研究方法',x=>x.methods.map(m=>m.name).join(' · ')],['周线结构',x=>x.weekly],['13 周涨幅',x=>pct(x.gain13,2)],['相对强度',x=>num(x.rps,1)],
     ['同行站上十周线',x=>x.industry_above+' / '+x.industry_total],['周量比',x=>num(x.volume_ratio)+' ×'],
     ['十周 / 二十周',x=>num(x.ma10)+' / '+num(x.ma20)],['默认趋势条件',x=>x.restrictions.join('、')||x.default_trend_checks],
     ['仍需核实',()=> '产业地位、利润弹性与估值']]
@@ -197,8 +218,8 @@ function drCompose(node,ctx,ui,s,k,compare,toast,close){
    <select class="select" aria-label="研究目的" data-dr-mode>${options}</select></div>
    <div data-dr-picks></div><div class="hint mt">仅分享预览中的公司和公开证据。不会标注哪只属于持仓，不含成本、股数、资金或私人判断。不会自动发送。</div>
    <div data-dr-out></div><div class="dr-message" role="status"></div>
-   <footer class="flex wrap"><button class="btn primary" data-dr-copy disabled>复制深研任务</button><button class="btn" id="download" disabled>下载研究文件</button>
-   ${btn('archive:'+k,'导入结论','book','link')}</footer>`
+   <footer class="flex wrap"><button class="btn primary" data-dr-copy disabled>复制研究问题</button><button class="btn" id="download" disabled>下载研究文件</button>
+   ${btn('archive:'+k,'研究档案','book','link')}</footer>`
   const get=q=>node.querySelector(q),out=get('[data-dr-out]'),message=get('[role=status]'),members=get('[data-dr-picks]')
   const selector=get('[data-dr-mode]'),copy=get('[data-dr-copy]'),download=get('#download')
   selector.value=mode
@@ -253,9 +274,10 @@ function drCompose(node,ctx,ui,s,k,compare,toast,close){
         <p>${t.subjects.map(q=>esc(q.name)+' '+q.symbol).join('　·　')}</p></div>
         ${mode==='compare'?drComparison(t):`<div class="dr-figures">${[['周收盘',num(x.close)],['13 周涨幅',pct(x.gain13,2)],['相对强度',num(x.rps,1)],['周量比',num(x.volume_ratio)+' ×']].map(([n,v])=>'<span>'+n+'<b>'+v+'</b></span>').join('')}</div>
         <p>支持　${esc(x.support.join('、')||x.weekly)}</p><p>反证与限制　${esc([...new Set([...x.counter,...x.restrictions])].join(' · ')||'暂缺明确反证，仍需核实经营情况')}</p>`}
+        ${mode==='compare'?'':'<div class="flex wrap mt">'+x.methods.map(m=>tag(esc(m.name),'blue')).join('')+'</div>'}
         <h3 class="gap">本次重点核查</h3><ol>${t.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol>
-        <details class="mt"><summary>查看完整提示词与回传格式</summary><textarea class="field" rows="11" readonly></textarea></details>
-        <small>要求原文链接、首次披露时间、反证、失效条件与下次检查。深研任务采用公开默认规则。下载的完整文件另附本页研究评分权重及阈值。</small>`
+        <details class="mt"><summary>预览给网页 AI 的问题</summary><textarea class="field" rows="11" readonly></textarea></details>
+        <small>网页 AI 直接回答，无需回填。已连接本机 MCP 的 Agent 可按授权归档。深研任务采用公开默认规则。下载的完整文件另附本页研究评分权重及阈值。</small>`
       get('textarea').value=drPrompt(t)
       copy.disabled=download.disabled=false
     }catch(e){
@@ -333,7 +355,7 @@ function drArchive(node,ctx,ui,s,k,changed){
     const reasons=state?.r?drTriggers(store,state.r,s,k):[]
     node.innerHTML=`<div class="row wrap"><h2>${k?esc(s.stocks[k]?.name||k):'全部公司'} · ${rows.length} 份判断</h2>
      <div class="flex wrap">${k?btn('archive','全部档案','list','link'):''}${k&&s.stocks[k]?btn('refreshStudy:'+k,'复核新变化','agent','link'):''}</div></div>
-     <p>仅在此浏览器保存。导入会校验任务和来源日期，原文及结论仍须人工核实。${drCoverage(s)}。</p>
+     <p>手动导入保存在本浏览器，Agent 归档保存在 Stock 服务。来源及结论仍须人工核实。${store.unavailable?'服务档案暂不可用，请刷新。':''}${drCoverage(s)}。</p>
      ${reasons.length?'<div class="hint amber mt">本次需复核　'+esc(reasons.join('　·　'))+'</div>':''}
      <div role="status" class="dr-message">${esc(store.blocked?'浏览器存储不可用，请检查站点数据':text)}</div>
      <details class="dr-inbox" ${!rows.length?'open':''}><summary>导入金融 Agent 结论</summary>
@@ -348,12 +370,12 @@ function drArchive(node,ctx,ui,s,k,changed){
        const sub=r.task.subjects.find(q=>q.symbol===k)||r.task.subjects[0]
        const v=r.result.findings.find(q=>q.symbol===sub.symbol)
        return `<details ${i===0&&k?'open':''}><summary>${r.task.day}　${esc(sub.name)}　${tag(esc(v.priority),'blue')}　${esc(r.task.mode_label)}</summary>
-       <p>观察周 ${r.task.day} · 本机保存于 ${esc(new Date(r.when).toLocaleString())}</p>
+       <p>${r.server?("本机服务 · "+(r.watch.includes(sub.symbol)?"研究跟踪中":"仅归档")):"浏览器"} · 观察周 ${r.task.day} · 保存于 ${esc(new Date(r.when).toLocaleString())}</p>
        ${drResult(r.result,r.task,store,s)}
        <div class="flex wrap mt">${!k?btn('archive:'+sub.symbol,'历次比较','','link'):''}${s.stocks[sub.symbol]?btn('stk:'+sub.symbol,'看图','','link'):''}
        <button class="link" data-dr-export="${i}">导出本次结论</button><button class="link amber" data-dr-delete="${i}">删除本次</button></div>
        </details>`}).join('')||'<small>还没有研究记录。没有外部研究来源时，不会替你生成结论。</small>'}</div>
-     <div class="row wrap gap"><small>删掉最新版后恢复上一版。个人判断记录和长期自选独立保留。</small><button class="link" data-dr-clear>清空本机研究档案</button></div>`
+     <div class="row wrap gap"><small>删掉最新版后恢复上一版。个人判断记录和长期自选独立保留。</small><button class="link" data-dr-clear>清空浏览器研究记录</button></div>`
     const field=get('[data-dr-json]'),preview=get('[data-dr-result]'),notice=get('[role=status]')
     function message(t){notice.textContent=t;notice.scrollIntoView({block:'nearest'})}
     field.oninput=()=>{id++;preview.replaceChildren()}
@@ -398,15 +420,25 @@ function drArchive(node,ctx,ui,s,k,changed){
       if(!drDate(form.get('day'))||form.get('day')>s.day)return message('请核对事件日期')
       try{store.note(k,form.get('day'),form.get('note'));changed();draw('已记录，可在公告或产业变化中移除。')}catch(e){message(e.message)}
     }
-    node.onclick=e=>{
+    node.onclick=async e=>{
       const b=e.target.closest('button')
       if(!b)return
       const d=b.dataset
       if(d.drExport!=null){drSaveFile(doc,'weekly-finding-'+rows[+d.drExport].task.day,rows[+d.drExport].result);return}
       if(d.drDelete==null&&d.drRemove==null&&d.drClear==null)return
-      if(!b.hasAttribute('data-confirm')){b.setAttribute('data-confirm','');b.textContent='再次点击确认删除';return}
+      if(!b.hasAttribute('data-confirm')){b.setAttribute('data-confirm','');b.textContent=d.drDelete!=null&&rows[+d.drDelete].server?'确认从服务删除整份报告':'再次点击确认删除';return}
       try{
-        if(d.drDelete!=null)store.forget(rows[+d.drDelete].id)
+        if(d.drDelete!=null){
+          const row=rows[+d.drDelete]
+          if(row.server){
+            b.disabled=true
+            try{
+              await ctx.api.extensionRequest('research.weekly-desk','research-remove?record='+row.id,{method:'POST',quiet:true})
+            }catch{b.disabled=false;message('服务端删除失败，请刷新核对');return}
+            store.removed(row.id)
+            if(!b.isConnected)return
+          }else store.forget(row.id)
+        }
         else if(d.drRemove!=null)store.remove(d.drRemove)
         else store.clear()
         changed();draw('已删除所选记录。')
@@ -447,19 +479,51 @@ function drLab(node,ctx,s,ui){
 }
 
 
-function drReview(store,s){
+function drReview(store,s,fills){
   const {btn,tag}=weeklyUI
   const symbols=new Set(store.state.records.filter(r=>r.task.day<=s.day).flatMap(r=>r.task.symbols))
   const rows=[...symbols].map(k=>{
     const {r,v,old}=drLookup(store,k,s.day)
     return {k,r,v,old,reasons:drTriggers(store,r,s,k)}
   }).sort((a,b)=>Number(!!b.reasons.length)-Number(!!a.reasons.length)||b.r.task.day.localeCompare(a.r.task.day))
+  const trades=`<section class="panel pad gap"><div class="row wrap"><h2>实际交易中，哪一步影响了盈亏？</h2>${!rows.length?btn('archive','研究档案','book','link'):''}</div>
+    <p class="sm mt">用个人成交看首仓、追加和减仓贡献。按当时行情复核哪些机会满足了筛选条件。</p>
+    ${drTradeReview(store,fills,s.day)}
+    <div class="flex wrap mt">${btn('wpLedger:1','复核我的成交','wallet','btn primary')+btn('lifeLookup','查筛选依据','search')+btn('wpLedger:0','回看往期名单','history')}</div></section>`
+  if(!rows.length)return trades
   return `<section class="panel pad"><div class="row wrap"><h2>我的判断有变化吗？</h2>${btn('archive','全部研究档案','book','link')}</div>
     ${rows.slice(0,10).map(({k,r,v,old,reasons})=>`<div class="dr-notice"><b>${esc(s.stocks[k]?.name||k)}<small>　${r.task.day}</small></b>
     ${tag(esc((old?old.priority+' → ':'')+v.priority),'blue')}<span>${esc(reasons.length?reasons.join('、'):drDiff(v,old))}<br>下次核对　${esc(v.next_check)}</span>
     ${btn('archive:'+k,'查看依据','next','link')}</div>`).join('')||'<p class="sm gap">在个股页发起深研，导入结论后，这里会列出投资假设、反证和需要复核的变化。</p>'}
     <small>${rows.length?'优先展示需复核的公司，最多十只。'+drCoverage(s):'可直接复核历史名单和个人成交。'}</small></section>
-    <section class="panel pad gap"><h2>实际交易中，哪一步影响了盈亏？</h2>
-    <p class="sm mt">导入个人成交流水可分开看首仓、追加和减仓贡献。按当时的市场和个股条件回看，有助于判断漏看或放弃的原因。</p>
-    <div class="flex wrap mt">${btn('wpLedger:1','复核我的成交','wallet','btn primary')+btn('lifeLookup','查筛选依据','search')+btn('wpLedger:0','回看往期名单','history')}</div></section>`
+    ${trades}`
+}
+
+// Server records never enter the browser journal or a public research request.
+async function drReadServer(ctx,snap,asOf,active){
+  const records=[]
+  while(active()){
+    const reply=await ctx.api.extensionRequest('research.weekly-desk',
+      'research-history?as_of='+asOf+'&limit=50&offset='+records.length,{timeoutMs:15000,quiet:true})
+    if(reply.meta?.source_id!==snap.swing.source_id||reply.meta.day!==snap.day||!Array.isArray(reply.records))throw Error('研究周已变更')
+    records.push(...reply.records)
+    if(!reply.more)return records
+    if(!reply.records.length)throw Error('研究记录不完整')
+  }
+  return []
+}
+function drTradeReview(store,fills,day){
+  const rows=[]
+  for(const t of fills||[]){
+    if(t.day>day)continue
+    const record=store.history(t.symbol,t.day).find(r=>{
+      // Without the fill time only use evidence saved before that trading day in CST.
+      const saved=new Date(Date.parse(r.when)+8*3600000).toISOString().slice(0,10)
+      return saved<t.day&&r.task.day<t.day
+    })
+    if(!record)continue
+    const v=record.result.findings.find(x=>x.symbol===t.symbol)
+    rows.push(`<div class="dr-notice"><b>${esc(t.symbol)}　${esc(t.day)} ${esc(t.side)}</b><span>${record.task.day} · ${esc(v.priority)}　${esc(v.thesis)}<br>失效条件　${esc(v.invalidate)}</span>${weeklyUI.btn('archive:'+t.symbol,'看记录','next','link')}</div>`)
+  }
+  return rows.length?'<h3 class="gap">本次同步成交前已有的判断</h3>'+rows.reverse().slice(0,10).join('')+'<small>仅对照时间和当时依据，盈亏看交易归因。</small>':''
 }

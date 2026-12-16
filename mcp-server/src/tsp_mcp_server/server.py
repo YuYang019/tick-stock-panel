@@ -299,7 +299,7 @@ if _has("run:backtest"):
         })
 
 
-if _has("read:weekly") or _has("read:advice"):
+if any(_has(s) for s in ("read:weekly", "read:advice", "read:research", "write:research")):
     from .weekly import register_weekly
 
     register_weekly(mcp, _has, _call)

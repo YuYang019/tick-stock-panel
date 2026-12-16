@@ -14,6 +14,8 @@ REGIME = "/api/regime/latest"
 EXT_ROWS = "/api/ext-data/{config_id}/rows"
 WEEKLY = "/api/extensions/research.weekly-desk/v1/"
 WEEKLY_TOOLS = {
+    "get_research_universe": ("research-universe", dict(q="PCB")),
+    "get_research_context": ("research-context", dict(symbol="300476.SZ")),
     "get_weekly_candidates": (
         "candidates",
         dict(q="德明利", concept="存储芯片", evidence="reentry"),
@@ -58,7 +60,12 @@ def test_weekly_desk_public_contract(monkeypatch, tmp_path):
         assert not required_scope("GET", path)
         assert path not in public
 
-    names = [value[0] for value in WEEKLY_TOOLS.values()] + ["advice"]
+    private = {"research-history", "research-changes", "research-watchlist"}
+    names = [value[0] for value in WEEKLY_TOOLS.values()] + [
+        "advice",
+        "research-result",
+        *private,
+    ]
     assert {path for path in public if path.startswith(WEEKLY)} == {
         WEEKLY + n for n in names
     }
@@ -67,6 +74,10 @@ def test_weekly_desk_public_contract(monkeypatch, tmp_path):
         method, scope = (
             ("POST", "read:advice") if name == "advice" else ("GET", "read:weekly")
         )
+        if name in private:
+            scope = "read:research"
+        if name == "research-result":
+            method, scope = "POST", "write:research"
         assert required_scope(method, path) == scope
         assert required_scope("GET" if method == "POST" else "POST", path) is None
         assert required_scope(method, path + "/details") is None
@@ -112,7 +123,7 @@ async def verify_mcp():
 
     def echo(request):
         if request.method == "POST":
-            assert request.url.path == WEEKLY + "advice"
+            assert request.url.path in {WEEKLY + "advice", WEEKLY + "research-result"}
             assert request.headers["Authorization"] == "Bearer local-fixture"
             return httpx.Response(
                 200,
@@ -169,14 +180,35 @@ async def verify_mcp():
     import importlib
 
     day = "2025-12-26"
-    for scope in ("read:weekly", "read:advice"):
+    for scope in ("read:weekly", "read:advice", "read:research", "write:research"):
         with (
             patch.dict(os.environ, dict(env, TSP_SCOPES=scope)),
             patch.object(httpx, "Client", factory),
         ):
             importlib.reload(server)
         listed = {t.name: t for t in await server.mcp.list_tools()}
-        if scope == "read:advice":
+        if scope == "write:research":
+            assert set(listed) == {"save_research_result"}
+            args = dict(as_of=day, result={"conclusion": "fixture"}, watch=[])
+            res = await server.mcp.call_tool("save_research_result", args)
+            assert not res.is_error and json.loads(res.content[0].text)["body"] == {
+                "watch": [],
+                "result": args["result"],
+            }
+            print("save_research_result OK")
+        elif scope == "read:research":
+            assert set(listed) == {
+                "get_research_history",
+                "get_research_changes",
+                "get_research_watchlist",
+            }
+            for name in listed:
+                res = await server.mcp.call_tool(name, dict(as_of=day))
+                assert not res.is_error and json.loads(res.content[0].text)[
+                    "path"
+                ] == WEEKLY + name[4:].replace("_", "-")
+                print(name, "OK")
+        elif scope == "read:advice":
             assert set(listed) == {"get_trade_advice"}
             account = dict(
                 account_day=day,
@@ -197,7 +229,7 @@ async def verify_mcp():
             )
             print("get_trade_advice POST", WEEKLY + "advice", "OK")
         else:
-            assert listed.keys() == WEEKLY_TOOLS.keys()
+            assert listed.keys() == WEEKLY_TOOLS.keys() | {"explore_research_theme"}
             for name, (endpoint, params) in WEEKLY_TOOLS.items():
                 args = dict(params, as_of=day)
                 if endpoint in {"profile", "risk"}:

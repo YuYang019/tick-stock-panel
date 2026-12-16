@@ -305,6 +305,7 @@ def compute(view, weeks, settings, keys):
             known = np.isfinite(c[i] + c[i - 1])
             comparable += known
             defensive += known & (c[i] > c[i - 1] * (1 + ret))
+    from . import industries
     from .research_task import drivers, scenario
 
     facts = scores.sectors(view.stocks)
@@ -358,6 +359,9 @@ def compute(view, weeks, settings, keys):
         )
         x["scores"] = scores.calculate(s, q, x, weights)
         x.update(drivers(s, x))
+        x["lenses"] = industries.match(
+            s, view.concepts_for(k) or [] if hasattr(view, "concepts_for") else []
+        )
         x["research_mode"] = scenario(s, x, False, s.get("trend"))
     return dict(
         version=VERSION,
@@ -367,6 +371,7 @@ def compute(view, weeks, settings, keys):
         weights=weights,
         thresholds=settings.model_dump(exclude={"weights"}),
         labels=LABELS,
+        methods={x["id"]: x for x in industries.methods(industries.CATALOG)},
         rows=facts,
         breadth=dict(
             days=breadth(bars, dates, ends, settings),

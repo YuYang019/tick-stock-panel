@@ -16,6 +16,8 @@ const SCOPES: { key: string; label: string; desc: string; default: boolean }[] =
   { key: 'write:ext', label: '扩展数据写入', desc: '向已配置的扩展表程序化写入行数据 (会进入策略/回测数据面, 谨慎授予)', default: false },
   { key: 'read:analysis', label: '分析结果读取', desc: '策略清单与结果 / 回测报告 / 市场环境 / 告警', default: false },
   { key: 'read:weekly', label: '周线观察台（只读）', desc: '周线候选、启动预警、概念、行业轮动、风险与历史信号。需安装观察台 5.2 或更高版。', default: false },
+  { key: 'read:research', label: '本机投研档案（敏感）', desc: '读取服务内所有 Agent 结论、来源、跟踪名单和复核变化。仅授权可信客户端。', default: false },
+  { key: 'write:research', label: '追加投研结论', desc: '允许 Agent 新增研究版本和设置研究跟踪。不允许删除、读取持仓或下单。', default: false },
   { key: 'read:advice', label: '周线仓位试算', desc: '仅按调用方提供的持仓与预算计算。无法读取账户或下单。', default: false },
   { key: 'run:backtest', label: '触发回测', desc: '提交回测 / 策略 / 因子检验任务 (受并发约束)', default: false },
   { key: 'paper:trade', label: '模拟盘交易', desc: '模拟盘读取与下单/撤单 (写操作, 最高敏感)', default: false },

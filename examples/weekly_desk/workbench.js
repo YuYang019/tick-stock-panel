@@ -57,7 +57,7 @@ function wdWaveContext(ui,s,k){
 }
 
 function wdFollowKeys(ui,s){
-  return [...new Set([...ui.watches,...(ui.observed||[]),...(ui.judgments||[]),...(ui.canFollow&&ui.library?ui.library.state.records.filter(r=>r.task.day<=s.day).flatMap(r=>r.task.symbols):[]),...(ui.activeRounds?.keys()||[])])].filter(k=>s.stocks[k])
+  return [...new Set([...ui.watches,...(ui.observed||[]),...(ui.judgments||[]),...(ui.canFollow&&ui.library?ui.library.following(s.day):[]),...(ui.activeRounds?.keys()||[])])].filter(k=>s.stocks[k])
 }
 function wdNextLevel(s,k){
   const q=s.stocks[k],h=s.insights?.rows[k]?.h4,{num}=weeklyUI
@@ -189,6 +189,7 @@ function wdChanged(ui,s){
     const r=s.stocks[k],w=wdWaveContext(ui,s,k)
     return `<button class="wb-ping" data-a="stk:${k}"><span><b>${esc(r.name)}</b><small>${w.old?'旧仓 · 第 '+w.old.age+' 周':changes.includes(k)?'我的关注':'市场首波 · 第 '+w.age+' 周'}</small></span><span>${tag(esc(lifeChanges(s,k)[0]||w.old?.state||'重新突破'),'blue')}<small>${wdNextLevel(s,k)}</small></span><span>${num(r.close)}<small>${ret(weeklyUI.ratio(r.close,r.prev_close))}</small></span></button>`
   }).join('')||'<p class="sm mt">'+message+'</p>'}
+  ${ui.canFollow&&ui.library?'<div data-dr-notices>'+drNotices(ui.library,s)+'</div>':''}
   <div class="row wrap mt"><small>关注变化 ${changes.length} 只 · 市场首报 ${extra.length} 只</small><div class="flex wrap">${btn('lifeChanges','本周变化','','link')}${btn('short:picks','重点机会','next','link')}</div></div></section>`
 }
 function wdPublicPicks(ui,s){

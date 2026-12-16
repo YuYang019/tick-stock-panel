@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import HTTPException
 import polars as pl
 
-from . import evidence, advice
+from . import evidence, advice, industries
 
 Mode = Literal[
     "auto",
@@ -145,6 +145,7 @@ def subject(v, k, study, plan, ranked):
         industry=s.get("l3_name"),
         sector=s.get("l1_name"),
         concepts=(v.concepts_for(k) or [])[:8],
+        methods=industries.methods(industries.match(s, v.concepts_for(k) or [])),
         concept_day=(v.concepts or {}).get("day"),
         close=s.get("close"),
         ma10=s.get("m10"),
@@ -179,7 +180,24 @@ def subject(v, k, study, plan, ranked):
 
 def questions(mode, primary):
     name = primary["name"]
-    q = [MODES[mode][2]]
+    lens = primary["methods"][0]
+    q = [lens["question"], lens["checks"] + "。核对主营后再采用该方法。"]
+    if mode == "compare":
+        q.insert(0, MODES[mode][2])
+    elif mode == "update":
+        q.insert(0, MODES[mode][2])
+    else:
+        q.append(
+            {
+                "risk": "区分行业共同调整和公司逻辑失效，找出首次可以确认的证据。",
+                "reentry": "对照上次转弱的原因，区分新的经营催化与价格反弹。",
+                "entry": "列出突破前已公开的经营变化和仍待验证的条件。",
+                "conviction": "拆解保守、基准和乐观情景，说明哪些风险仍未定价。",
+                "profit": "倒推价格隐含的经营目标，找出预期最可能落空的环节。",
+                "discover": "判断变化来自长期需求、供给约束还是一次性事件。",
+            }[mode]
+        )
+    q.append("估值可用" + lens["valuation"] + "。重点排查" + lens["reversal"] + "。")
     if primary.get("heavy_upper"):
         q.append(
             "当周放量且有长上影。核查同期披露与同行表现，出现什么变化会否定供给压力的解释？"
@@ -205,7 +223,7 @@ def questions(mode, primary):
         )
     q.extend(
         [
-            "先核实主营与可比同业，再查订单、毛利、现金流、应收、库存以及估值。标明报告期、单位和可比口径。价格领先不等于经营领先。",
+            "用原始披露和独立的上下游证据核实利润归属，概念标签只作线索。标明报告期、单位和可比口径。价格领先不等于经营领先。",
             "提供至少一条最强反证和一个可检验的失效条件。列出下次披露需核实的指标、日期和量价观察位。资料不足就标明缺口。",
         ]
     )

@@ -65,6 +65,8 @@ def build(dest):
             "backend/extension.py",
             "backend/agent.py",
             "backend/research_task.py",
+            "backend/industries.py",
+            "backend/research_archive.py",
             "backend/waves.py",
             "backend/lifecycle.py",
             "backend/priority_snapshot.py",

@@ -53,3 +53,23 @@ test('dated checkpoints, reports, industry breadth, price and manual news only t
   assert.deepEqual(drTriggers(store,record,{...s,day:task.day},symbol),[])
   assert(!drTriggers(store,record,{...s,day:'2025-07-15'},symbol).some(x=>x.includes('财报')||x.includes('公告')))
 })
+
+test('server tracking respects opt-in, remains out of browser storage and ignores backfilled trade rationales',()=>{
+  let raw
+  const store=drStore({crypto:webcrypto,localStorage:{getItem:()=>null,setItem:(_,s)=>{raw=s}}})
+  const report={id:'a'.repeat(64),task,result:reply(),server:true,watch:[symbol],when:'2025-07-10T17:00:00Z'}
+  store.sync([report])
+  assert.deepEqual(store.following(task.day),[symbol])
+  store.note(symbol,task.day,'独立备注')
+  assert(!raw.includes('利润有待兑现'))
+  const later={...report,id:'b'.repeat(64),watch:[],when:'2025-07-11T06:00:00Z'}
+  store.sync([later,report])
+  assert.deepEqual(store.following(task.day),[])
+  const review=Function('weeklyUI','esc',source+';return drTradeReview')({btn:()=>''},x=>x)
+  assert.equal(review(store,[{symbol,day:'2025-07-11'}],'2025-07-18'),'')
+  assert.match(review(store,[{symbol,day:'2025-07-14'}],'2025-07-18'),/利润有待兑现/)
+  store.removed(later.id)
+  assert.deepEqual(store.following(task.day),[symbol])
+  store.clear()
+  assert.equal(store.history(symbol,task.day).length,1)
+})

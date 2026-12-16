@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.13.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.14.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.14.0 行业研究和本地 Agent
+
+[产品与安装说明](../../docs/research/weekly-desk-514.md)。同步宿主权限网关、设置页与 MCP 服务，导入 `weekly-desk-v5.14.0.zip`。Skills 独立安装。复制问题给网页 AI 即可，不要求手动归档。原有浏览器记录仍在本机。
 
 ## 5.13.0 金融 Agent 研究与个人复盘
 

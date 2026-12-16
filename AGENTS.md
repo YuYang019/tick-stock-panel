@@ -37,6 +37,22 @@
 | 验收实际变更、核实交付状态、提交推送或部署 | [stock-verification](.agents/skills/stock-verification/SKILL.md) |
 | 复盘 Agent 的反复误解、交付遗漏或协作偏好 | [stock-retrospective](.agents/skills/stock-retrospective/SKILL.md) |
 
+金融研究按下面的场景加载。只做软件维护时无需执行投研流程。行情线索须经公开资料核实，用户明确授权后才可自动归档。
+
+| 投研场景 | 技能 |
+| --- | --- |
+| 新产业、新概念或现有行业框架解释不了的异动 | [stock-new-theme](.agents/skills/stock-new-theme/SKILL.md) |
+| A 股投研入口 | [stock-equity-research](.agents/skills/stock-equity-research/SKILL.md) |
+| 盈利情景与价格反推 | [stock-valuation-cases](.agents/skills/stock-valuation-cases/SKILL.md) |
+| 反方审查、比较与复核 | [stock-thesis-review](.agents/skills/stock-thesis-review/SKILL.md) |
+| 高科技与供应瓶颈 | [stock-tech-growth](.agents/skills/stock-tech-growth/SKILL.md) |
+| 有色金属与周期反转 | [stock-metals-cycle](.agents/skills/stock-metals-cycle/SKILL.md) |
+| 医疗与医药 | [stock-healthcare](.agents/skills/stock-healthcare/SKILL.md) |
+| 银行、保险与券商 | [stock-financials](.agents/skills/stock-financials/SKILL.md) |
+| 先进制造、能源与汽车 | [stock-industrial](.agents/skills/stock-industrial/SKILL.md) |
+| 消费、农业与服务 | [stock-consumer](.agents/skills/stock-consumer/SKILL.md) |
+| 基建、地产与交通 | [stock-assets](.agents/skills/stock-assets/SKILL.md) |
+
 处理周线观察台时，即使从仓库根目录启动，也要读取[扩展局部约定](examples/weekly_desk/AGENTS.md)。新环境的启动、检测与评测方法见[项目指南](docs/product/agent-workflow.md)。
 
 ## 质量与交付

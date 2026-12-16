@@ -358,7 +358,7 @@ function mountDesk(el,ctx){
         body.innerHTML='<div class="row wrap mb"><div class="flex wrap">'+(workbench?btn('reviewHome','决策复核','list',overview?'btn primary':'btn')+btn('lifeLookup','查筛选依据','search','btn'):'')+btn('wpLedger:0','往期名单','history',overview||ui.ledger||ui.validation?'btn':'btn primary')+btn('wpValidation','策略验证','trend',ui.validation?'btn primary':'btn')+btn('wpLedger:1','交易归因','wallet',ui.ledger?'btn primary':'btn')+'</div>'+btn('wpReplay','主升回放','trend','link')+'</div><section id="wp-history" class="'+(ui.ledger?'panel pad':'')+'"></section>'
         dest=$('#wp-history')
         if(overview){
-          if(ui.library)dest.innerHTML=drReview(ui.library,data)
+          if(ui.library)dest.innerHTML=drReview(ui.library,data,ui.canFollow?ui.fills:[])
           else releasePage=wdReviewSummary(dest,ctx,data,currentWeek()?null:snapshot.day)
           box.scrollTop=y
           return
@@ -400,10 +400,6 @@ function mountDesk(el,ctx){
     }else{
       ui.savedEvent=!!data.sec[ui.sec]&&research.has(data.sec[ui.sec].event.id)
       body.innerHTML=ui.view===0?screens.home(recapAccount(),currentWeek()):screens.find()
-      if(ui.view===0&&ui.library&&currentWeek()){
-        const place=body.querySelector('.recap-pair')
-        place?.insertAdjacentHTML('afterend','<div data-dr-notices>'+drNotices(ui.library,data)+'</div>')
-      }
       miniCharts()
       if(ui.lastRead&&swingCode(ui.lastRead))body.querySelectorAll('[data-a="stk:'+ui.lastRead+'"]').forEach(row=>row.classList.add('wp-read'))
       if(ui.view===1&&ui.mode===3&&data.leadReady){
@@ -994,8 +990,10 @@ function mountDesk(el,ctx){
       if(!snap.swing?.ready)throw Error(snap.swing?.reason||'历史成分、市值或行情不足')
       render()
       fetchReport(token)
-      const [ranked,extra,study,after]=await Promise.all([request('swing',asOf),readPlans(),readInsights(),readTape()])
+      const [ranked,extra,study,after,library]=await Promise.all([request('swing',asOf),readPlans(),readInsights(),readTape(),
+        ui.library?drReadServer(ctx,snap,asOf,()=>!disposed&&token===generation).catch(()=>null):null])
       if(token!==generation)return
+      if(ui.library)try{ui.library.sync(library)}catch{ui.library.sync(null)}
       insights=study;tape=after
       if(ui.view===1&&ui.mode===0&&insights)ui.mode=7
       board=ranked
@@ -1004,7 +1002,7 @@ function mountDesk(el,ctx){
       if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
         throw Error('行情已更新，请重新扫描')
       data=researchData()
-      if(ui.library&&currentWeek()&&data.priority){
+      if(ui.library?.state.records.length&&currentWeek()&&data.priority){
         request('research-calendar',asOf).then(r=>{
           if(disposed||token!==generation||!data||r.meta?.day!==data.day||r.meta?.source_id!==data.source_id)return
           data.drCalendar=r
