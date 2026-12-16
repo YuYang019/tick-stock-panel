@@ -1,0 +1,465 @@
+// Research notes live in the current browser. The public task is read-only.
+const drKey='weekly-desk.research.v1'
+const drModes={auto:'按行情选题',discover:'首次发现',entry:'参与前复核',conviction:'提高投入前',risk:'转弱复核',profit:'高位复核',reentry:'重新走强',compare:'同业与持仓比较',update:'跟踪更新'}
+const drTitles={discover:'这次走强，值得花时间深研吗？',entry:'突破有没有基本面支持？',conviction:'凭什么提高确信度？',risk:'投资逻辑是否受损？',profit:'盈利兑现能否支撑当前预期？',reentry:'原来的风险消除了吗？',update:'哪些新证据改变了判断？'}
+function drScenario(ui,s,k){
+  const x=s.insights?.rows[k]
+  if(!x)return 'discover'
+  if(x.research_mode==='risk'||x.research_mode==='profit')return x.research_mode
+  if(ui.activeRounds?.has(k)&&(x.signals.includes('recover')||x.signals.includes('retry')||s.stocks[k].trend_rank))return 'reentry'
+  if(s.stocks[k].trend_rank)return 'entry'
+  return x.research_mode||'discover'
+}
+function drDate(d){
+  return typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d
+}
+function drText(x,max=700,optional=false){
+  if(optional&&x==null)return ''
+  if(typeof x!=='string'||(!optional&&!x.trim())||x.length>max)throw Error('请检查回传模板中的文字、必填项与长度')
+  return x.trim()
+}
+function drSource(x,until){
+  const title=drText(x?.title,240),url=drText(x.url,1024),stamp=drText(x.published_at,40)
+  let u
+  try{u=new URL(url)}catch{throw Error('引用需要完整的原文链接')}
+  if(!['https:','http:'].includes(u.protocol)||u.username||u.password)throw Error('仅接受公开网页链接')
+  if(!drDate(stamp.slice(0,10))||!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.test(stamp)||!Number.isFinite(Date.parse(stamp))||Date.parse(stamp)>Date.parse(until))throw Error('来源晚于任务截止时点，或未给出带时区的首次公开时间')
+  return {title,url:u.href,published_at:stamp}
+}
+function drFinding(input,task){
+  if(!task||input?.schema!=='weekly.finding.v1'||input.task_id!==task.task_id||input.as_of!==task.day)throw Error('任务编号或截止周不符，请使用对应研究任务回传')
+  if((input.mode!=null&&input.mode!==task.mode)||(input.symbol!=null&&input.symbol!==task.symbol))throw Error('回传公司或研究目的不匹配')
+  if(task.response_template&&input.conclusion===task.response_template.conclusion)throw Error('请用实际结论替换模板')
+  if(!Array.isArray(input.findings)||input.findings.length!==task.symbols.length)throw Error('请逐一返回所有比较公司')
+  const findings=task.symbols.map(symbol=>{
+    const v=input.findings.find(x=>x?.symbol===symbol)
+    if(!v||!['重点研究','继续跟踪','暂缓','待核实'].includes(v.priority))throw Error('股票代码或研究优先级不匹配')
+    const template=task.response_template?.findings.find(x=>x.symbol===symbol)
+    if(template&&['thesis','fact','counter','invalidate','next_check','missing'].some(k=>v[k]===template[k]))throw Error('请填写实际研究内容，不能保留模板占位文字')
+    if(!Array.isArray(v.sources)||v.sources.length>15)throw Error('每只股票请列出 0 至 15 个原始出处')
+    const sources=v.sources.map(x=>drSource(x,task.cutoff))
+    const missing=drText(v.missing,700,true)
+    if(!sources.length&&(v.priority!=='待核实'||!missing))throw Error('没有可信来源时只能标为待核实，并写清缺少什么')
+    if(v.review_on!=null&&(!drDate(v.review_on)||v.review_on<=task.day))throw Error('复核日期应晚于观察周')
+    const above=v.price_above??null,below=v.price_below??null
+    if([above,below].some(p=>p!=null&&(!Number.isFinite(p)||p<=0))||above!=null&&below!=null&&above<=below)throw Error('请核对上下观察价，必须为正数且上限高于下限')
+    return {symbol,priority:v.priority,thesis:drText(v.thesis),fact:drText(v.fact),counter:drText(v.counter),invalidate:drText(v.invalidate),next_check:drText(v.next_check),sources,missing,review_on:v.review_on??null,price_above:above,price_below:below}
+  })
+  return {schema:input.schema,mode:task.mode,symbol:task.symbol,task_id:task.task_id,as_of:task.day,conclusion:drText(input.conclusion),findings}
+}
+function drStore(win){
+  const uid=()=>Array.from(win.crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
+  let state={records:[],sent:[],news:[]},blocked=false
+  try{
+    const raw=win.localStorage.getItem(drKey)
+    if(raw){
+      const v=JSON.parse(raw)
+      if(!['records','sent','news'].every(k=>Array.isArray(v[k])))throw Error()
+      for(const r of v.records){
+        if(!drDate(r.task?.day)||!r.task.subjects.every(s=>swingCode(s.symbol)))throw Error()
+        r.result=drFinding(r.result,r.task)
+      }
+      if(v.news.some(n=>!swingCode(n.symbol)||!drDate(n.day)||typeof n.note!=='string'))throw Error()
+      state=v
+    }
+  }catch{blocked=true}
+  function write(change){
+    if(blocked)throw Error('浏览器存储不可用或档案损坏，请先备份并检查站点数据')
+    const next={...state,...change}
+    try{win.localStorage.setItem(drKey,JSON.stringify(next))}catch{throw Error('写入失败，原记录未改动。请检查浏览器存储权限和可用空间。')}
+    state=next
+  }
+  function remember(t){
+    write({sent:[t,...state.sent.filter(x=>x.task_id!==t.task_id)].slice(0,40)})
+  }
+  function save(t,result){
+    const clean=drFinding(result,t)
+    if(state.records.some(x=>JSON.stringify(x.result)===JSON.stringify(clean)))throw Error('该结论已保存，没有重复写入')
+    const record={task:t,result:clean,when:new Date().toISOString(),id:uid()}
+    write({records:[record,...state.records]})
+  }
+  function history(k,day){
+    return state.records.filter(r=>r.task.day<=day&&r.task.symbols.includes(k)).sort((a,b)=>b.task.day.localeCompare(a.task.day)||b.when.localeCompare(a.when))
+  }
+  return {save,remember,history,get blocked(){return blocked},get state(){return state},
+    forget:id=>write({records:state.records.filter(r=>r.id!==id)}),
+    clear:()=>write({records:[],sent:[],news:[]}),
+    note:(symbol,day,note)=>write({news:[{symbol,day,note:drText(note,240),id:uid()},...state.news]}),
+    remove:id=>write({news:state.news.filter(x=>x.id!==id)})}
+}
+function drTriggers(store,r,s,k){
+  const q=s.stocks[k],v=r.result.findings.find(x=>x.symbol===k),x=s.insights?.rows[k]
+  const first=r.task.subjects.find(x=>x.symbol===k)
+  const reasons=[]
+  if(v.review_on&&v.review_on<=s.day)reasons.push('到复核日 '+v.review_on)
+  const announced=s.drCalendar?.reports?.[k]
+  if(announced&&announced>=r.task.day&&announced<s.day)reasons.push('财报披露 '+announced)
+  for(const n of store.state.news)if(n.symbol===k&&n.day<=s.day&&n.day>r.task.day)reasons.push(n.note)
+  if(q&&r.task.day<s.day){
+    if(q.close>0&&v.price_below&&q.close<=v.price_below)reasons.push('周收触及下限 '+v.price_below)
+    if(q.close>0&&v.price_above&&q.close>=v.price_above)reasons.push('周收达到 '+v.price_above)
+    if(q.m10>0&&q.close>0&&first.close>0&&first.ma10>0&&(q.close>=q.m10)!==(first.close>=first.ma10))reasons.push(q.close<q.m10?'失守十周线':'收复十周线')
+    if(x&&q.l3_name===first.industry&&x.peers>=5&&first.industry_total>=5){
+      const change=x.above/x.peers-first.industry_above/first.industry_total
+      if(Math.abs(change)>=.2)reasons.push('同行站上十周线占比'+(change>0?'上升':'回落')+Math.round(Math.abs(change)*100)+' 个百分点')
+    }
+  }
+  return reasons
+}
+function drLookup(store,k,day){
+  const rows=store.history(k,day)
+  const one=r=>r?.result.findings.find(v=>v.symbol===k)
+  return {rows,r:rows[0],v:one(rows[0]),old:one(rows[1])}
+}
+function drNotices(store,s){
+  if(!store||!s?.stocks)return ''
+  const {btn,tag}=weeklyUI
+  const symbols=new Set(store.state.records.filter(r=>r.task.day<=s.day).flatMap(r=>r.task.symbols))
+  const items=[]
+  for(const k of symbols){
+    const {r,v}=drLookup(store,k,s.day)
+    const reasons=drTriggers(store,r,s,k)
+    if(reasons.length)items.push(`<div class="dr-notice"><b>${esc(s.stocks[k]?.name||k)}</b>${tag(esc(reasons[0]),'amber')}<span>${esc(v.next_check)}</span>${btn('archive:'+k,'查看依据','next','link')}</div>`)
+  }
+  if(!symbols.size)return ''
+  return `<section class="panel pad gap"><div class="row wrap"><h2>投资逻辑复核　${items.length} 只</h2>${btn('archive','研究档案','book','link')}</div>${items.slice(0,3).join('')||'<small>暂未触发已记录条件</small>'}<small>${drCoverage(s)}　·　只提示复查，不改变仓位。</small></section>`
+}
+function drCoverage(s){
+  const all=Object.values(s.drCalendar?.coverage||{})
+  return !all.length?'财报覆盖待核对':all.every(x=>x==='local')?'按本地财报披露日核对':all.some(x=>x==='local')?'财报只覆盖部分报表':'本地财报资料不足'
+}
+function drCard(ui,s,k){
+  const store=ui.library,{btn,tag}=weeklyUI
+  const {r,v,old}=drLookup(store,k,s.day)
+  const mode=drScenario(ui,s,k)
+  const e=s.insights.rows[k]
+  const caution=e.counter?.[0]||(!e.complete?'部分行情缺失':'经营逻辑仍需外部验证')
+  return `<section class="dr-block">
+    <div class="row wrap"><h3>投资逻辑</h3>${r?tag(esc(v.priority),'blue'):tag(drModes[mode],'blue')}</div>
+    <b class="dr-headline">${esc(v?.thesis||drTitles[mode])}</b>
+    ${old?'<small>上次 '+esc(old.priority)+' → 本次 '+esc(v.priority)+' · '+esc(r.task.day)+'</small>':''}
+    <div><span>支持</span><div class="dr-excerpt">${esc(v?.fact||e.support?.slice(0,2).join('、')||e.weekly.stage)}</div></div>
+    <div><span>反证</span><div class="dr-excerpt">${esc(v?.counter||caution)}</div></div>
+    <div><span>再看</span><div class="dr-excerpt">${esc(v?.next_check||(mode==='risk'?'查公告、订单变化和同业是否同步走弱':mode==='profit'?'核查利润兑现、产能扩张与估值预期':'核实收入来源、客户订单与现金回款'))}</div></div>
+    ${r?'<small>本机研究 · '+r.task.day+' · '+(v.sources.length?v.sources.length+' 条待核原文':'无可验证来源')+'</small>':''}
+    <div class="flex wrap">${btn('export',r?'更新研究':'发起深研','agent','link')+btn('contrast','对比持仓','list','link')+btn('archive:'+k,r?'对照历次判断':'导入结论','book','link')}</div>
+  </section>`
+}
+
+
+function drSaveFile(doc,name,obj){
+  const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'})
+  const url=URL.createObjectURL(blob),a=doc.createElement('a')
+  a.href=url;a.download=name+'.json';a.click()
+  setTimeout(()=>URL.revokeObjectURL(url),2000)
+}
+function drPrompt(task){
+  const {num,pct}=weeklyUI
+  const facts=task.subjects.map(x=>[
+    x.name+' '+x.symbol+' · '+(x.industry||'行业资料不足')+' · '+(x.concepts.join('、')||'无概念快照'),
+    '周收 '+num(x.close)+'，十周线 '+num(x.ma10)+'，二十周线 '+num(x.ma20)+'，前四周最高 '+num(x.prior_high)+'。13 周涨幅 '+pct(x.gain13,2)+'，相对强度 '+num(x.rps,1)+'，周量比 '+num(x.volume_ratio)+'。',
+    '周线 '+x.weekly+'，截至周收的日线 '+x.daily_at_week_close+'。支持证据 '+(x.support.join('、')||'未识别')+'。反证及限制 '+([...new Set([...x.counter,...x.restrictions])].join('、')||'未识别，仍须查证')+'。',
+    '同业站上十周线 '+x.industry_above+' / '+x.industry_total+'。首次趋势信号 '+(x.first_trend||'未核实')+'。'
+  ].join('\n')).join('\n\n')
+  return ['# '+task.title,'截至 '+task.cutoff+'，前复权。研究 A 股中长期趋势，重视行业地位、业绩兑现、风险和机会成本。',facts,
+    ...task.questions,...task.instructions,task.response_rules,JSON.stringify(task.response_template,null,2)].join('\n\n')
+}
+function drComparison(task){
+  const {num,pct}=weeklyUI
+  const cols=[
+    ['周线结构',x=>x.weekly],['13 周涨幅',x=>pct(x.gain13,2)],['相对强度',x=>num(x.rps,1)],
+    ['同行站上十周线',x=>x.industry_above+' / '+x.industry_total],['周量比',x=>num(x.volume_ratio)+' ×'],
+    ['十周 / 二十周',x=>num(x.ma10)+' / '+num(x.ma20)],['默认趋势条件',x=>x.restrictions.join('、')||x.default_trend_checks],
+    ['仍需核实',()=> '产业地位、利润弹性与估值']]
+  return '<div class="dr-table scroll"><table><thead><tr><th>横向比较</th>'+task.subjects.map(x=>'<th>'+esc(x.name)+'<small>'+esc(x.symbol)+'</small></th>').join('')+'</tr></thead><tbody>'+
+    cols.map(([label,val])=>'<tr><td>'+label+'</td>'+task.subjects.map(x=>'<td>'+esc(val(x))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+}
+async function drRequest(ctx,s,k,mode,peers){
+  const list=[...peers].sort()
+  const query=new URLSearchParams({as_of:friday(s.day),symbol:k,mode,compare:list.join(',')})
+  const r=await ctx.api.extensionRequest('research.weekly-desk','research-task?'+query,{timeoutMs:180000,quiet:true})
+  const t=r.research_task
+  if(r.meta?.source_id!==s.source_id||t?.day!==s.day||t?.source_id!==s.source_id||
+    t?.schema!=='weekly.research.v1'||t.symbol!==k||t.symbols.join()!==[k,...list].join()||
+    t.subjects.map(x=>x.symbol).join()!==t.symbols.join()||!/^[a-f0-9]{64}$/.test(t.task_id))throw Error('研究任务与观察周不一致，请重新扫描')
+  return t
+}
+
+function drCompose(node,ctx,ui,s,k,compare,toast,close){
+  const {btn,tag,num,pct}=weeklyUI
+  const store=ui.library,doc=node.ownerDocument
+  const selected=new Set()
+  const known=new Set(ui.canFollow?[...(ui.heldKeys||[]),...(ui.summary?.held||[]).map(p=>p.symbol)]:[])
+  let task=null,seq=0,disposed=false,mode=compare?'compare':store.history(k,s.day).length?'update':drScenario(ui,s,k)
+  const options=Object.entries(drModes).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')
+  node.closest('.sheet').classList.add('dr-wide')
+  node.innerHTML=`<div class="dr-top row wrap"><div><h2>${esc(s.stocks[k].name)}　<small>${k}</small></h2><small>${s.day} 15:00 北京时间 · 公开行情</small></div>
+   <select class="select" aria-label="研究目的" data-dr-mode>${options}</select></div>
+   <div data-dr-picks></div><div class="hint mt">仅分享预览中的公司和公开证据。不会标注哪只属于持仓，不含成本、股数、资金或私人判断。不会自动发送。</div>
+   <div data-dr-out></div><div class="dr-message" role="status"></div>
+   <footer class="flex wrap"><button class="btn primary" data-dr-copy disabled>复制深研任务</button><button class="btn" id="download" disabled>下载研究文件</button>
+   ${btn('archive:'+k,'导入结论','book','link')}</footer>`
+  const get=q=>node.querySelector(q),out=get('[data-dr-out]'),message=get('[role=status]'),members=get('[data-dr-picks]')
+  const selector=get('[data-dr-mode]'),copy=get('[data-dr-copy]'),download=get('#download')
+  selector.value=mode
+  const active=()=>!disposed&&node.isConnected
+  function choices(){
+    members.innerHTML=''
+    if(mode!=='compare')return
+    const keys=[...new Set([...selected,...known,...ui.watches,...(ui.observed||[])])].filter(t=>t!==k&&s.stocks[t])
+    members.innerHTML=`<div class="dr-compare">
+      <div class="row wrap"><b>选择比较公司 · 已选 ${selected.size} / 4</b>${ui.canFollow?'<button class="link" data-dr-lots>读取本机登记持仓</button>':'<small>历史周不读取当前账户</small>'}</div>
+      <div class="flex wrap">${keys.slice(0,24).map(code=>`<button class="btn" data-dr-pick="${code}" aria-pressed="${selected.has(code)}">${selected.has(code)?'✓ ':''}${esc(s.stocks[code].name)}${known.has(code)?' · 持仓':''}</button>`).join('')}</div>
+      <form class="flex wrap"><input class="field" placeholder="其他股票的完整名称或代码" name="stock" aria-label="添加比较公司" required><button class="btn">加入比较</button></form>
+      <small>只有勾选的公司会进入任务。若不愿公开持仓关系，请仅选你愿意分享的公司。</small></div>`
+    members.querySelector('form').onsubmit=e=>{
+      e.preventDefault()
+      const ids=wdSymbolIndex(s.stocks).match(e.target.elements.stock.value)
+      if(ids.length!==1||ids[0]===k||selected.has(ids[0])){message.textContent='请填写另一家公司的完整名称或代码。';return}
+      pick(ids[0])
+    }
+    const lots=get('[data-dr-lots]')
+    if(lots)lots.onclick=async()=>{
+      lots.disabled=true
+      try{
+        const reply=await ctx.api.lotsList()
+        if(!active()||!lots.isConnected)return
+        const candidates=reply.lots.filter(l=>l.symbol!==k&&s.stocks[l.symbol]&&l.qty>0&&l.buy_date<=s.day)
+        for(const v of candidates)known.add(v.symbol)
+        choices();message.textContent=candidates.length?'已读取。请选择要比较的公司。':'没有可在本周比较的其他登记持仓，仍可按名称添加。'
+      }catch{message.textContent='未能读取登记持仓，可以按名称添加。';lots.disabled=false}
+    }
+    for(const b of members.querySelectorAll('[data-dr-pick]'))b.onclick=()=>pick(b.dataset.drPick)
+  }
+  function pick(code){
+    if(selected.has(code))selected.delete(code)
+    else if(selected.size>=4){message.textContent='最多添加四家公司。';return}
+    else selected.add(code)
+    choices();refresh()
+  }
+  async function refresh(){
+    const id=++seq
+    task=null;copy.disabled=download.disabled=true;message.textContent=''
+    if(mode==='compare'&&!selected.size){out.innerHTML='<div class="empty">先选择对照公司，再逐行比较趋势、风险和待核实的经营证据。</div>';return}
+    out.innerHTML='<p class="mt" role="status">按同一周收准备研究问题…</p>'
+    try{
+      const t=await drRequest(ctx,s,k,mode,mode==='compare'?selected:[])
+      if(!active()||id!==seq)return
+      task=t
+      const x=t.subjects[0]
+      const prior=drLookup(store,k,s.day)
+      const reminder=mode==='update'&&prior.v?'<p class="hint mt">仅本机对照 · '+prior.r.task.day+'　'+esc(prior.v.thesis)+'<br>需核对　'+esc(prior.v.next_check)+'<br>失效条件　'+esc(prior.v.invalidate)+'<br>以下任务不含这些记录。</p>':''
+      out.innerHTML=`${reminder}<div class="dr-problem"><div class="flex wrap">${tag(esc(t.mode_label),'blue')}<h3>${esc(t.title)}</h3></div>
+        <p>${t.subjects.map(q=>esc(q.name)+' '+q.symbol).join('　·　')}</p></div>
+        ${mode==='compare'?drComparison(t):`<div class="dr-figures">${[['周收盘',num(x.close)],['13 周涨幅',pct(x.gain13,2)],['相对强度',num(x.rps,1)],['周量比',num(x.volume_ratio)+' ×']].map(([n,v])=>'<span>'+n+'<b>'+v+'</b></span>').join('')}</div>
+        <p>支持　${esc(x.support.join('、')||x.weekly)}</p><p>反证与限制　${esc([...new Set([...x.counter,...x.restrictions])].join(' · ')||'暂缺明确反证，仍需核实经营情况')}</p>`}
+        <h3 class="gap">本次重点核查</h3><ol>${t.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol>
+        <details class="mt"><summary>查看完整提示词与回传格式</summary><textarea class="field" rows="11" readonly></textarea></details>
+        <small>要求原文链接、首次披露时间、反证、失效条件与下次检查。深研任务采用公开默认规则。下载的完整文件另附本页研究评分权重及阈值。</small>`
+      get('textarea').value=drPrompt(t)
+      copy.disabled=download.disabled=false
+    }catch(e){
+      if(!active()||id!==seq)return
+      out.innerHTML='<p class="amber">未能核对同周行情，请稍后重试。不会分享过期资料。</p><button class="btn">重试</button>'
+      out.querySelector('button').onclick=refresh
+    }
+  }
+  selector.onchange=()=>{mode=selector.value;choices();refresh()}
+  function issue(t){
+    try{store.remember(t);return true}catch(e){message.textContent=e.message;return false}
+  }
+  copy.onclick=async()=>{
+    if(!task)return
+    const saved=issue(task)
+    try{await doc.defaultView.navigator.clipboard.writeText(drPrompt(task));if(saved)message.textContent='已复制，粘贴给金融 Agent 即可。'}
+    catch{get('details').open=true;get('textarea').select();message.textContent='请手动复制已选中的任务。'}
+  }
+  download.onclick=async()=>{
+    if(!task)return
+    const id=seq,t=task
+    download.disabled=true
+    const file=deskPublicTask(s,t.symbols,null)
+    file.research_task=t
+    file.questions=t.questions
+    file.definitions+=' '+t.definitions
+    if(t.symbols.length===1){
+      try{file.lifecycle=await lifeRead(s,k,ctx)}
+      catch{file.lifecycle_status='资料不足，未包含历史节点'}
+    }
+    if(!active()||id!==seq)return
+    const remembered=issue(t)
+    if(remembered)message.textContent='研究任务已生成。收到结果后在本机导入。'
+    drSaveFile(doc,'weekly-research-'+k+'-'+s.day,file)
+    download.disabled=false
+    if(file.lifecycle_status)toast(file.lifecycle_status)
+    if(remembered)close()
+  }
+  choices();refresh()
+  return ()=>{disposed=true;seq++}
+}
+
+
+function drDiff(v,prior){
+  if(!prior)return '首次记录'
+  const changes=[]
+  for(const [k,label] of [['priority','优先级'],['thesis','投资假设'],['fact','已核实依据'],['counter','反证'],['invalidate','失效条件'],['next_check','下次检查']])if(prior[k]!==v[k])changes.push(label)
+  return changes.length?'变化项　'+changes.join('、'):'核心判断未变'
+}
+function drResult(result,task,store,s){
+  const records=store.state.records
+  return `<h3>${esc(result.conclusion)}</h3>${result.findings.map(v=>{
+    const sub=task.subjects.find(x=>x.symbol===v.symbol)
+    const idx=records.findIndex(r=>r.result===result)
+    const prev=store.history(v.symbol,task.day).find(r=>idx<0||records.indexOf(r)>idx)?.result.findings.find(f=>f.symbol===v.symbol)
+    const checks=[v.review_on,'上看 '+(v.price_above??'—'),'下看 '+(v.price_below??'—')].filter(Boolean)
+    return `<section class="dr-report"><div class="row wrap"><b>${esc(sub.name)}　${v.symbol}</b>${weeklyUI.tag(esc(v.priority),'blue')}</div>
+      <small>${drDiff(v,prev)}</small>
+      ${[['thesis','投资假设'],['fact','事实依据'],['counter','最强反证'],['invalidate','失效条件'],['next_check','下次检查'],['missing','仍需核对']].map(([k,label])=>!v[k]?'':`<div class="dr-fact"><span>${label}</span><div>${esc(v[k])}${prev&&prev[k]&&prev[k]!==v[k]?'<small>此前　'+esc(prev[k])+'</small>':''}</div></div>`).join('')}
+      <p>复核条件　${checks.join(' · ')}</p>
+      ${v.sources.length?v.sources.map(a=>'<p><a class="link" target="_blank" rel="noreferrer noopener" href="'+esc(a.url)+'">'+esc(a.title)+'</a>　'+esc(a.published_at)+'</p>').join(''):'<small>暂无可验证来源</small>'}
+      </section>`
+  }).join('')}`
+}
+
+function drArchive(node,ctx,ui,s,k,changed){
+  const store=ui.library,doc=node.ownerDocument,{btn,tag}=weeklyUI
+  node.closest('.sheet').classList.add('dr-wide')
+  let id=0
+  const get=q=>node.querySelector(q)
+  function draw(text=''){
+    const all=store.state.records.filter(r=>r.task.day<=s.day)
+    const rows=k?store.history(k,s.day):all
+    const state=k?drLookup(store,k,s.day):null
+    const reasons=state?.r?drTriggers(store,state.r,s,k):[]
+    node.innerHTML=`<div class="row wrap"><h2>${k?esc(s.stocks[k]?.name||k):'全部公司'} · ${rows.length} 份判断</h2>
+     <div class="flex wrap">${k?btn('archive','全部档案','list','link'):''}${k&&s.stocks[k]?btn('refreshStudy:'+k,'复核新变化','agent','link'):''}</div></div>
+     <p>仅在此浏览器保存。导入会校验任务和来源日期，原文及结论仍须人工核实。${drCoverage(s)}。</p>
+     ${reasons.length?'<div class="hint amber mt">本次需复核　'+esc(reasons.join('　·　'))+'</div>':''}
+     <div role="status" class="dr-message">${esc(store.blocked?'浏览器存储不可用，请检查站点数据':text)}</div>
+     <details class="dr-inbox" ${!rows.length?'open':''}><summary>导入金融 Agent 结论</summary>
+     <p>粘贴任务对应的 JSON 回传。通过 API 或 MCP 直接取得的任务，请切换至原观察周导入。导入前请检查公司、日期与引用原文。</p>
+     <textarea class="field" rows="6" data-dr-json aria-label="研究结论 JSON" placeholder="粘贴 weekly.finding.v1 结果"></textarea>
+     <div class="flex wrap mt"><label class="btn">选择 JSON 文件<input hidden type="file" accept=".json,application/json" data-dr-file></label><button class="btn primary" data-dr-preview>预览并检查</button></div><div data-dr-result></div></details>
+     ${k?`<details class="dr-inbox"><summary>记录公告或产业变化</summary>
+     <p>记录已核实的新事实。发生在上次研究以后的变化，会出现在工作台待复核事项中。</p>
+     <form class="flex wrap"><input type="date" name="day" class="select" max="${s.day}" value="${s.day}" required><input class="field" name="note" placeholder="公告标题或产业变化，最多 240 字" maxlength="240" required><button class="btn">记录</button></form>
+     ${store.state.news.filter(n=>n.symbol===k&&n.day<=s.day).map(n=>`<p>${n.day}　${esc(n.note)}　<button class="link" data-dr-remove="${esc(n.id)}">移除</button></p>`).join('')}</details>`:''}
+     <div class="dr-list">${rows.map((r,i)=>{
+       const sub=r.task.subjects.find(q=>q.symbol===k)||r.task.subjects[0]
+       const v=r.result.findings.find(q=>q.symbol===sub.symbol)
+       return `<details ${i===0&&k?'open':''}><summary>${r.task.day}　${esc(sub.name)}　${tag(esc(v.priority),'blue')}　${esc(r.task.mode_label)}</summary>
+       <p>观察周 ${r.task.day} · 本机保存于 ${esc(new Date(r.when).toLocaleString())}</p>
+       ${drResult(r.result,r.task,store,s)}
+       <div class="flex wrap mt">${!k?btn('archive:'+sub.symbol,'历次比较','','link'):''}${s.stocks[sub.symbol]?btn('stk:'+sub.symbol,'看图','','link'):''}
+       <button class="link" data-dr-export="${i}">导出本次结论</button><button class="link amber" data-dr-delete="${i}">删除本次</button></div>
+       </details>`}).join('')||'<small>还没有研究记录。没有外部研究来源时，不会替你生成结论。</small>'}</div>
+     <div class="row wrap gap"><small>删掉最新版后恢复上一版。个人判断记录和长期自选独立保留。</small><button class="link" data-dr-clear>清空本机研究档案</button></div>`
+    const field=get('[data-dr-json]'),preview=get('[data-dr-result]'),notice=get('[role=status]')
+    function message(t){notice.textContent=t;notice.scrollIntoView({block:'nearest'})}
+    field.oninput=()=>{id++;preview.replaceChildren()}
+    get('[data-dr-file]').onchange=async e=>{
+      const file=e.target.files[0];e.target.value=''
+      const ticket=++id
+      preview.replaceChildren()
+      if(!file||file.size>300000){message('请选择小于 300 KB 的研究结果文件');return}
+      try{const content=await file.text();if(id===ticket&&field.isConnected)field.value=content}catch{message('文件读取失败')}
+    }
+    get('[data-dr-preview]').onclick=async()=>{
+      const ticket=++id
+      preview.replaceChildren()
+      try{
+        if(field.value.length>300000)throw Error('研究结果过大')
+        const input=JSON.parse(field.value)
+        let task=[...store.state.sent,...store.state.records.map(x=>x.task)].find(t=>t.task_id===input?.task_id)
+        if(!task&&input?.as_of===s.day&&input.schema==='weekly.finding.v1'&&/^[a-f0-9]{64}$/.test(input.task_id)&&
+            Object.hasOwn(drModes,input.mode)&&input.mode!=='auto'&&Array.isArray(input.findings)&&input.findings.length<=5){
+          const codes=input.findings.map(x=>x?.symbol)
+          const peers=codes.filter(c=>c!==input.symbol)
+          if(codes.includes(input.symbol)&&(!k||codes.includes(k))&&new Set(codes).size===codes.length&&
+              codes.every(c=>typeof c==='string'&&swingCode(c)&&s.stocks[c])&&(input.mode==='compare')===!!peers.length){
+            // Reconstruct from public identifiers only. Never transmit findings or notes.
+            task=await drRequest(ctx,s,input.symbol,input.mode,peers)
+          }
+        }
+        if(!task||task.day>s.day||k&&!task.symbols.includes(k))throw Error('找不到对应任务。请在同一观察周、同一标的和模式生成原任务后再导入。')
+        const result=drFinding(input,task)
+        if(!field.isConnected||ticket!==id)return
+        preview.innerHTML=`<div class="dr-preview"><h3>待确认 · ${task.day} · ${esc(task.mode_label)}</h3>${drResult(result,task,store,s)}<button class="btn primary" data-dr-save>确认保存到本机</button></div>`
+        notice.textContent='日期和格式通过，尚未验证来源内容。'
+        get('[data-dr-save]').onclick=()=>{
+          if(id!==ticket)return
+          try{store.save(task,result);changed();draw('已保存，新旧判断可逐项对照。')}catch(e){message(e.message)}
+        }
+      }catch(e){message(e instanceof SyntaxError?'无法解析 JSON，请保留完整回传对象。':e.message)}
+    }
+    if(k)get('form').onsubmit=e=>{
+      e.preventDefault()
+      const form=new FormData(e.target)
+      if(!drDate(form.get('day'))||form.get('day')>s.day)return message('请核对事件日期')
+      try{store.note(k,form.get('day'),form.get('note'));changed();draw('已记录，可在公告或产业变化中移除。')}catch(e){message(e.message)}
+    }
+    node.onclick=e=>{
+      const b=e.target.closest('button')
+      if(!b)return
+      const d=b.dataset
+      if(d.drExport!=null){drSaveFile(doc,'weekly-finding-'+rows[+d.drExport].task.day,rows[+d.drExport].result);return}
+      if(d.drDelete==null&&d.drRemove==null&&d.drClear==null)return
+      if(!b.hasAttribute('data-confirm')){b.setAttribute('data-confirm','');b.textContent='再次点击确认删除';return}
+      try{
+        if(d.drDelete!=null)store.forget(rows[+d.drDelete].id)
+        else if(d.drRemove!=null)store.remove(d.drRemove)
+        else store.clear()
+        changed();draw('已删除所选记录。')
+      }catch(e){message(e.message)}
+    }
+  }
+  draw()
+  return ()=>{id++;node.onclick=null}
+}
+
+// The simulation is a strategy audit. Daily diagnosis uses market facts only.
+function drMarketReview(node,info){
+  const rows=info.weeks.filter(r=>r.events.length>0).reverse()
+  node.innerHTML='<summary>逐周看入榜与限制</summary><div class="life-reasons">'+rows.map(r=>{
+    const reason=r.events.includes('eligible')?'趋势达标，另看资金条件':lifeBarrier(r,null)
+    const source=r.archived?(r.rank?'综合 #'+r.rank:'综合榜外')+' · '+(r.events.includes('short')?'优先十只':'未进优先十只'):'该周无排名归档'
+    return `<button data-a="lifeAt:${r.day}"><b>${r.day}　${reason}</b><small>${source}</small></button>`
+  }).join('')+'</div><small>按公开默认条件重建，不代表实际浏览或个人买卖。</small>'
+}
+function drLab(node,ctx,s,ui){
+  node.innerHTML=`<form class="flex wrap"><input class="field" name="code" placeholder="股票名称或代码" required><button class="btn primary">复核模拟组合</button></form>
+    <p class="sm mt">研究用途。按固定排序、初始 100 万元、两只或三只持仓复盘。名额占用只描述这条路径，与个人账户无关。</p><div data-sim-trace></div>`
+  let serial=0
+  node.querySelector('form').onsubmit=async e=>{
+    e.preventDefault()
+    const ticket=++serial,dest=node.querySelector('[data-sim-trace]')
+    const [symbol,...rest]=wdSymbolIndex(s.stocks).match(e.target.elements.code.value)
+    if(!symbol||rest.length){dest.textContent='请填写完整股票名称或代码';return}
+    dest.textContent='正在核对历史资格和账本…'
+    try{
+      const info=await lifeRead(s,symbol,ctx)
+      if(ticket!==serial||!node.isConnected)return
+      dest.innerHTML='<h3 class="gap">'+esc(s.stocks[symbol].name)+'</h3>'+lifeReasons()
+      const part=dest.querySelector('[data-life-trace]')
+      part.open=true;lifeTrace(part,ctx,s,symbol,info)
+    }catch{if(ticket===serial)dest.textContent='该日期的历史资料不完整'}
+  }
+}
+
+
+function drReview(store,s){
+  const {btn,tag}=weeklyUI
+  const symbols=new Set(store.state.records.filter(r=>r.task.day<=s.day).flatMap(r=>r.task.symbols))
+  const rows=[...symbols].map(k=>{
+    const {r,v,old}=drLookup(store,k,s.day)
+    return {k,r,v,old,reasons:drTriggers(store,r,s,k)}
+  }).sort((a,b)=>Number(!!b.reasons.length)-Number(!!a.reasons.length)||b.r.task.day.localeCompare(a.r.task.day))
+  return `<section class="panel pad"><div class="row wrap"><h2>我的判断有变化吗？</h2>${btn('archive','全部研究档案','book','link')}</div>
+    ${rows.slice(0,10).map(({k,r,v,old,reasons})=>`<div class="dr-notice"><b>${esc(s.stocks[k]?.name||k)}<small>　${r.task.day}</small></b>
+    ${tag(esc((old?old.priority+' → ':'')+v.priority),'blue')}<span>${esc(reasons.length?reasons.join('、'):drDiff(v,old))}<br>下次核对　${esc(v.next_check)}</span>
+    ${btn('archive:'+k,'查看依据','next','link')}</div>`).join('')||'<p class="sm gap">在个股页发起深研，导入结论后，这里会列出投资假设、反证和需要复核的变化。</p>'}
+    <small>${rows.length?'优先展示需复核的公司，最多十只。'+drCoverage(s):'可直接复核历史名单和个人成交。'}</small></section>
+    <section class="panel pad gap"><h2>实际交易中，哪一步影响了盈亏？</h2>
+    <p class="sm mt">导入个人成交流水可分开看首仓、追加和减仓贡献。按当时的市场和个股条件回看，有助于判断漏看或放弃的原因。</p>
+    <div class="flex wrap mt">${btn('wpLedger:1','复核我的成交','wallet','btn primary')+btn('lifeLookup','查筛选依据','search')+btn('wpLedger:0','回看往期名单','history')}</div></section>`
+}

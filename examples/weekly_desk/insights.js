@@ -17,9 +17,9 @@ function wdExportEvidence(s,k){
   return {...keep,version:x.version,revision:x.revision,day:x.day,price_basis:x.price_basis,
     thresholds:x.thresholds,weights:x.weights,breadth:x.breadth,role:'research_only',
     labels:Object.fromEntries(v.signals.map(id=>[id,x.labels[id]])),
-    support:[v.signals.includes('leader')?'价格持续领先':null,s.stocks[k].trend_rank?'进入原趋势榜':null].filter(Boolean),
-    counter:[s.stocks[k].close<s.stocks[k].m10?'十周线失守':null,...v.signals.filter(t=>['failure','dowrisk','blade','lowerhigh','stall','climax','high'].includes(t)).map(t=>x.labels[t])].filter(Boolean),
-    review_next:'核实支撑、压力与量价，检查行业地位和业绩的支持、反证及披露时间。'}
+    support:v.support??[v.signals.includes('leader')?'价格持续领先':null,s.stocks[k].trend_rank?'进入原趋势榜':null].filter(Boolean),
+    counter:v.counter??[s.stocks[k].close<s.stocks[k].m10?'十周线失守':null,...v.signals.filter(t=>['failure','dowrisk','blade','lowerhigh','stall','climax','high'].includes(t)).map(t=>x.labels[t])].filter(Boolean),
+    review_next:v.review_next??'核实支撑、压力与量价，检查行业地位和业绩的支持、反证及披露时间。'}
 }
 function wdExposure(plan,rules){
   if(!plan?.exposure)return ''

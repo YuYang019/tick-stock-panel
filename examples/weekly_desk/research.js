@@ -791,6 +791,7 @@ function weeklyScreens(ui, s) {
         .join('') +
       '</section></div>' +
       '<section class="panel dx-side">' +
+      (ui.library&&s.insights?drCard(ui,s,k):'')+
       (ui.rounds&&s.insights?'<section data-life class="life-box"></section>':'')+
       wdDiagnosis(ui,s,k)+'<div class="dx-side-body"><div data-dx-note></div>'+
       (s.insights?'<details class="dx-evidence"><summary>查看评分、月线和量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>':'')+

@@ -57,7 +57,7 @@ function wdWaveContext(ui,s,k){
 }
 
 function wdFollowKeys(ui,s){
-  return [...new Set([...ui.watches,...(ui.observed||[]),...(ui.judgments||[]),...(ui.activeRounds?.keys()||[])])].filter(k=>s.stocks[k])
+  return [...new Set([...ui.watches,...(ui.observed||[]),...(ui.judgments||[]),...(ui.canFollow&&ui.library?ui.library.state.records.filter(r=>r.task.day<=s.day).flatMap(r=>r.task.symbols):[]),...(ui.activeRounds?.keys()||[])])].filter(k=>s.stocks[k])
 }
 function wdNextLevel(s,k){
   const q=s.stocks[k],h=s.insights?.rows[k]?.h4,{num}=weeklyUI
@@ -87,7 +87,7 @@ function wdWatchGrid(ui,s){
   <div class="wb-row wb-head">${['股票 / 行业','近 26 周','周收 / 周涨跌','研究分 / 强度','13 周 / 周量比','周线 / 日线','跟踪来源','下一观察位','操作'].map(n=>'<span>'+n+'</span>').join('')}</div>
   ${rows.slice(pg*20,pg*20+20).map(k=>{
     const q=s.stocks[k],ev=s.insights?.rows[k],d=wdTracking(ui.tape,s,k),w=wdWaveContext(ui,s,k)
-    const origins=[ui.watches.has(k)&&'星标',ui.observed.has(k)&&'长期',ui.judgments?.has(k)&&'判断',w.old&&'旧仓'].filter(Boolean)
+    const origins=[ui.watches.has(k)&&'星标',ui.observed.has(k)&&'长期',ui.judgments?.has(k)&&'判断',ui.canFollow&&ui.library?.history(k,s.day).length>0&&'研究',w.old&&'旧仓'].filter(Boolean)
     return `<article class="wb-row" role="button" tabindex="0" data-a="stk:${k}">
     <span><b>${esc(q.name||k)}</b><small class="clip" title="${esc(q.l3_name||q.l1_name)}">${k.slice(0,6)} · ${esc(q.l3_name||q.l1_name||"—")}</small></span>
     <span class="plot mini" data-bars="26" data-mode="mini" data-plot="${k}"></span>
@@ -97,7 +97,7 @@ function wdWatchGrid(ui,s){
     <span>${esc(ev?.weekly.stage||'资料待补')}<small>${d?esc(d.day.slice(5)+' '+(d.stale?'待更新':d.state))+' '+ret(d.change):esc(ev?.daily.stage||'—')}</small></span>
     <span>${tag(origins.join(' · '),'blue')}<small>${w.old?esc(w.old.state)+' · 第 '+w.old.age+' 周':w.label||esc(s.insights?.labels?.[ev?.signals?.[0]]||'—')}</small></span>
     <span>${wdNextLevel(s,k)}<small>距十周线 ${ret(ratio(q.close,q.m10))}</small><small>二十周线 ${num(ev?.ma20)}　${ret(ratio(q.close,ev?.ma20))}</small></span>
-    <span class="flex wrap">${btn('edit:'+k,'记判断','','link')+btn('watch:'+k,ui.watches.has(k)?'取消星标':'星标','','link')}</span></article>`
+    <span class="flex wrap">${(ui.library?btn('archive:'+k,'研究','','link'):'')+btn('edit:'+k,'记判断','','link')+btn('watch:'+k,ui.watches.has(k)?'取消星标':'星标','','link')}</span></article>`
   }).join('')||'<div class="empty">暂无符合条件的关注。搜索股票后可点星标或加入长期观察。</div>'}
   <div class="row wrap pad"><small>点行看图，左右键切股。取消星标保留长期观察及判断。</small>
   <div class="flex">${pg?btn('followPg:'+(pg-1),'上一页'):''}${pg+1} / ${Math.max(1,Math.ceil(rows.length/20))}${(pg+1)*20<rows.length?btn('followPg:'+(pg+1),'下一页'):''}${link('short:picks','寻找机会')}</div></div>

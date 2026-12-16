@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Literal
 
 import httpx
 from mcp.server.mcpserver import MCPServer
@@ -187,6 +188,19 @@ if _has("read:executions"):
 # ── read:market 行情 ──────────────────────────────────
 
 if _has("read:market"):
+
+    @mcp.tool()
+    def get_financial_history(
+        symbol: str,
+        disclosed_before: str,
+        table: Literal["metrics", "income", "balance_sheet", "cash_flow", "shares"] = "metrics",
+        start: str | None = None,
+        end: str | None = None,
+        cursor: str | None = None,
+        limit: int = 20,
+    ) -> str:
+        """已披露财报。disclosed_before 必填 YYYY-MM-DD，严格早于该日。start/end 按报告期。检查 coverage、单位、缺失与修订；只作线索，原版数字需核对公告。"""
+        return _core("financial/history", locals())
 
     @mcp.tool()
     def search_instrument(query: str, limit: int = 8) -> str:

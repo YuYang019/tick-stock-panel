@@ -268,7 +268,7 @@ def replay(history, *, recent=None):
         else:
             why = "本周顺位在三只之后"
         if s in focus:
-            focus_reason = "本周新发现"
+            focus_reason = "本周入选独立八只"
         elif not trend:
             focus_reason = why
         elif i - last8.get(s, -5) <= 4:

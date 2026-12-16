@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.12.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.13.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.13.0 金融 Agent 研究与个人复盘
+
+导入 `weekly-desk-v5.13.0.zip` 后重启宿主。见[页面设计、证据和使用边界](../../docs/research/weekly-desk-513.md)及[金融 Agent 接入](../../docs/research/weekly-agent.md)。研究任务和比较使用公开快照，研究档案仅在本机浏览器保存。MCP 工具需同步更新。升级不改变正式交易规则。研究中心仍可查模拟名额和减仓对照。
 
 ## 5.12.0 双均线、信号时间线与资金路径
 

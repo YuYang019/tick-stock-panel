@@ -137,6 +137,15 @@ async def verify_mcp():
     }
     assert not ({"write_ext_rows", "run_backtest"} & tools.keys())
     assert not any("weekly" in name for name in tools)
+    assert "get_financial_history" in tools
+    result = await server.mcp.call_tool(
+        "get_financial_history", dict(symbol="301377.SZ", disclosed_before="2026-04-10")
+    )
+    assert not result.is_error
+    payload = json.loads(result.content[0].text)
+    assert payload["path"] == "/api/core/v1/financial/history"
+    assert payload["params"]["disclosed_before"] == "2026-04-10"
+    print("get_financial_history GET OK")
     calls = {
         "get_kline": ({"symbol": "603236.SH", "days": 60}, DAILY),
         "get_market_overview": ({}, OVERVIEW),
@@ -195,6 +204,9 @@ async def verify_mcp():
                     args["include_evidence"] = True
                 if endpoint == "profile":
                     args["include_lifecycle"] = True
+                    args["include_research"] = True
+                    args["mode"] = "compare"
+                    args["compare"] = "600519.SH"
                 result = await server.mcp.call_tool(name, args)
                 assert not result.is_error
                 data = json.loads(result.content[0].text)

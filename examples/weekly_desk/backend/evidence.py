@@ -305,6 +305,8 @@ def compute(view, weeks, settings, keys):
             known = np.isfinite(c[i] + c[i - 1])
             comparable += known
             defensive += known & (c[i] > c[i - 1] * (1 + ret))
+    from .research_task import drivers, scenario
+
     facts = scores.sectors(view.stocks)
     quality = view.snap["quality_v1"]["rows"]
     weights = scores.WEIGHTS | settings.weights
@@ -355,6 +357,8 @@ def compute(view, weeks, settings, keys):
             complete=bool(np.isfinite(bars[-26:, j, 3]).all()),
         )
         x["scores"] = scores.calculate(s, q, x, weights)
+        x.update(drivers(s, x))
+        x["research_mode"] = scenario(s, x, False, s.get("trend"))
     return dict(
         version=VERSION,
         source_id=view.source,
@@ -401,33 +405,5 @@ def public(view, symbol):
     row = obj["rows"][symbol]
     return {
         **{k: v for k, v in obj.items() if k != "rows"},
-        "support": [
-            LABELS[t]
-            for t in row["signals"]
-            if t in {"leader", "breakout", "retest", "up", "recover", "retry"}
-        ],
-        "counter": [
-            LABELS[t]
-            for t in row["signals"]
-            if t
-            in {
-                "down",
-                "failure",
-                "dowrisk",
-                "lowerhigh",
-                "blade",
-                "climax",
-                "high",
-                "stall",
-            }
-        ]
-        + (
-            ["十周线失守"]
-            if (view.stocks[symbol]["close"] or 0) < (view.stocks[symbol]["m10"] or 0)
-            and view.stocks[symbol]["close"]
-            else []
-        ),
         **row,
-        "role": "research_only",
-        "review_next": "核对分歧上下沿、周线支撑、行业扩散及基本面反证。",
     }

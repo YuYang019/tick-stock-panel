@@ -1,5 +1,6 @@
 """Dated market facts for the desk and public profile. No personal inputs."""
 
+from datetime import date
 from functools import lru_cache
 import math
 from pathlib import Path
@@ -278,7 +279,8 @@ def holding_path(report, symbol, days, slots):
     if not account:
         return []
     equity = {a["day"]: a for a in account["curve"]}
-    selected = set(days)
+    if not days:
+        return []
     events = [
         r for r in account["events"] if r["symbol"] == symbol and r["day"] <= days[-1]
     ]
@@ -290,13 +292,21 @@ def holding_path(report, symbol, days, slots):
                 for d in days
                 if trade["buy"] <= d and (not trade["exit"] or d < trade["exit"])
             )
-    orders = {r["day"]: r for r in events if r["day"] in selected}
+    # A Monday fill belongs to that completed week, never to the previous signal.
+    weekly = {}
+    for event in events:
+        week = date.fromisoformat(event["day"]).isocalendar()[:2]
+        weekly.setdefault(week, []).append(event)
     result = []
     for day in days:
         if day not in equity:
             continue
         point = equity[day]
-        order = orders.get(day)
+        seen = [
+            event
+            for event in weekly.get(date.fromisoformat(day).isocalendar()[:2], [])
+            if event["day"] <= day
+        ]
         reason = (
             "owned"
             if day in occupied
@@ -308,9 +318,13 @@ def holding_path(report, symbol, days, slots):
             if point["cash"] <= 0
             else "queue"
         )
-        if order:
-            reason = order["status"] + "_" + order["action"]
-        result.append(dict(day=day, count=point["count"], slots=slots, reason=reason))
+        item = dict(day=day, count=point["count"], slots=slots, reason=reason)
+        if seen:
+            item["orders"] = [
+                dict(day=r["day"], status=r["status"], action=r["action"])
+                for r in seen
+            ]
+        result.append(item)
     return result
 
 

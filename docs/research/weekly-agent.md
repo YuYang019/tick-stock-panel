@@ -6,6 +6,36 @@
 
 5.5 的「本周复盘」只调整前端展示。首页默认最多五个观察样本，可能因本页已核对的持仓去重。Agent 查全量仍用原来的路线和分页，无法由公开接口推断账户。分享单只时在复盘页点开个股 →「交给金融 Agent」→「下载研究文件」。不会自动对外发送，文件不含个人持仓和星标顺序。
 
+## 5.13 研究任务和结论回传
+
+在单股详情选“发起深研”或“对比持仓”，预览后手动复制提示词或下载 JSON。选中的公司会出现在文件中。不会注明哪只是实际持仓，也不分享成交、数量、资产、私人笔记或研究档案。完整文件沿用原来的 `candidates` 和可用的单股 `lifecycle`，附带页面研究阈值与评分权重。标准任务 `research_task` 使用公开默认参数。需要比较的公司必须明确选择。
+
+### 公开读取
+
+`read:weekly` 的 `GET /api/extensions/research.weekly-desk/v1/profile` 增加可选的 `include_research=true`，默认关闭。外部 MCP 和内网页面走同一任务生成器。以下两种方式分别获取单股和比较任务。
+
+```text
+GET /api/extensions/research.weekly-desk/v1/profile?symbol=301377.SZ&as_of=2026-04-10&include_research=true&include_history=false&mode=profit
+get_stock_weekly_profile(symbol="301377.SZ", as_of="2026-04-10", include_research=true, include_history=false, mode="compare", compare="300476.SZ,002738.SZ")
+```
+
+- `mode` 支持 auto、discover、entry、conviction、risk、profit、reentry、compare、update。仅 compare 接受 1 至 4 个其他完整代码，以英文逗号分隔，禁止重复。页面根据本机情况可能选择不同目的。核对同一目的、截止周、主标的、公司范围和数据版本后再比较 `task_id`。
+- `weekly.research.v1` 的 `subjects` 按主公司在前、对照代码排序。先读 `support`、`counter`、`restrictions` 和 `questions`，再按照 `instructions` 查原始资料。趋势榜、独立八只和原优先十只是不同名单。周线收盘时的日线阶段不含后续盘后提醒。
+- 可另用 `read:market` 下的 `get_financial_history(symbol="301377.SZ", disclosed_before="2026-04-10", table="income")` 查询本机已披露财报。对应 `GET /api/core/v1/financial/history`，MCP 强制传入截止日期。按披露日期严格早于该日过滤，start 和 end 指报告期。table 支持 metrics、income、balance_sheet、cash_flow、shares。检查单位、缺失、修订和来源，不能据本机修订数据推定当时原始值。没有这项权限仍能生成研究任务。
+
+### 让回答回到工作台
+
+将 `response_template` 填为一个 `weekly.finding.v1` 对象，不要带 Markdown 围栏。保留 `task_id`、`symbol`、`mode`、`as_of`，填写 `conclusion`。每家公司在 `findings` 中恰好一次。以实际研究内容替换占位文字。
+
+| 字段 | 填写要求 |
+| --- | --- |
+| symbol、priority | 完整代码。优先级为重点研究、继续跟踪、暂缓或待核实 |
+| thesis、fact、counter、invalidate、next_check | 投资假设、已核实事实、最强反证、失效条件、下次检查。每项最多 700 字 |
+| sources、missing | 每家公司最多 15 个出处，每项填 title、url 和带时区的 published_at。不得晚于任务周收盘。来源为空只能待核实，并说明缺什么 |
+| review_on、price_above、price_below | 后续日期 YYYY-MM-DD、前复权周收上限及下限，可填 null。价格须为正数，上限高于下限 |
+
+用户在个股“导入结论”或“我的投资 → 研究档案”粘贴 JSON 或选文件，先预览再保存。外部 MCP 无写入接口。若任务由外部直接创建，切回原观察周再导入。仅用公开标识重建任务，数据版本变化导致编号不匹配时，重新生成并核对回答。校验只检查格式、对象和截止时点，原文真实性与推断仍需人工确认。详见[产品设计与复核条件](weekly-desk-513.md)。
+
 ## 5.6 的可选证据
 
 5.12 在 `GET /v1/profile` 和 MCP `get_stock_weekly_profile` 支持可选 `include_lifecycle=true`。例如 `get_stock_weekly_profile(symbol="301377.SZ", as_of="2026-04-10", include_history=false, include_lifecycle=true)`。返回 `lifecycle`，最近最多 52 个完整市场周，独立于 risk 的 weeks 参数。检查 day、source_id、archive_weeks、price_basis 后再读 weeks。每周含收盘、十周与二十周均线、相对强度、量比、涨幅、市场、公开综合榜名次和事件。archived=false 时名次未知。alert、trend、eligible、top100、short、lost10、lost20、recover、breakout、excess、reset 分别表示启动、趋势、市场及个股达标、综合前百、原优先十只、失守十周、失守二十周、收复十周、过四周高、涨幅超限和整理再突破。eligible 不包含个人资金许可，重建的入选不表示用户实际看过。不能从公开时间线推断私人成交或持仓。内部 /review-path 不对外开放。参见[复核说明](weekly-desk-512.md)。
@@ -25,7 +55,7 @@ uv run --project mcp-server --frozen python mcp-server/weekly_smoke.py --evidenc
 
 ## 首次接入
 
-1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.12.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
+1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.13.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
 2. 同步全市场前复权和未复权行情、指数与 P0 历史成分、上市和风险警示、市值及交易日历。先在页面确认所选周可用。启动预警需要至少 53 个完整交易周，历史复核还取决于更早的可用数据。概念依赖东财 `dc_index` 与 `dc_member` 同日快照。
 3. 进入「设置 → 开放接口」，为每个 Agent 独立新建 Token。仅研究时只勾选「周线观察台（只读）」。需要仓位计算时增加「周线仓位试算」。保存在客户端密钥管理中，避免粘贴到提示词、仓库和日志。Token 通道默认只接受本机和内网，远端可使用 SSH 隧道。
 4. 采用 [MCP stdio 配置](../../mcp-server/README.md)，启动命令为 `uv --directory /绝对路径/mcp-server run --frozen tsp-mcp-server`。设置 `TSP_BASE` 为后端地址，注入 `TSP_TOKEN`，并设置 `TSP_SCOPES=read:weekly` 或 `TSP_SCOPES=read:weekly,read:advice`。修改后重启 MCP 客户端。变量只控制展示，权限由网关裁决。建议客户端超时至少 200 秒，初次计算可能较慢。

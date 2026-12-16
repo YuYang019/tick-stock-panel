@@ -13,6 +13,7 @@
 | 排序、交易规则 | [分类与顺序](../../examples/weekly_desk/priority.js)、[分值](../../examples/weekly_desk/backend/scores.py)、[规则](../../examples/weekly_desk/rules.js)、[试算](../../examples/weekly_desk/backend/advice.py) | 研究分按全池排序，个人偏好仅作用于目标展示。参考股数遵守资金约束，参数可选范围检查前后端契约 |
 | 优先研究 | [默认队列](../../examples/weekly_desk/backend/priority_snapshot.py)、[跟踪视图](../../examples/weekly_desk/shortlist.js) | 冻结周截面、四周去重，个人偏好仅过滤首页 |
 | 组合风险 | [分项](../../examples/weekly_desk/backend/portfolio_risk.py)、[判断](../../examples/weekly_desk/backend/review_decision.py)、[账户页](../../examples/weekly_desk/portfolio.js) | 缺资金只限制依赖资金的结果。当前仓不写入公共名单或模拟 |
+| 金融 Agent 深研 | [公开任务](../../examples/weekly_desk/backend/research_task.py)、[预览和本机档案](../../examples/weekly_desk/deep_research.js)、[同周证据](../../examples/weekly_desk/backend/evidence.py) | 默认公开参数。带回结论时检查任务、公司与时间。档案不进入正式规则和个人交易 |
 | 策略验证 | [运行与发布](../../examples/weekly_desk/backend/validation.py)、[模拟引擎](../../examples/weekly_desk/backend/validation_engine.py)、[对照页](../../examples/weekly_desk/validation.js) | 三组两种名额分开核账，前瞻仅新收盘数据；同一持有期减半至多一次 |
 | 偏好、隐私、导出 | [宿主偏好](../../frontend/src/lib/uiPrefs.ts)、[首页偏好](../../examples/weekly_desk/recap.js)、[公开研究](../../examples/weekly_desk/hub.js) | 区分持久化设置、当前会话和真实批次。公开研究文件不能混入私人数据和星标顺序 |
 | 路由与历史 | [观察台](../../examples/weekly_desk/desk.js)、[往期](../../examples/weekly_desk/review.js)、[逐日回放](../../examples/weekly_desk/insights.js) | 同一研究任务原地筛选，详情返回原行。切周或更换来源后旧请求不能重写新视图 |

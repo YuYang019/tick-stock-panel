@@ -71,8 +71,13 @@ def register_weekly(mcp, has, call):
             include_evidence: bool | None = None,
             include_context: bool | None = None,
             include_lifecycle: bool | None = None,
+            include_research: bool | None = None,
+            mode: Literal[
+                "auto", "discover", "entry", "conviction", "risk", "profit", "reentry", "compare", "update"
+            ] | None = None,
+            compare: str | None = None,
         ) -> str:
-            """个股周线研究包。include_lifecycle 在 5.12 及以上版本返回公开的近 52 周启动、趋势、双均线、归档名次和覆盖状态，不含私人记录。使用 001309.SZ 格式。读取 1 至 104 周量价、概念、趋势排名、轮动、风险和可选的近期历史信号。include_evidence 在 5.6 及以上版本附日周阶段、评分、反证和确认日。include_context 附当周趋势池内的观察依据。"""
+            """个股周线研究包。5.13 起用 include_research=true 生成含反证和回传格式的研究任务。默认自动选题；比较请用 mode=compare、compare 传 1–4 个逗号分隔的其他股票代码，仅传获准分享的标的。include_lifecycle 在 5.12 及以上版本返回公开的近 52 周启动、趋势、双均线、归档名次和覆盖状态，不含私人记录。使用 001309.SZ 格式。读取 1 至 104 周量价、概念、趋势排名、轮动、风险和可选的近期历史信号。include_evidence 在 5.6 及以上版本附日周阶段、评分、反证和确认日。include_context 附当周趋势池内的观察依据。"""
             return read("profile", locals())
 
         @mcp.tool()

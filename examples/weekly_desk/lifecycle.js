@@ -96,7 +96,7 @@ function lifeMount(node,ctx,s,k,update,ui){
       const trades=fills.slice(-6).map(r=>({date:r.day,label:r.side,above:r.side==='卖出'}))
       node.innerHTML=lifeSummary(x)+(fills.length?'<p class="sm mt">本次导入的个人成交 · '+trades.map(r=>esc(r.date+' '+r.label)).join('，')+'</p>':'')+lifeReasons()
       const pending=node.querySelector('[data-life-trace]')
-      pending.ontoggle=()=>{if(pending.open&&!pending.dataset.ready)lifeTrace(pending,ctx,s,k,x)}
+      drMarketReview(pending,x)
       if(ui.inspectGap){ui.inspectGap=false;pending.open=true}
       update([...lifeMarkers(x.weeks,x.day),...trades])
     }).catch(()=>{
@@ -180,8 +180,8 @@ function lifeCompare(report){
 }
 
 function lifeReasons(){
-  return `<details class="life-trace mt" data-life-trace><summary>为什么没选上？逐周查原因</summary>
-    <div class="row wrap mt"><small>原规则模拟 · 不代入个人账户</small><select aria-label="复核模拟名额" class="select"><option value="2">两只持仓</option><option value="3">三只持仓</option></select></div>
+  return `<details class="life-trace mt" data-life-trace><summary>查看逐周模拟路径</summary>
+    <div class="row wrap mt"><small>核对模拟组合当周为何选入或错过</small><select aria-label="复核模拟名额" class="select"><option value="2">两只持仓</option><option value="3">三只持仓</option></select></div>
     <div data-reasons></div></details>`
 }
 
@@ -214,11 +214,17 @@ function lifeTrace(node,ctx,s,k,info){
     }catch{/* Missing historical account paths never imply a personal decision. */}
     if(id!==ticket||!node.isConnected)return
     const lookup=new Map(rows.map(r=>[r.day,r]))
-    const choices=info.weeks.filter(r=>r.events.some(t=>['alert','trend','lost10','recover','short','top100'].includes(t))).reverse()
+    const choices=info.weeks.filter(r=>lookup.get(r.day)?.orders?.length||r.events.some(t=>['alert','trend','lost10','recover','short','top100'].includes(t))).reverse()
     out.innerHTML='<div class="life-reasons">'+(choices.map(r=>{
       const sim=lookup.get(r.day)
       const title=r.archived?(r.rank?'综合 #'+r.rank:'综合榜外')+' · '+(r.events.includes('short')?'入选优先十只':'未进十只'):'榜单归档缺失'
-      return `<button data-a="lifeAt:${r.day}"><b>${r.day}　${lifeBarrier(r,sim)}</b><small>${title}　${sim?sim.count+' / '+slots+' 只':'无同日账本'}</small></button>`
+      const orders=(sim?.orders||[]).map(e=>{
+        const action={buy:'买入',exit:'退出',half:'减半',review:'复核'}[e.action]||'委托'
+        const status={pending:'待执行',filled:'成交',rejected:'未成交',deferred:'受限',watch:'观察'}[e.status]||'待核对'
+        return esc(e.day)+' '+action+status
+      })
+      const reason=r.events.includes('eligible')&&!sim?'个股达标，暂无模拟记录':lifeBarrier(r,sim)
+      return `<div class="life-record"><b>${r.day}　${reason}</b><small>${title}　${sim?sim.count+' / '+slots+' 只':'无同日账本'}</small>${orders.length?'<small>本周流水　'+orders.join(' · ')+'</small>':''}</div>`
     }).join('')||'<small>本窗口无匹配记录。</small>')+'</div><small>历史重建，个人当时是否看到、拒绝或成交均不能从模拟推断。</small>'
   }
   select.onchange=refresh
@@ -233,7 +239,7 @@ const wdLifeCss=`
 .life-box h3{font-size:14px}
 .life-box small{font-weight:400}
 .life-events{display:grid;gap:3px;margin:8px 0}
-.life-events button,.life-reasons button{background:var(--canvas);border-radius:4px;padding:6px 9px;text-align:left;display:grid;align-items:center;gap:5px;font-size:12px}
+.life-events button,.life-reasons button,.life-record{background:var(--canvas);border-radius:4px;padding:6px 9px;text-align:left;display:grid;align-items:center;gap:5px;font-size:12px}
 .life-events button{grid-template-columns:auto 1fr auto}
 .life-events span{font-family:var(--mono);color:var(--mut);font-size:11px;margin-right:8px}
 .life-events b,.life-reasons b,.life-trace summary,.life-paths summary{color:var(--blue);font-weight:500}

@@ -12,10 +12,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 import polars as pl
 
-from . import attribution, daily_watch, evidence, scores
+from . import attribution, daily_watch, evidence, scores, research_task
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.12.0"
+VERSION = "5.13.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -365,6 +365,19 @@ def register(parent, context):
             **{k: value for k, value in waves.projection(v).items() if k != "trace"}
         )
 
+    @internal.get("/research-task", include_in_schema=False)
+    def study(
+        symbol: advice.Symbol,
+        mode: research_task.Mode = "auto",
+        compare: str = Query("", max_length=48),
+        v: View = Depends(view),
+    ):
+        return v.reply(research_task=research_task.build(v, symbol, mode, compare))
+
+    @internal.get("/research-calendar", include_in_schema=False)
+    def catalysts(v: View = Depends(view)):
+        return v.reply(**research_task.calendar(v.root, v.day))
+
     @internal.get("/review-path", include_in_schema=False)
     def path_review(
         symbol: advice.Symbol,
@@ -596,6 +609,9 @@ def register(parent, context):
         include_evidence: bool = False,
         include_context: bool = False,
         include_lifecycle: bool = False,
+        include_research: bool = False,
+        mode: research_task.Mode = "auto",
+        compare: str = Query("", max_length=48),
         v: View = Depends(view),
     ):
         """单股研究包，可查询本周未入选标的。"""
@@ -621,6 +637,11 @@ def register(parent, context):
         return v.reply(
             stock=stock,
             lead=v.leads.get(symbol),
+            **(
+                {"research_task": research_task.build(v, symbol, mode, compare)}
+                if include_research
+                else {}
+            ),
             sector=sector,
             history=past,
             risk=v.risk(symbol, weeks, bars=True),

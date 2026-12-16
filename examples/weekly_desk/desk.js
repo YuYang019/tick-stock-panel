@@ -1,5 +1,5 @@
 // One workspace per host mount. Public data and private records have separate
-// lifetimes. The only account reads live inside the active holdings panel.
+// lifetimes. Only explicit comparison may request registered symbols here.
 function mountDesk(el,ctx){
   const {ic,btn,link,tag,kv,nav,idIcons,tabs,marketNames}=weeklyUI
   const doc=el.ownerDocument,box=doc.createElement('div')
@@ -16,6 +16,8 @@ function mountDesk(el,ctx){
     preferences:wdReadPreferences(),rules:wdLoadRules(),industry:'',keyword:'',filter:'all',ord:'rank',page:0,watches:new Set(),dynamic:false,
     category:'first',size:typeof wdRankSize==='function'?wdRankSize():10,plans:[],planNote:'',preset:'',allow:null,canPreview:!!ctx.ui?.openStockPreview}
   const workbench=typeof wdWatchState==='function'
+  if(typeof drStore==='function')ui.library=drStore(doc.defaultView)
+  let researchDirty=false
   if(workbench)ui.rounds=wdWatchState()
   function saveRounds(next){
     try{win.localStorage.setItem(wdWatchKey,JSON.stringify(next))}catch{return false}
@@ -31,7 +33,7 @@ function mountDesk(el,ctx){
   target.slot='native-chart'
   target.style.height='640px'
   box.append(target)
-  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}</style><div class="wd5">
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}</style><div class="wd5">
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
@@ -171,6 +173,10 @@ function mountDesk(el,ctx){
     const keys=single?[single]:ui.stock?[ui.stock]:e?data.sec[ui.sec].stocks:weeklyScreens(ui,data).listed()
     if(!keys.length)return toast('当前没有可导出的候选')
     if(!single&&!ui.stock&&ui.mode===7&&(ui.category==='stars'||ui.shortView==='mine'||ui.waveFilter==='old'||ui.shortView==='picks'))return toast('请从单股详情导出公开证据，星标顺序仅供自己查看')
+    if(ui.library&&ui.stock&&data.insights){
+      releaseSheet=drCompose(drawer('金融 Agent · 深度研究',''),ctx,ui,data,ui.stock,false,toast,close)
+      return
+    }
     const task=deskPublicTask(data,keys,e)
     const title=single?data.stocks[single].name:ui.stock?data.stocks[ui.stock]?.name:e?.industry||(ui.mode===7?wdLabels[ui.category]:weeklyUI.routes[ui.mode])
     const dest=drawer('交给金融 Agent',`<div class="hint teal">只下载公开研究证据，不自动发送。</div>
@@ -212,7 +218,7 @@ function mountDesk(el,ctx){
     const latestWeek=currentWeek()
     body.innerHTML=`<div class="row wrap wh-tabs">
       ${tabs(['我的持仓','我的关注','判断记录'],ui.sub,'booktab',[null,workbench?wdFollowKeys(ui,data).length:ui.watches.size,journal.size()])}
-      ${latestWeek?'':tag('历史回看','blue')}${btn('rules','交易规则','filter','link')}</div>
+      ${ui.library?btn('archive','研究档案','book','link'):''}${latestWeek?'':tag('历史回看','blue')}${btn('rules','交易规则','filter','link')}</div>
       <div id="personal"></div>
       ${workbench&&latestWeek&&!ui.sub&&wdFollowKeys(ui,data).length?'<div class="gap" id="wb-below">'+wdWatchGrid(ui,data)+'</div>':''}`
     const dest=$('#personal')
@@ -349,14 +355,16 @@ function mountDesk(el,ctx){
       let dest=body
       if(data?.insights){
         const overview=workbench&&!ui.historyList&&!ui.ledger&&!ui.validation&&!ui.trendSymbol&&!ui.dynamic
-        body.innerHTML='<div class="row wrap mb"><div class="flex wrap">'+(workbench?btn('reviewHome','决策复核','list',overview?'btn primary':'btn')+btn('lifeLookup','查错过原因','search','btn'):'')+btn('wpLedger:0','往期名单','history',overview||ui.ledger||ui.validation?'btn':'btn primary')+btn('wpValidation','策略验证','trend',ui.validation?'btn primary':'btn')+btn('wpLedger:1','交易归因','wallet',ui.ledger?'btn primary':'btn')+'</div>'+btn('wpReplay','主升回放','trend','link')+'</div><section id="wp-history" class="'+(ui.ledger?'panel pad':'')+'"></section>'
+        body.innerHTML='<div class="row wrap mb"><div class="flex wrap">'+(workbench?btn('reviewHome','决策复核','list',overview?'btn primary':'btn')+btn('lifeLookup','查筛选依据','search','btn'):'')+btn('wpLedger:0','往期名单','history',overview||ui.ledger||ui.validation?'btn':'btn primary')+btn('wpValidation','策略验证','trend',ui.validation?'btn primary':'btn')+btn('wpLedger:1','交易归因','wallet',ui.ledger?'btn primary':'btn')+'</div>'+btn('wpReplay','主升回放','trend','link')+'</div><section id="wp-history" class="'+(ui.ledger?'panel pad':'')+'"></section>'
         dest=$('#wp-history')
         if(overview){
-          releasePage=wdReviewSummary(dest,ctx,data,currentWeek()?null:snapshot.day)
+          if(ui.library)dest.innerHTML=drReview(ui.library,data)
+          else releasePage=wdReviewSummary(dest,ctx,data,currentWeek()?null:snapshot.day)
           box.scrollTop=y
           return
         }
         if(ui.validation){
+          if(ui.library)dest.insertAdjacentHTML('beforebegin','<div class="row wrap mb"><small>固定规则独立记账，用于检验策略。个人成交请看交易归因。</small><div class="flex wrap">'+btn('drCost','减仓得失对照','list','link')+btn('drLab','模拟名额与入选原因','search','link')+'</div></div>')
           ui.simulation ||= {kind:'historical',slots:2,group:'C',metric:'net'}
           releasePage=wdValidation(dest,ctx,ui.simulation,currentWeek()?null:snapshot.day,()=>{
             box.scrollTop=y
@@ -392,6 +400,10 @@ function mountDesk(el,ctx){
     }else{
       ui.savedEvent=!!data.sec[ui.sec]&&research.has(data.sec[ui.sec].event.id)
       body.innerHTML=ui.view===0?screens.home(recapAccount(),currentWeek()):screens.find()
+      if(ui.view===0&&ui.library&&currentWeek()){
+        const place=body.querySelector('.recap-pair')
+        place?.insertAdjacentHTML('afterend','<div data-dr-notices>'+drNotices(ui.library,data)+'</div>')
+      }
       miniCharts()
       if(ui.lastRead&&swingCode(ui.lastRead))body.querySelectorAll('[data-a="stk:'+ui.lastRead+'"]').forEach(row=>row.classList.add('wp-read'))
       if(ui.view===1&&ui.mode===3&&data.leadReady){
@@ -605,6 +617,25 @@ function mountDesk(el,ctx){
     let y=0
     const sectorY=$('.wp-sectors')?.scrollTop
     if(a==='longList')return showLong()
+    if(ui.library&&data){
+      if(a==='drCost'){
+        const node=drawer('研究中心 · 减仓得失对照','')
+        node.closest('.sheet').classList.add('dr-wide')
+        releaseSheet=wdReviewSummary(node,ctx,data,currentWeek()?null:snapshot.day)
+        return
+      }
+      if(a==='drLab'){drLab(drawer('研究中心 · 模拟入选复核',''),ctx,data,ui);return}
+      if(a==='archive'){
+        releaseSheet=drArchive(drawer('研究档案',''),ctx,ui,data,swingCode(v)?v:null,()=>{researchDirty=true})
+        return
+      }
+      if(a==='contrast'||a==='refreshStudy'){
+        const code=a==='contrast'?ui.stock:v
+        if(!data.stocks[code]||!data.insights)return toast('当前周缺少该公司研究数据')
+        releaseSheet=drCompose(drawer('金融 Agent · 深度研究',''),ctx,ui,data,code,a==='contrast',toast,close)
+        return
+      }
+    }
     if(a==='rounds'&&workbench&&currentWeek()){
       const node=drawer('自动跟踪与归档','')
       wdRoundPanel(node,ui,data,saveRounds)
@@ -612,7 +643,7 @@ function mountDesk(el,ctx){
     }
     if(a==='followPg'){ui.followPage=+v;return render(box.scrollTop)}
     if(a==='lifeLookup'){
-      const node=drawer('复核这只股票为什么没选上','<form data-life-find><label>股票名称或代码 <input class="select" name="code" required></label> <button class="btn primary">查看信号和名额</button></form><p class="sm mt" role="status">仅比较截止本周的公开证据和模拟账户。</p>')
+      const node=drawer('查这只股票的筛选依据','<form data-life-find><label>股票名称或代码 <input class="select" name="code" required></label> <button class="btn primary">看逐周依据</button></form><p class="sm mt" role="status">只看当时已知的信号、排名和条件。模拟账本在研究中心。</p>')
       const form=node.querySelector('form')
       form.onsubmit=e=>{
         e.preventDefault()
@@ -655,7 +686,7 @@ function mountDesk(el,ctx){
     else if(a==='latest')return load(latest())
     else if(a==='retry'&&data?.planReady&&ui.reportError)return fetchReport(generation)
     else if(a==='retry'||a==='refresh')return load(asOf)
-    else if(a==='close'){const dirty=!!$("#drawer [data-add]");close();if(dirty)render(box.scrollTop);return}
+    else if(a==='close'){const dirty=!!$('#drawer [data-add]')||researchDirty;researchDirty=false;close();if(dirty)render(box.scrollTop);return}
     else if(a==='guide')return guide()
     else if(a==='preview')return preview(v)
     else if(!data)return
@@ -880,7 +911,7 @@ function mountDesk(el,ctx){
     // recap rows, native charts, open forms or their scroll anchors.
     if(previous.shortlist)data.shortlist=previous.shortlist
     data.lifeRequests=previous.lifeRequests
-    data.waves=previous.waves;data.waveError=previous.waveError
+    data.waves=previous.waves;data.waveError=previous.waveError;data.drCalendar=previous.drCalendar
     ui.reportError=!data.leadReady
     if(ui.view===0&&!ui.stock&&!ui.replay&&data.priority){
       const captured=data
@@ -973,6 +1004,14 @@ function mountDesk(el,ctx){
       if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
         throw Error('行情已更新，请重新扫描')
       data=researchData()
+      if(ui.library&&currentWeek()&&data.priority){
+        request('research-calendar',asOf).then(r=>{
+          if(disposed||token!==generation||!data||r.meta?.day!==data.day||r.meta?.source_id!==data.source_id)return
+          data.drCalendar=r
+          const node=body.querySelector('[data-dr-notices]')
+          if(node)node.innerHTML=drNotices(ui.library,data)
+        }).catch(()=>{if(token===generation&&data)data.drCalendar={coverage:{reports:'missing'}}})
+      }
       if(workbench&&data.priority){
         request('waves',asOf).then(w=>{
           if(token!==generation||disposed||!data)return

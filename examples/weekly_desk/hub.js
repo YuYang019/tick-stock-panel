@@ -117,7 +117,8 @@ function deskPublicTask(data,keys,event){
   if(data.quality){
     task.quality=pickFacts(data.quality,'version day total watch_only')
     task.definitions+=' quality 为 26 周路径质量，保留原始名次。candle 上下影比例按周振幅，heavy 为日均量比至少 1.5。仅供研究。'
-    task.questions.push('放量上影后是否收复前高？下影所示支撑是否延续？请核对同行表现和反例。')
+    if(task.candidates.some(x=>x.quality?.candle?.heavy&&x.quality.candle.long_upper))task.questions.push('本周放量长上影后，哪些证据可以解释分歧？')
+    if(task.candidates.some(x=>x.quality?.candle?.long_lower))task.questions.push('下影线附近的支撑能否延续？')
   }
   if(task.candidates.some(r=>r.context)){
     task.context=pickFacts(data.context,'version revision watch_only')

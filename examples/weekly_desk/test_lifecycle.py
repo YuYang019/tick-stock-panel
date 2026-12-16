@@ -173,3 +173,22 @@ def test_historical_reason_does_not_expose_later_fill_or_personal_balance():
         dict(day=day, count=2, slots=2, reason="full")
     ]
     assert life.holding_path(None, "600001.SH", [day], 2) == []
+
+
+def test_monday_fill_is_visible_only_in_its_own_completed_week():
+    code = "600001.SH"
+    days = ["2025-07-04", "2025-07-11"]
+    account = dict(
+        group="A",
+        slots=2,
+        curve=[dict(day=d, count=i, cash=1000, paused=False) for i, d in enumerate(days)],
+        trades=[dict(symbol=code, buy="2025-07-07", exit=None)],
+        events=[
+            dict(day="2025-07-07", symbol=code, status="filled", action="buy", qty=100),
+            dict(day="2025-07-14", symbol=code, status="filled", action="exit"),
+        ],
+    )
+    first, last = life.holding_path({"accounts": [account]}, code, days, 2)
+    assert "orders" not in first
+    assert last["reason"] == "owned"
+    assert last["orders"] == [dict(day="2025-07-07", status="filled", action="buy")]
