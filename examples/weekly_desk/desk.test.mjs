@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 
-const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','book','holdings','relative','review','layout','quality','recap','priority','insights','ledger','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
+const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','book','holdings','relative','review','layout','quality','recap','priority','insights','ledger','diagnosis','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
   k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const harness=source+`
 let document

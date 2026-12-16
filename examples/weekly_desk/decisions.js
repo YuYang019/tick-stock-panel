@@ -223,7 +223,7 @@ export function createWeeklyJournal(){
           reason:why.value,invalidation:until.value,at:new Date().toISOString()},2)
       }catch(e){notice.textContent=e.message;return}
       journal.set(day,week)
-      saved()
+      saved(week.entries.at(-1))
     }
     releaseEditor=()=>{
       if(closed)return

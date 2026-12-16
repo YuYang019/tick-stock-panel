@@ -9,6 +9,7 @@ function mountDesk(el,ctx){
   const latest=()=>reviewFriday(cutoff())
   const series=deskSeries(ctx.api)
   const journal=createWeeklyJournal()
+  const longTerm=wdLongStore(ctx.api)
   const research=createResearch(ctx,getSnapshot)
   const holdingLocks=new Set(),session={}
   const ui={view:0,sub:0,mode:0,sec:0,source:[],stock:'',more:false,period:52,
@@ -26,9 +27,17 @@ function mountDesk(el,ctx){
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
+     <div class="dx-bar">
+       <form class="dx-search" role="search">
+         ${ic('search',15)}
+         <input id="dx-input" type="search" aria-label="股票名称或代码" role="combobox" aria-autocomplete="list" aria-controls="dx-options" aria-expanded="false" autocomplete="off" placeholder="股票名称或代码" maxlength="40" disabled>
+         <button type="submit" disabled>个股诊断</button>
+         <div id="dx-options" role="listbox" aria-label="股票匹配结果" hidden></div>
+       </form>
+       ${btn('longList','长期观察','book','btn dx-list')}
+     </div>
      <div class="tools">
       ${btn('rules','','filter','btn square recap-shortcut','交易规则')}
-      ${btn('lookup','','search','btn square recap-shortcut','查标的')}
       ${btn('booktab:1','','star','btn square recap-shortcut','星标清单')}
       ${btn('prev','','prev','btn square prev','上一周')}
       <label class="wk btn"><input id="week" type="date" aria-label="回看至"></label>
@@ -42,7 +51,11 @@ function mountDesk(el,ctx){
     <div id="drawer"></div><div id="toast" role="status"></div>
   </div>`
   const body=$('#body'),main=$('main'),input=$('#week')
+  const search=wdDiagnosisSearch($('.dx-search'),k=>diagnose(k))
   function controls(){
+    search.bind(ui.replay?undefined:data?.stocks)
+    $('.dx-list').disabled=!data||!currentWeek()||!!ui.replay
+    $('.dx-list').title=currentWeek()?'查看跟踪与批量导入':'历史周不读取当前观察名单'
     input.max=latest()
     input.value=snapshot?.day||asOf
     $('[data-a="latest"]').hidden=asOf>=input.max
@@ -79,11 +92,38 @@ function mountDesk(el,ctx){
     return $('#sheet-content')
   }
   function edit(symbol){
-    const dest=drawer('记录我的判断','')
-    releaseSheet=journal.edit(dest,{symbol,model:data.model,stock:data.stocks[symbol],close,saved(){
-      close();toast('已保存至判断记录，离开前请导出私人文件')
+    const dest=drawer('记录研究判断','')
+    const key='weekly-desk.thesis.v1.'+symbol
+    releaseSheet=journal.edit(dest,{symbol,model:data.model,stock:data.stocks[symbol],close,saved(entry){
+      let message='已加入本页判断记录，完整记录请在离开前导出'
+      if(dest.querySelector('[data-save-note]')?.checked){
+        try{
+          win.localStorage.setItem(key,JSON.stringify({day:data.day,reason:entry.reason,invalidation:entry.invalidation}))
+          message='已在本机保留最新依据和失效条件，完整记录仍需导出'
+        }catch{message='仅保存到本页，本机存储不可用，请导出判断记录'}
+      }
+      close();toast(message)
       updateCounts()
+      paintNote()
     }})
+    const footer=dest.querySelector('footer')
+    if(currentWeek()&&footer){
+      footer.insertAdjacentHTML('beforebegin','<label class="mt"><input type="checkbox" data-save-note> 在本浏览器保留该股最新依据和失效条件</label><small>仅自己使用的设备建议开启。与系统自选备注分开，保存会替换本机旧摘要。</small>')
+    }
+  }
+  function paintNote(){
+    const node=$('[data-dx-note]')
+    if(!node||!ui.stock||!currentWeek())return
+    const key='weekly-desk.thesis.v1.'+ui.stock
+    try{
+      const note=JSON.parse(win.localStorage.getItem(key))
+      if(!note||!swingValidDay(note.day)||note.day>data.day||typeof note.reason!=='string'||typeof note.invalidation!=='string')return
+      node.innerHTML='<details class="dx-note"><summary>我的判断 · '+note.day+'</summary><p>'+esc(note.reason)+'</p><p>改变判断的条件　'+esc(note.invalidation)+'</p><button class="link">清除本机摘要</button></details>'
+      node.querySelector('button').onclick=e=>{
+        if(!e.target.hasAttribute('data-confirm')){e.target.setAttribute('data-confirm','');e.target.textContent='确认清除本机摘要';return}
+        try{win.localStorage.removeItem(key);node.replaceChildren()}catch{toast('清除失败，请检查浏览器存储权限')}
+      }
+    }catch{/* No persistent summary on this device. */}
   }
   function guide(){
     drawer('周线观察台',`<div class="hint">先核对市场与持仓，再看行业和本周观察。所有提示只供复核，不会自动下单。</div>
@@ -97,6 +137,8 @@ function mountDesk(el,ctx){
      <p class="mt">启动预警只提示量价变化。点星标加入本页研究清单。在「我的持仓」登记后即可看盈亏和走势。点「算仓位」填写总资产即可看仓位，再填账户最高金额可算回撤和参考股数。系统先看已有持仓，再按星标顺序分配可用现金。可逐只切换趋势和周期反转的退出条件。</p>
      <p class="mt">每行右侧可修改或删除。多次买入时先展开登记，选中要改的那笔。确认删除会清除这一笔和它的关联提醒，不会卖出股票。</p>
      <p class="mt">模拟盘只读。切换到往期时不会使用当前持仓。</p>
+     <h3 class="gap">个股诊断与长期观察</h3>
+     <p class="mt">在顶部输入当周股票名称或代码，直接打开诊断。最新周可以加入系统自选「周线长期观察」，也可在长期观察中批量导入。移出仅取消分组。只有本页星标参与仓位试算。</p>
      <h3 class="gap">个股与日期</h3>
      <p class="mt">周五北京时间 16 点后确认本周。短周标注最后交易日。点个股查看当时证据，方向键切换，Esc 返回。完整行情会打开最新行情。星标仅在本页保留。</p>
      <h3 class="gap">数据与个人记录</h3>
@@ -233,6 +275,9 @@ function mountDesk(el,ctx){
     ui.heldKeys=currentWeek()?session.heldKeys:null
     ui.accountBlock=account?.blocked||(account?.held.length>=ui.rules.slots?'持仓名额已满':'')
     ui.tape=currentWeek()&&tape
+    ui.canFollow=!!currentWeek()
+    ui.observed=ui.canFollow?longTerm.members:new Set()
+    syncFollow()
     const screens=data&&weeklyScreens(ui,data)
     if(ui.replay&&data){
       body.innerHTML='<section class="panel pad"><div id="wp-replay">正在读取历史行情…</div><div class="chartwrap mt"><slot name="native-chart"></slot></div></section>'
@@ -240,6 +285,9 @@ function mountDesk(el,ctx){
     }else if(ui.stock&&data){
       body.innerHTML=screens.detail()
       releasePage=bigChart()
+      paintNote()
+      syncFollow()
+      if(ui.canFollow&&!longTerm.known)longTerm.refresh().then(syncFollow,()=>{})
     }else if(ui.view===3&&snapshot&&(data||weekError)){
       let dest=body
       if(data?.insights){
@@ -294,6 +342,67 @@ function mountDesk(el,ctx){
     ++planToken
     Object.assign(ui,{view,mode,sub,reviewState:null,replay:'',live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
       recap:'focus',showPicks:false,filter:mode===6?'intact':'all',qSector:false,group:0,wick:'',qWatch:false,clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
+  }
+  function syncFollow(){
+    if(disposed)return
+    const current=currentWeek()
+    ui.observed=current?longTerm.members:new Set()
+    const count=current&&!ui.replay&&longTerm.known?longTerm.members.size:null
+    $('.dx-list').innerHTML=ic('book')+'长期观察'+(count?'<span>'+count+'</span>':'')
+    const button=$('[data-follow]')
+    if(!button)return
+    const added=current&&longTerm.members.has(ui.stock)
+    button.setAttribute('aria-pressed',String(added))
+    button.disabled=longTerm.busy||!current
+    button.innerHTML=ic(added?'check':'plus')+(added?'已长期观察':'加入长期观察')
+    button.title=added?'移出该分组，保留系统自选':'同步到系统自选的周线长期观察分组'
+  }
+  async function changeLong(keys,remove){
+    if(!currentWeek()||!data||!remove&&keys.some(k=>!Object.hasOwn(data.stocks,k)))throw Error('请在最新周重新选择股票')
+    const work=longTerm.change(keys,remove)
+    syncFollow()
+    try{await work}finally{syncFollow()}
+  }
+  function showLong(scroll=0){
+    if(!data||!currentWeek()||ui.replay)return
+    search.hide()
+    const node=drawer('长期观察',''),ticket=generation
+    node.closest('.sheet').classList.add('dx-wide')
+    wdLongPanel(node,{s:data,ui,api:ctx.api,store:longTerm,search,scroll,
+      open:diagnose,change:changeLong,refresh:async()=>{
+        const [after]=await Promise.all([readTape(),longTerm.refresh()])
+        if(ticket!==generation||disposed||!currentWeek())return
+        if(after)tape=ui.tape=after
+        syncFollow()
+      }})
+  }
+  function diagnose(k,keys,scroll){
+    if(!data?.stocks[k])return
+    close()
+    search.hide()
+    if(!ui.stock&&!ui.replay){
+      ui.lastRead=k
+      const parent=remember()
+      if(keys)parent.longScroll=scroll
+      returnY=parent.y
+    }
+    const replace=!!ui.stock
+    ui.replay=''
+    ui.stock=k
+    ui.source=keys||[k]
+    ui.live=!!currentWeek()
+    ui.period=52
+    ui.origin=keys?'长期观察':nav[ui.view]
+    if(replace){
+      const record=pages.get(active)
+      if(record){
+        if(keys)record.page.longScroll=scroll
+        ui.origin=record.page.longScroll!=null?'长期观察':record.origin
+        Object.assign(record,{stock:k,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period})
+      }
+    }else pushDetail()
+    render()
+    main.focus({preventScroll:true})
   }
   function openStock(k,parent){
     if(!data?.stocks[k])return toast('当周没有该股票的可用资料')
@@ -362,6 +471,7 @@ function mountDesk(el,ctx){
     Object.assign(ui,page.state)
     render(page.y)
     if(page.group!=null)go('industryPeek:'+page.group)
+    if(page.longScroll!=null&&currentWeek())showLong(page.longScroll)
     if($('.wp-sectors'))$('.wp-sectors').scrollTop=page.offset
     if($('.sectorBox>section'))$('.sectorBox>section').scrollTop=page.sectorY
   }
@@ -406,6 +516,13 @@ function mountDesk(el,ctx){
     const [a,v]=action.split(':')
     let y=0
     const sectorY=$('.wp-sectors')?.scrollTop
+    if(a==='longList')return showLong()
+    if(a==='follow'&&currentWeek()&&v===ui.stock){
+      changeLong([v],longTerm.members.has(v)).then(()=>{
+        if(!disposed&&ui.stock===v)toast(longTerm.members.has(v)?'已加入系统自选 · 周线长期观察':'已移出长期观察，原自选保留')
+      },e=>{if(!disposed)toast(e.message)})
+      return
+    }
     if(a==='v')return enter(+v)
     else if(a==='prev'||a==='next')return load(reviewFriday(asOf,a==='prev'?-1:1))
     else if(a==='latest')return load(latest())
@@ -701,6 +818,9 @@ function mountDesk(el,ctx){
       if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
         throw Error('行情已更新，请重新扫描')
       data=researchData()
+      if(currentWeek()&&ctx.api.watchlistGroups){
+        longTerm.refresh().then(()=>{if(token===generation)syncFollow()},()=>{})
+      }
       if(currentWeek()&&ui.view===0&&!symbol&&!resume&&ctx.api.lotsList){
         let show=false
         try{show=win.sessionStorage.getItem('weekly-desk.show-lots')==='1'}catch{}
@@ -734,7 +854,7 @@ function mountDesk(el,ctx){
     if(el)go(el.dataset.a,el.dataset.source)
   })
   root.addEventListener('keydown',e=>{
-    if(e.target.closest('dialog'))return
+    if(e.target.closest('dialog,.dx-search'))return
     if(e.key==='Escape'&&$('.sheet')){close();return}
     if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey||e.target.closest('input,select,textarea,.sheet,[contenteditable],slot'))return
     if(e.key==='Enter'&&e.target.matches('article[data-a],tr[data-a],.wq-row[data-a],.recap-row[data-a]'))go(e.target.dataset.a,e.target.dataset.source)

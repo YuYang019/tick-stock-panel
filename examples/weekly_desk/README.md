@@ -15,11 +15,19 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.8.1.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.9.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.9.0 个股诊断与长期观察
+
+[完整使用说明](../../docs/research/weekly-desk-59.md) · [浏览器验收](../../tests/e2e/weekly-desk/README.md)
+
+- 在已使用 5.8 配套宿主的环境导入 `weekly-desk-v5.9.0.zip`，重启后刷新 `/weekly-desk`。本次没有变更正式信号、交易参数、Agent 授权或宿主数据库结构。
+- `diagnosis.js` 从已加载的当周股票池检索，复用原详情、评分、仓位建议和已发布的盘后跟踪。可直接输入榜外股票，不改动榜单或排序。
+- 最新周使用宿主自选分组「周线长期观察」。文件导入先解析和预览，再确认写入。移出仅摘除分组标签。私人摘要默认不落盘，可按股票选择保留在本浏览器。旧版扩展不显示这个入口，回退不删除宿主分组或本机摘要。
 
 ## 5.8.1 键盘导航与实机回归
 
@@ -29,7 +37,7 @@ node --test examples/weekly_desk/*.test.mjs
 
 [操作说明与验收要点](../../docs/research/weekly-desk-58.md)
 
-- 已使用 5.7 配套宿主的环境，可直接导入 `weekly-desk-v5.8.1.zip`，重启宿主并刷新 `/weekly-desk`。更早版本请先同步本 fork 的宿主前后端。无需重导三库或更改 Agent 权限。
+- 已使用 5.7 配套宿主的环境，可直接导入相应版本的扩展 ZIP，重启宿主并刷新 `/weekly-desk`。更早版本请先同步本 fork 的宿主前后端。无需重导三库或更改 Agent 权限。
 - `desk-style.js` 在 Shadow DOM 内继承宿主字体和 HSL 主题变量。主色走蓝色，入选原因的图标和文本来自同一分类。完整榜单、行情图和交易规则均保留。
 - `holdings.js` 复用持仓批次的读写和删除接口，`book.js` 展示合并持仓、单股走势、下跌情景和可选资金试算。模拟盘只读，历史周不读取实时账户。删除批次会同步删除其提醒，不触发交易，回退扩展无法还原已删除的记录。
 - 交付前验证空白安装、5.7 升级、跨主题与窄屏，尤其要验证只删同一股票的一笔、取消删除、清空最后一笔、重载、缺行情以及不填最高金额时不生成交易数量。

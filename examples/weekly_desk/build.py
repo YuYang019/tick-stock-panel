@@ -35,6 +35,7 @@ def page():
             "priority",
             "insights",
             "ledger",
+            "diagnosis",
             "research",
             "desk-style",
             "desk",

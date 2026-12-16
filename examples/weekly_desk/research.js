@@ -735,9 +735,10 @@ function weeklyScreens(ui, s) {
       source.length +
       '</span>':'')+'</div><div class="flex wrap">' +
       (canPreview ? btn('quote', '完整行情', 'stock') : '') +
+      (ui.canFollow?'<button class="btn dx-follow" data-follow data-a="follow:'+k+'">加入长期观察</button>':'') +
       btn('watch:' + k, watches.has(k) ? '已星标' : '加入星标', watches.has(k) ? 'check' : 'star') +
       btn('export', '交给金融 Agent', 'agent', alert ? 'btn primary' : 'btn') +
-      (alert ? '' : btn('edit:' + k, '记录判断', 'edit', 'btn primary')) +
+      btn('edit:' + k, '记录研究判断', 'edit', 'btn primary') +
       '</div></div>' +
       '<div class="grid details"><div><section class="panel"><div class="row cap cut wrap"><div class="flex wrap"><h2 class="pageTitle">' +
       esc(r.name) +
@@ -788,8 +789,9 @@ function weeklyScreens(ui, s) {
         .map(([l, v]) => '<div><small>' + l + '</small><h2 class="mt6">' + v + '</h2></div>')
         .join('') +
       '</section></div>' +
-      '<section class="panel">' +
-      (s.insights?wdEvidenceDetail(ui,s,k):'')+
+      '<section class="panel dx-side">' +
+      wdDiagnosis(ui,s,k)+'<div class="dx-side-body"><div data-dx-note></div>'+
+      (s.insights?'<details class="dx-evidence"><summary>查看评分、月线和量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>':'')+
       wdQualityDetail(s.quality?.rows[k],r) +
       block('本周证据', tag(day), 'cut') +
       notes() + '<div class="insight">' + btn('past:'+k,'查往期趋势','history','link') + '</div>' +
@@ -798,7 +800,7 @@ function weeklyScreens(ui, s) {
         ? link('v:2', '查看买卖与仓位建议')
         : '加入星标后，在「持仓与决策」查看买卖与仓位建议。') +
       '</div>' +
-      '</section></div>' +
+      '</div></section></div>' +
       evidence(k)
     )
   }

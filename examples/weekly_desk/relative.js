@@ -75,7 +75,17 @@ function mountWeeklyChart(el,ctx,options){
   const {day,symbol,stock,lead,entry,period,market,revision}=options
   const target=el.ownerDocument.createElement('div')
   const panel=el.ownerDocument.createElement('div')
-  target.style.cssText='width:100%;min-height:400px;height:calc(100% - 174px)'
+  target.style.cssText='width:100%;height:510px'
+  // Host indicator notices and toolbar rows can grow independently of the
+  // chart height. Keep the RS plot below the actual content of the portal.
+  const previousHeight=el.style.height
+  el.style.height='auto'
+  const win=el.ownerDocument.defaultView
+  const align=()=>{panel.style.marginTop=Math.max(0,target.scrollHeight-target.clientHeight)+'px'}
+  const resize=win.ResizeObserver&&new win.ResizeObserver(align)
+  const changes=win.MutationObserver&&new win.MutationObserver(align)
+  resize?.observe(target)
+  changes?.observe(target,{childList:true,subtree:true})
   panel.style.cssText='padding:8px 10px;border-top:1px solid var(--bd,#818da533);font-size:12px;line-height:1.5'
   panel.setAttribute('role','status')
   el.replaceChildren(target,panel)
@@ -121,6 +131,9 @@ function mountWeeklyChart(el,ctx,options){
     if(disposed)return
     disposed=true
     release?.()
+    changes?.disconnect()
+    resize?.disconnect()
+    el.style.height=previousHeight
     chart?.unmount()
     target.remove()
     panel.remove()

@@ -71,7 +71,7 @@ function wdEvidenceStrip(ui,s,account){
 }
 function wdTape(ui,s){
   const t=ui.tape||{},seen=new Set(),{btn}=weeklyUI
-  const owned=new Set([...(ui.recapHeld||[]).map(i=>i.symbol),...ui.watches])
+  const owned=new Set([...(ui.recapHeld||[]).map(i=>i.symbol),...ui.watches,...(ui.observed||[])])
   const ordered=(t.events||[]).slice().sort((a,b)=>Number(owned.has(b.symbol))-Number(owned.has(a.symbol))||b.confirmed_on.localeCompare(a.confirmed_on)||['lost','blade','range','high','advance','break','recover_line','rebound','surge'].indexOf(a.type)-['lost','blade','range','high','advance','break','recover_line','rebound','surge'].indexOf(b.type))
   const rows=ordered.filter(r=>{
     if(!swingCode(r.symbol)||seen.has(r.symbol))return false
@@ -86,7 +86,6 @@ function wdTape(ui,s){
 function wdEvidenceDetail(ui,s,k){
   const {btn,num,pct,kv,tag}=weeklyUI
   const x=s.insights.rows[k],d=x.daily,r=s.stocks[k]
-  const [label,why,color]=wdConclusion(ui,s,k)
   const anchor=x.anchors
   const flags=x.signals.map(id=>tag(esc(s.insights.labels[id]),['stall','blade','high','failure','climax','wk','lowerhigh'].includes(id)?'amber':'blue')).join('')
   const logs=x.events.map(e=>{
@@ -94,9 +93,8 @@ function wdEvidenceDetail(ui,s,k){
     return '<div class="wp-event"><div class="row wrap"><b>'+esc(s.insights.labels[e.type])+'</b><small>'+esc(e.observed_on)+' 发生 · '+esc(e.confirmed_on)+' 确认</small></div><div class="sm mt6">量比 '+num(e.ratio)+' 倍　'+line+
       (['bottom','top'].includes(e.type)?'仅作局部记录，不改变周线判断。':'')+'</div></div>'
   }).join('')
-  const act=ui.recapHeld?.find(i=>i.symbol===k)
-  return '<div class="pad cut"><div class="row wrap"><h2>本周结论</h2>'+tag(label,color)+'</div><div class="hint mt">'+esc(why)+'。'+esc(wdLines(x))+'。'+(act?act.weeks+' 周退出参考 '+num(act.line)+' 元。':'')+'</div>'+
-    (ui.live?wdDailyText(ui.tape,s,k,true):'')+kv('截至 '+s.day+' · 日线 / 周线',esc(d.stage+' / '+x.weekly.stage))+kv('月线背景',esc(x.month||'—')+' · '+esc(x.monthly)+' · 十月线 '+num(x.ma_month))+
+  return '<div class="pad cut"><div class="hint">'+esc(wdLines(x))+'</div>'+
+    kv('截至 '+s.day+' · 日线 / 周线',esc(d.stage+' / '+x.weekly.stage))+kv('月线背景',esc(x.month||'—')+' · '+esc(x.monthly)+' · 十月线 '+num(x.ma_month))+
     kv('相对领先',x.peer==null?'同行样本不足':'一级行业前 '+pct(x.peer,1,false)+' · 强势 '+(x.power??'—')+'/13 周')+
     kv('近十三周抗跌',x.declining?('指数下跌 '+x.declining+' 周，其中 '+x.defensive+' 周跑赢'):'缺少可比较的下跌周')+kv('行业广度',x.above+'/'+x.peers+' 守住十周线')+kv('距 26 周高',pct(x.from_high))+
     kv('近五日阳 / 阴', (d.positive??'—')+' / '+(d.negative??'—')+' · 平均实体 '+pct(d.red,2,false)+' / '+pct(d.green,2,false))+
