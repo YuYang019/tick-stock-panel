@@ -4,6 +4,7 @@ const { nativeChart, fit } = require('./visual')
 test('行业、评分明细、搜索排序与翻页返回', async ({ desk, page }) => {
   const { app, tab, click, capture } = desk
   await tab(1)
+  await click('short:all')
   await click('sectors')
   await click('sector:' + encodeURIComponent('通信'))
   await expect(app.locator('.wp-sectors .on')).toContainText('通信')

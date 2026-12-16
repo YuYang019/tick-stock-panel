@@ -11,6 +11,9 @@
 | 批次与模拟盘 | [批次接口](../../backend/app/api/lots.py)、[持仓视图](../../examples/weekly_desk/holdings.js)、[账户摘要](../../examples/weekly_desk/book.js) | lotsList、lotSave、lotDelete 操作登记批次。删除按 ID 连带关联提醒。paperAccounts、paperOverview 在观察台只读 |
 | 行情、时效、预警 | [周快照](../../examples/weekly_desk/backend/extension.py)、[盘后任务](../../examples/weekly_desk/backend/daily_watch.py)、[证据](../../examples/weekly_desk/backend/evidence.py) | 展示完成周、最新成功日、缺数与滞后。对照图表、列表与导出的量比基准，禁止把日线修复当作周线放行 |
 | 排序、交易规则 | [分类与顺序](../../examples/weekly_desk/priority.js)、[分值](../../examples/weekly_desk/backend/scores.py)、[规则](../../examples/weekly_desk/rules.js)、[试算](../../examples/weekly_desk/backend/advice.py) | 研究分按全池排序，个人偏好仅作用于目标展示。参考股数遵守资金约束，参数可选范围检查前后端契约 |
+| 优先研究 | [默认队列](../../examples/weekly_desk/backend/priority_snapshot.py)、[跟踪视图](../../examples/weekly_desk/shortlist.js) | 冻结周截面、四周去重，个人偏好仅过滤首页 |
+| 组合风险 | [分项](../../examples/weekly_desk/backend/portfolio_risk.py)、[判断](../../examples/weekly_desk/backend/review_decision.py)、[账户页](../../examples/weekly_desk/portfolio.js) | 缺资金只限制依赖资金的结果。当前仓不写入公共名单或模拟 |
+| 策略验证 | [运行与发布](../../examples/weekly_desk/backend/validation.py)、[模拟引擎](../../examples/weekly_desk/backend/validation_engine.py)、[对照页](../../examples/weekly_desk/validation.js) | 三组两种名额分开核账，前瞻仅新收盘数据；同一持有期减半至多一次 |
 | 偏好、隐私、导出 | [宿主偏好](../../frontend/src/lib/uiPrefs.ts)、[首页偏好](../../examples/weekly_desk/recap.js)、[公开研究](../../examples/weekly_desk/hub.js) | 区分持久化设置、当前会话和真实批次。公开研究文件不能混入私人数据和星标顺序 |
 | 路由与历史 | [观察台](../../examples/weekly_desk/desk.js)、[往期](../../examples/weekly_desk/review.js)、[逐日回放](../../examples/weekly_desk/insights.js) | 同一研究任务原地筛选，详情返回原行。切周或更换来源后旧请求不能重写新视图 |
 

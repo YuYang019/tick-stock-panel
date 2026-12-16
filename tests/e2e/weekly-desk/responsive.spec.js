@@ -15,6 +15,10 @@ test('窄屏长行业名、图表与持仓导航不溢出', async ({ page, desk 
     }
     if (width === 390) await capture('mobile-table', table)
     await tab(1)
+    await desk.click('short:picks')
+    await expect(app.locator('.ws-row').first()).toBeVisible()
+    await fit(app)
+    await desk.click('short:all')
     await expect(app.locator('.wp-board')).toBeVisible()
     await fit(app)
     await tab(2)

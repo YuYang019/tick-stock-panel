@@ -1,0 +1,445 @@
+"""Isolated paper experiments. No access to lots, user settings or order APIs."""
+
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+import gzip
+from hashlib import sha256
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import sqlite3
+from tempfile import NamedTemporaryFile
+from threading import Lock, Thread
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict
+
+from . import validation_engine as engine
+
+ZONE = timezone(timedelta(hours=8))
+VERSION = "desk510-v1"
+FIRST = date(2017, 12, 29)
+Kind = Literal["historical", "forward"]
+Group = Literal["A", "B", "C"]
+scheduled = False
+_mutex = Lock()
+_jobs = {}
+log = logging.getLogger(__name__)
+
+
+def _home(root):
+    return root / "research" / "weekly-validation" / VERSION
+
+
+def raw_path(root):
+    folder = root / "research" / "weekly-validation-inputs"
+    pointer = folder / "current.json"
+    if pointer.is_file():
+        folder = folder / _digest(json.loads(pointer.read_bytes())["revision"])
+    return folder
+
+
+def _digest(value):
+    if not isinstance(value, str) or not re.fullmatch("[a-f0-9]{64}", value):
+        raise ValueError("invalid digest")
+    return value
+
+
+def _atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _encode(value):
+    return json.dumps(
+        value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode()
+
+
+def _read(path):
+    return json.loads(path.read_bytes()) if path.exists() else {}
+
+
+def _now():
+    return datetime.now(ZONE)
+
+
+def _today(now):
+    return now.date() - timedelta(days=int(now.hour < 16))
+
+
+def _end(root, limit):
+    # Ignore a price-only update if the point-in-time universe has not caught up.
+    doc = _read(root / "research/p0/current.json")
+    if not doc.get("end"):
+        raise ValueError("P0 missing")
+    return min(date.fromisoformat(doc["end"]), limit)
+
+
+def _signature(root, raw, cut):
+    # Snapshot all local dependencies before and after a run. Versioned P0
+    # partitions are content-addressed. An input swap cancels publication.
+    paths = [
+        root / "research/p0/current.json",
+        raw / "cal.parquet",
+        raw / "coverage.json",
+    ]
+    for folder in ("stk_limit", "suspend_d"):
+        paths.extend(sorted((raw / folder).glob("*.parquet")))
+    for folder in ("kline_daily", "kline_daily_enriched", "kline_index_enriched"):
+        paths.extend(
+            p
+            for p in sorted((root / folder).glob("date=*/part.parquet"))
+            if p.parent.name[5:] <= cut.isoformat()
+        )
+    h = sha256((VERSION + engine.VERSION).encode())
+    for p in paths:
+        st = p.stat()
+        h.update(f"{p.relative_to(root)}:{st.st_mtime_ns}:{st.st_size}\n".encode())
+    h.update(paths[0].read_bytes())
+    return h.hexdigest()
+
+
+@contextmanager
+def _owner(home):
+    # A process crash releases the lock. The lock DB contains no account data.
+    home.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(home / "worker.sqlite", timeout=0)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        yield
+    finally:
+        db.close()
+
+
+def _load(folder, head):
+    payload = (folder / (_digest(head["revision"]) + ".json.gz")).read_bytes()
+    if sha256(payload).hexdigest() != head["revision"]:
+        raise ValueError("checksum mismatch")
+    return json.loads(gzip.decompress(payload))
+
+
+def _check(report):
+    expected = {(group, n) for group in "ABC" for n in (2, 3)}
+    if (
+        len(report["accounts"]) != 6
+        or {(a["group"], a["slots"]) for a in report["accounts"]} != expected
+    ):
+        raise ValueError("incomplete comparison")
+    for a in report["accounts"]:
+        if a["cash"] < -0.01 or a["nav"] < a["cash"] - 0.01:
+            raise ValueError("cash mismatch")
+        curve = a["curve"]
+        if curve and (
+            curve[-1]["day"] != report["day"] or abs(curve[-1]["nav"] - a["nav"]) > 0.01
+        ):
+            raise ValueError("equity mismatch")
+        if any(r["day"] > report["day"] for r in a["events"]):
+            raise ValueError("future event")
+
+
+def _consistent(old, fresh):
+    # Forward decisions are sealed. Do not replace a previously observed
+    # position path after a provider revision or a change to a rule.
+    by = {(a["group"], a["slots"]): a for a in fresh["accounts"]}
+    for before in old["accounts"]:
+        after = by[before["group"], before["slots"]]
+        for key in ("events", "curve"):
+            prev = before[key]
+            if prev != after[key][: len(prev)]:
+                return False
+    return True
+
+
+def _publish(root, kind, cut, job, now, force):
+    home = _home(root)
+    folder = home / kind
+    status = folder / "status.json"
+    current = _read(status)
+    old = current.get("head")
+    raw = raw_path(root)
+    if not (raw / "cal.parquet").exists():
+        raise ValueError("no calendar")
+    stamp = _signature(root, raw, cut)
+    prior = None
+    if old and kind == "forward":
+        prior = _load(folder, old)
+        if old["day"] >= str(cut):
+            if old["day"] == str(cut) and old["signature"] != stamp:
+                raise ValueError("forward conflict")
+            return
+    if (
+        old
+        and not force
+        and old["cut"] == str(cut)
+        and old["signature"] == stamp
+        and not current.get("error")
+    ):
+        _load(folder, old)
+        return
+    if kind == "historical":
+        from . import extension, swing
+
+        weeks = extension.calendar(root, cut, 10000)
+        if len(weeks) <= swing.WARMUP:
+            raise ValueError("insufficient warm-up")
+        start = max(FIRST, weeks[swing.WARMUP][-1][0])
+    else:
+        start = date.fromisoformat(old["start"]) if old else cut
+    if not raw.joinpath("coverage.json").is_file():
+        raise ValueError("missing coverage")
+    coverage = _read(raw / "coverage.json")
+    if date.fromisoformat(coverage["through"]) < cut:
+        raise ValueError("raw inputs late")
+    if raw.name != "weekly-validation-inputs":
+        files = {p.relative_to(raw).as_posix(): p for p in raw.rglob("*.parquet")}
+        if (
+            sha256((raw / "coverage.json").read_bytes()).hexdigest() != raw.name
+            or set(files) != set(coverage["files"])
+            or any(
+                sha256(path.read_bytes()).hexdigest() != coverage["files"][name]
+                for name, path in files.items()
+            )
+        ):
+            raise ValueError("validation input checksum mismatch")
+    report = engine.run(root, cut, start, raw=raw)
+    _check(report)
+    if raw_path(root) != raw or _signature(root, raw, cut) != stamp:
+        raise ValueError("inputs changed")
+    day = date.fromisoformat(report["day"])
+    if day > cut or (kind == "forward" and day != cut):
+        raise ValueError("as-of mismatch")
+    if prior and not _consistent(prior, report):
+        raise ValueError("forward conflict")
+    if kind == "forward" and prior and report["day"] == prior["day"]:
+        return
+    gaps = list(old.get("gaps", [])) if old and kind == "forward" else []
+    if prior:
+        gaps.extend(
+            x["day"]
+            for x in report["accounts"][0]["curve"]
+            if old["day"] < x["day"] < str(day)
+        )
+    blob = gzip.compress(_encode(report), compresslevel=3, mtime=0)
+    rev = sha256(blob).hexdigest()
+    head = dict(
+        day=str(day),
+        start=str(start),
+        cut=str(cut),
+        revision=rev,
+        signature=stamp,
+        created=now.isoformat(timespec="seconds"),
+        job=job,
+        gaps=gaps,
+    )
+    _atomic(folder / (rev + ".json.gz"), blob)
+    _load(folder, head)
+    # A historical replay for an older week has its own pointer. It must not
+    # roll the current board back or leak newer fills into a historical view.
+    info = dict(head=head)
+    _atomic(folder / "dates" / (str(cut) + ".json"), _encode(info))
+    if not old or old["cut"] <= str(cut):
+        _atomic(status, _encode(info))
+
+
+def _work(root, kind, limit, job, now, force):
+    folder = _home(root) / kind
+    status = folder / "status.json"
+    try:
+        with _owner(_home(root)):
+            try:
+                cut = _end(root, limit)
+                if kind == "forward" and cut != limit:
+                    raise ValueError("P0 late")
+                _publish(root, kind, cut, job, now, force)
+            except Exception as exc:
+                log.warning(
+                    "weekly validation %s failed (%s)", kind, type(exc).__name__
+                )
+                error = "未能核对行情、P0、限价、停牌或日历，请检查本地输入及存储空间。"
+                if str(exc) == "forward conflict":
+                    error = "新数据改变了已封存路径，暂停发布，保留上期记录。"
+                if str(exc) == "P0 late":
+                    error = "尚未收到对应交易日的 P0，未追认前瞻成绩。"
+                if not (root / "research/weekly-validation-inputs").is_dir():
+                    error = "请先同步验证所需的交易日历、涨跌停价和停牌记录。"
+                if kind == "historical" and limit < _today(now):
+                    status = folder / "dates" / (str(limit) + ".json")
+                state = _read(status)
+                state.update(
+                    error=error, failed_at=now.isoformat(timespec="seconds"), job=job
+                )
+                _atomic(status, _encode(state))
+    except sqlite3.OperationalError:
+        log.info("weekly validation worker busy")
+    finally:
+        with _mutex:
+            _jobs.pop(root, None)
+
+
+def _begin(root, kind, limit, now, *, background=False, force=False):
+    with _mutex:
+        if root in _jobs:
+            return _jobs[root]
+        job = uuid4().hex
+        _jobs[root] = dict(job=job, kind=kind, limit=str(limit))
+    args = (root, kind, limit, job, now, force)
+    if background:
+        try:
+            Thread(
+                target=_work, args=args, daemon=True, name="weekly-validation"
+            ).start()
+        except Exception:
+            with _mutex:
+                _jobs.pop(root, None)
+            raise
+    else:
+        _work(*args)
+    return dict(job=job, kind=kind, limit=str(limit))
+
+
+def run(root, now=None):
+    now = now or _now()
+    # Forward starts on a live closing session only. Never backdate it to
+    # installation with an older frozen data set.
+    if now.hour >= 16 and now.weekday() < 5:
+        _begin(root, "forward", now.date(), now)
+    _begin(root, "historical", _today(now), now)
+
+
+class Rebuild(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    as_of: date | None = None
+    version: Literal["desk510-v1"] = VERSION
+
+
+def _status(root, kind, cut):
+    home = _home(root) / kind
+    state = _read(home / "status.json")
+    head = state.get("head")
+    if head and cut and head["day"] > str(cut):
+        state = _read(home / "dates" / (str(cut) + ".json"))
+        head = state.get("head")
+    if head and cut and head["day"] > str(cut):
+        raise HTTPException(409, "记录晚于所选截止日")
+    with _mutex:
+        busy = _jobs.get(root)
+    result = dict(
+        kind=kind,
+        scheduled=scheduled,
+        version=VERSION,
+        head=head,
+        busy=busy,
+        error=state.get("error"),
+        failed_at=state.get("failed_at"),
+    )
+    if not head:
+        return result, None
+    try:
+        report = _load(home, head)
+    except (OSError, ValueError, KeyError, EOFError):
+        return dict(result, error="版本校验失败，请重新核对归档。"), None
+    return result, report
+
+
+def summary(root, kind, cut=None, slots=2):
+    result, report = _status(root, kind, cut)
+    if report is None:
+        return result
+
+    def slim(a):
+        row = {
+            k: v
+            for k, v in a.items()
+            if k not in ("curve", "trades", "events", "pending")
+        }
+        row["curve"] = [
+            [p["day"], round(p["nav"], 2), round(p["drawdown"], 7)] for p in a["curve"]
+        ]
+        row["recent"] = [
+            p for p in a["events"] if p["action"] == "half" and p["status"] == "filled"
+        ][-3:][::-1]
+        row["pending_count"] = len(a.get("pending", []))
+        return row
+
+    pair = {k: v for k, v in report["paired"].items() if k != "rows"}
+    return dict(
+        result,
+        accounts=[slim(a) for a in report["accounts"] if a["slots"] == slots],
+        paired=pair,
+        weeks=report["weeks"],
+        engine=report["version"],
+    )
+
+
+def register(router, context):
+    def folder():
+        ctx = context()
+        if ctx is None:
+            raise HTTPException(503, "周线观察台尚未启动")
+        return Path(ctx.data_dir)
+
+    @router.get("/validation", include_in_schema=False)
+    def get_validation(
+        kind: Kind = "historical",
+        slots: int = Query(2, ge=2, le=3),
+        as_of: date | None = None,
+    ):
+        return summary(folder(), kind, as_of, slots)
+
+    @router.get("/validation/events", include_in_schema=False)
+    def events(
+        kind: Kind,
+        group: Group,
+        revision: str = Query(pattern="^[0-9a-f]{64}$"),
+        slots: int = Query(2, ge=2, le=3),
+        book: Literal["events", "pending", "trades", "paired", "renewed"] = "events",
+        as_of: date | None = None,
+        cursor: int = Query(0, ge=0),
+        size: int = Query(20, ge=1, le=100),
+    ):
+        status, report = _status(folder(), kind, as_of)
+        if not report or status["head"]["revision"] != revision:
+            raise HTTPException(409, "模拟版本已变更，请刷新对照")
+        a = next(
+            a for a in report["accounts"] if a["group"] == group and a["slots"] == slots
+        )
+        if book == "renewed":
+            rows = [r for r in a["events"] if r["action"] == "review"]
+        else:
+            rows = report["paired"]["rows"] if book == "paired" else a[book]
+        return dict(
+            revision=revision,
+            cursor=cursor,
+            total=len(rows),
+            items=rows[::-1][cursor : cursor + size],
+        )
+
+    @router.post("/validation/rebuild", include_in_schema=False, status_code=202)
+    def rebuild(request: Request, payload: Rebuild):
+        # Same-origin host sessions only. This route is not in the /v1 allowlist.
+        if request.headers.get("sec-fetch-site") == "cross-site" or request.headers.get(
+            "authorization", ""
+        ).lower().startswith("bearer "):
+            raise HTTPException(403, "请在宿主页面重建历史验证")
+        now = _now()
+        limit = payload.as_of or _today(now)
+        if not FIRST <= limit <= _today(now):
+            raise HTTPException(422, "截止日超出可验证范围")
+        return _begin(folder(), "historical", limit, now, background=True, force=True)

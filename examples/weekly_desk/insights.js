@@ -109,7 +109,11 @@ function wdEvidenceDetail(ui,s,k){
 }
 function wdStudies(){
   return '<p class="sm">2018 年至 2026-12-11 历史研究，非当时可见收益，不改变原始排名。新窗口和评分权重未经收益验证。</p>'+
-    [['结构与相对强度','峰谷、离开区间后回试、回撤深度与推升力度分别解释。原趋势池 9,222 个后来曾涨 30% 的股票周中，仅 374 个同周出现区间回试，不能据此过滤。'],
+    [['研究排序与提前发现','同样十个名额，前五加独立预警在 7,220 段半年翻倍行情中提前覆盖 767 段，原前十为 679 段。发现后尚余五成空间的有 340 / 217 段。单次命中率由 6.68% 变为 6.57%。同背景匹配后优势区间跨零。研究分不代表上涨概率。'],
+    ['突破与回踩','等次周收高才买，原 221 个大赢家中漏掉 155 个，四周内等缩量回踩漏掉 202 个。开盘高于原价周收 3% 时注意重算成本，仅作复核。'],
+    ['追加与自然增重','1,027 次盈利再突破追加，274 次为正贡献。上涨带来的权重变化不等于主动追加，不自动开通追加。'],
+    ['利润保护的代价','5,503 笔同入场回放，基线、周线保护、日周联动亏超两成分别 446、356、298 笔，盈利至少五成分别 221、202、186 笔。详见往期追踪的策略验证。'],
+    ['结构与相对强度','峰谷、离开区间后回试、回撤深度与推升力度分别解释。原趋势池 9,222 个后来曾涨 30% 的股票周中，仅 374 个同周出现区间回试，不能据此过滤。'],
     ['主升与分歧','日收越过此前 10 日高，若同时越过 20 日高则优先取后者。近五日至少三根上涨阳线或末两根连续上攻，平均阳线更长。周线独立用两周和四周压力、三周实体。两根未创新高或反向大阴线标分歧，不推断派发。'],
     ['急跌放量低点','中心日前十日跌 8%，创新低、量比 1.5 以上，确认日收复中心日最高。5,353 笔的 20 日均值 +8.75%，日期等权 +1.08%，独立试错组合均为负。只有局部低点不提示反转。'],
     ['放量新高与利润保护','5,503 笔固定入场，放量新高日顶减半后，亏损至少 20% 的比例由 8.11% 降到 6.67%，盈利至少 50% 由 4.02% 降到 3.73%。断头铡刀和放量日顶只提高复核优先级。'],
@@ -146,7 +150,7 @@ function wdDailyText(tape,s,k,full=false){
 
 // One native chart for the entire replay. Update its cutoff rather than rendering
 // a second set of candles. No account, later markers, outcomes or current labels.
-function wdTimeline(el,target,ctx,s,k){
+function wdTimeline(el,target,ctx,s,k,signal){
   const {num,pct,btn}=weeklyUI
   // The host removes the React portal asynchronously. Detach its wrapper
   // instead of removing any child owned by React on page navigation.
@@ -157,13 +161,15 @@ function wdTimeline(el,target,ctx,s,k){
   const alive=()=>!disposed&&el.isConnected
   async function read(){
     try{
-      const reply=await ctx.api.extensionRequest('research.weekly-desk','timeline?as_of='+friday(s.day)+'&symbol='+k,{timeoutMs:120000})
+      const anchored=swingValidDay(signal)&&signal<=s.day
+      const reply=await ctx.api.extensionRequest('research.weekly-desk','timeline?as_of='+friday(anchored?signal:s.day)+'&symbol='+k,{timeoutMs:120000})
       if(!alive())return
       const {daily,weekly}=reply
-      if(reply.symbol!==k||reply.meta.day!==s.day||reply.meta.source_id!==s.insights.source_id||
-        daily.at(-1).as_of!==s.day||weekly.at(-1).as_of!==s.day||
+      if(reply.symbol!==k||(!anchored&&(reply.meta.day!==s.day||reply.meta.source_id!==s.insights.source_id))||reply.meta.day>s.day||
+        daily.at(-1).as_of!==reply.meta.day||weekly.at(-1).as_of!==reply.meta.day||
         [daily,weekly].some(seq=>seq.some((r,i)=>!swingValidDay(r.as_of)||r.as_of>s.day||i&&r.as_of<=seq[i-1].as_of)))throw Error()
-      let i=Math.max(0,daily.length-65)
+      let i=anchored?daily.findIndex(r=>r.as_of===signal):Math.max(0,daily.length-65)
+      if(i<0)throw Error()
       el.innerHTML='<div class="row wrap"><h2>'+esc(s.stocks[k].name)+' · 逐日回放</h2>'+btn('endReplay','退出回放','back')+'</div>'+
         '<div class="row wrap wp-steps mt"><button class="btn" data-move="-1">前一天</button><button class="btn" data-move="1">后一天</button><button class="btn" data-move="5">后五日</button><input type="range" aria-label="逐日回放" min="0" max="'+(daily.length-1)+'"></div><div data-summary></div>'
       const slider=el.querySelector('input'),note=el.querySelector('[data-summary]')

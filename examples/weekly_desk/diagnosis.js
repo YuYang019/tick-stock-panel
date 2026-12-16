@@ -206,13 +206,16 @@ function wdDiagnosis(ui,s,k){
   const cycleLine=s.planReady?r.plan_cycle:(cycleWeeks===24?r.m24:null)
   const level=x?.h4??r.h4,price=r.close
   const available=n=>Number.isFinite(n)&&n>0
-  const below=available(price)&&available(trendLine)&&price<trendLine
+  const cycle=held?.cycle??position?.cycle
+  const exitLine=cycle?cycleLine:trendLine
+  const below=available(price)&&available(exitLine)&&price<exitLine*(1-1e-12)
   const checkLine=trial?cycleLine:trendLine
   const label=r.trend_rank?'趋势突破 #'+r.trend_rank:r.reversal_rank?'周期收复 #'+r.reversal_rank:
     weeklyAlert(s,r)?'启动预警':r.lead?'背离与轮动':'未入突破或收复榜'
   const trendText=available(trendLine)?exitWeeks+' 周线 '+num(trendLine)+' 元':'趋势线数据不足'
   const cycleText=available(cycleLine)?cycleWeeks+' 周线 '+num(cycleLine)+' 元':'周期线数据不足'
   const holdText=held?held.action+' · '+held.reason+'。'+held.weeks+' 周退出参考 '+num(held.line)+' 元。':
+    position?.weeks?(cycle?'周期仓看 '+cycleText:'趋势仓看 '+trendText)+(below?'，已失守，优先复核退出。':'。'):
     '趋势仓看 '+trendText+'，周期仓看 '+cycleText+'。'+(below?'趋势线已失守，优先检查退出条件。':'')
   let entry
   if(!available(price)||!s.planReady)entry='资料不全，不能确认入场条件。'
@@ -228,11 +231,11 @@ function wdDiagnosis(ui,s,k){
   else if(!r.plan_trend||price<=level)entry='等待趋势突破，尚未满足开仓条件。'
   else entry='符合趋势初筛，加入星标后再核算账户额度。'
   const risk=(x?.signals||[]).filter(t=>['blade','failure','stall','high','upthrust','dowrisk','climax','weekhigh','lowerhigh'].includes(t)).map(t=>s.insights.labels[t]).filter(Boolean)
-  if(below)risk.unshift('周收低于 '+exitWeeks+' 周线')
+  if(below)risk.unshift('周收低于 '+(cycle?cycleWeeks:exitWeeks)+' 周线')
   if(r.danger)risk.push('加速后回落')
   const challenge=available(price)&&available(level)?
     (price>level?'回踩时看能否守住前四周高点 ':'关注周收能否突破前四周高点 ')+num(level)+' 元。':'前四周高点暂缺。'
-  const next=below?'先看周收能否重新站上 '+trendText+'。':r.reversal_rank&&available(cycleLine)?'观察回踩时能否守住 '+cycleText+'。':challenge
+  const next=below?'先看周收能否重新站上 '+(cycle?cycleText:trendText)+'。':r.reversal_rank&&available(cycleLine)?'观察回踩时能否守住 '+cycleText+'。':challenge
   const strength=[Number.isFinite(r.rps)?'13 周相对强度 '+num(r.rps,1)+'/100':'相对强度暂无',
     x?.peer!=null?'行业前 '+pct(x.peer,1,false):'同行样本不足',q?.rank?'趋势质量 '+num(q.score,1)+' 分（'+q.rank+'/'+q.total+'）':''].filter(Boolean).join(' · ')
   const stage=x?'周线 '+x.weekly.stage+' · 日线 '+x.daily.stage+(x.monthly?' · 月线 '+x.monthly:''):'结构数据不足，参考下方已完成周证据。'
@@ -242,7 +245,7 @@ function wdDiagnosis(ui,s,k){
   return '<section class="dx-report pad cut"><div class="row wrap"><h2>个股诊断 <span class="dx-mobile-name">'+esc(r.name||k)+'</span></h2>'+tag(esc(label),'blue')+'</div>'+
     '<small>截至 '+esc(s.day)+' 周收 · 仅供研究</small><dl>'+rows.map(([title,value],i)=>
       '<div><dt>'+title+'</dt><dd class="'+(i===2?'bold':i===5&&risk.length?'amber':'')+'">'+esc(value)+'</dd></div>').join('')+'</dl>'+
-    (ui.live?wdDailyText(ui.tape,s,k,true):'')+'</section>'
+    (ui.live?(position&&typeof wdPortfolioDetail==='function'&&ui.summary?.rules===ui.rules?wdPortfolioDetail(ui.summary,k,ui.tape,s):wdDailyText(ui.tape,s,k,true)):'')+'</section>'
 }
 
 const wdLongGroup='周线长期观察'

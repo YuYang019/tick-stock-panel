@@ -68,7 +68,7 @@ function wdTradePanel(el,plan,tools,onCycle){
       '周收 '+money(q.close)+'，'+(q.reversal_rank?'放量收复 24 周线 '+money(q.m24)+'，周量比 '+money(q.vol)+' 倍。':
       '前四周高点 '+money(q.h4)+'，'+rules.trendWeeks+' 周强度百分位 '+money(q.plan_rps)+'。')+
       '13 周涨幅 '+pct(q.r13)+'，上限 '+pctInt(rules.maxGain)+'。'
-    const when=delta>0?'下个交易日开盘复核。预算 '+fmt(i.limit)+' 元，按 '+fmt(delta)+' 股计算，价格高于 '+fmt(Math.floor(i.limit/delta*100)/100)+' 元时需下调股数。':
+    const when=delta>0?'下个交易日开盘复核。预算 '+fmt(i.limit)+' 元，按 '+fmt(delta)+' 股计算，价格高于 '+fmt(Math.floor(i.limit/delta*100)/100)+' 元时需下调股数。高开超过 3% 重新核算，不放大股数。':
       delta<0?'下个交易日开盘复核，'+operation(i)+'，保留 '+fmt(target)+' 股。停牌或跌停无法成交时保留提醒。':
       (qty?'维持 '+fmt(qty)+' 股。':'暂不开仓。')+(blocked?blocked+'。':reason+'。')
     const next=i.action==='退出'?'退出后等周收重新站上 '+ma+'，再看能否突破前四周高点。':
@@ -87,7 +87,7 @@ function wdTradePanel(el,plan,tools,onCycle){
       <div class="row"><small>${data.day} · 最近 ${period} 周</small>${btn('stk:'+symbol,'周线详情','stock','link')}</div>`:'<p>该周暂无同源行情。</p>'}
     </div>
     <section class="tp-evidence">
-      ${tools.tape?wdDailyText(tools.tape,data,symbol,true):''}
+      ${qty&&typeof wdPortfolioDetail==='function'?`<div data-pf-detail="${esc(symbol)}">${wdPortfolioDetail(session.summary,symbol,tools.tape,data)}</div>`:tools.tape?wdDailyText(tools.tape,data,symbol,true):''}
       <div class="row wrap"><h3>周收 · ${esc(reason)}</h3>${ok?btn('edit:'+symbol,'备注','edit','link'):''}</div>
       ${i.action==='待核对'?'<p>行情或持仓有缺项，不推算买卖数量。</p>':
         section('stock','为什么这样判断',trigger)+section('date','什么时候看',when)+section('history','接下来关注',next)}

@@ -84,7 +84,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
   const paused=!active&&!trial
   const marketAction=active?'能否开仓还看账户与交易规则':trial?'仅空仓时复核放量收复':'暂停新增和追加'
   const weak=held.find(i=>i.weak)
-  const headline=weak?'先看'+name(weak.symbol)+'，周收盘低于十周线':reduce?'先检查'+name(first.symbol)+'的'+(first.action==='退出'?'退出条件':first.action==='减仓'?'减仓条件':'持仓资料'):
+  const headline=weak?'先看'+name(weak.symbol)+'，周收盘低于'+(weak.weeks&&weak.weeks!==10?weak.weeks+' 周线':'十周线'):reduce?'先检查'+name(first.symbol)+'的'+(first.action==='退出'?'退出条件':first.action==='减仓'?'减仓条件':'持仓资料'):
     account?.lock?'账户回撤触及锁定线':m.state==='missing'?'先核对市场行情':paused?'本周先观察，暂停开仓':
     !latest?'回看当周方向和标的':!account?'先看持仓趋势，再挑选机会':full?'持仓已满，先复核已有标的':
     account.blocked?'暂缓新增，复核账户约束':trial?'空仓时复核放量收复':'跟踪优质趋势和本周突破'
@@ -161,8 +161,9 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
     quality:link('quality:top','质量前 10%'),near:link('quality:near','全部回踩'),cycle:link('rt:2','放量收复')}
   const info=tab==='near'?'试用筛选 · 回落至上行十周线上方 3% 以内。越近不代表越值得买。':
     paused?'市场暂停新增，继续跟踪原始信号。':'按来源展示，保留原榜名次。顺序不代表买入优先级。'
-  return `<div class="recap">${hero}${s.insights?wdExposure(account,ui.rules):''}<div class="recap-pair">${positions()}${industries()}</div>
+  return `<div class="recap">${hero}${latest&&ui.summary&&typeof wdPortfolioHome==='function'?wdPortfolioHome(ui,s):s.insights?wdExposure(account,ui.rules):''}<div class="recap-pair">${positions()}${industries()}</div>
     ${s.insights?wdEvidenceStrip(ui,s,account):''}
+    ${s.priority&&typeof wdShortHome==='function'?wdShortHome(ui,s):''}
     <section class="panel"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
       <div class="recap-tabs">${tabs.map(([key,text])=>btn('recap:'+key,text,'',tab===key?'on':'')).join('')}</div>
       <div class="flex wrap">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
@@ -175,7 +176,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
 }
 
 function wdRecapHelp(){
-  return `<div class="hint teal">首页最多五只，沿用来源榜单的名次。先看持仓，再选值得深入研究的标的。</div>
+  return `<div class="hint teal">本周观察每类最多五只，沿用来源榜单的名次。先看持仓，再选值得深入研究的标的。</div>
     <p class="mt">默认看两只质量前 10% 且结构完好的股票、一只趋势突破、一只回踩和一只放量收复。按各榜顺序取样，已登记持仓单列，同股不重复，允许留空。研究偏好只改变首页展示，完整名单可随时对照。它们没有共同的买入排名。</p>
     <h3 class="gap">四类观察</h3>
     <p class="mt">刚刚启动并列展示趋势突破与启动预警，预警本身不能开仓。优质趋势要求守住上行十周线。周期反转展示放量收复，行业周期仍需另行验证。</p>

@@ -141,7 +141,8 @@ function wdConclusion(ui,s,k){
 
 
 // Lists have already been calculated independently of private account data.
-function wdRankView(ui,s,{spark,star,strategy}){
+function wdRankView(ui,s,{spark,star,strategy,mini}){
+  if(typeof wdShortView==='function'&&ui.shortView!=='all')return wdShortView(ui,s,mini)
   const {tag,btn,search,num,ret,pct,ratio}=weeklyUI
   const cat=ui.category||'first',m=wdRankModel(cat),risk=m==='risk'
   const {lists,count}=s.priority
@@ -203,7 +204,7 @@ function wdRankView(ui,s,{spark,star,strategy}){
     const sectors=[['',source],...[...groups].sort((a,b)=>b[1]-a[1])]
     const sidebar=ui.sectors?'<aside class="wp-sectors"><b>行业筛选</b><small>当前分类入选数</small>'+
       sectors.map(([name,n])=>btn('sector:'+encodeURIComponent(name),esc(name||'不限行业')+' <span>'+n+'</span>','','wp-cat '+(name===(ui.sector||'')?'on':''))).join('')+'</aside>':''
-    return '<section class="panel pad wp-board '+(risk?'wp-danger':'')+'">'+(ui.fromHome?btn('v:0','返回本周观察','back','link mb'):'')+'<div class="row wrap"><div class="flex wrap"><h2>机会发现</h2>'+tag(s.day)+tag(weeklyUI.marketNames[s.market.state][0],'amber')+
+    return (typeof wdShortSwitch==='function'?wdShortSwitch(ui,s):'')+'<section class="panel pad wp-board '+(risk?'wp-danger':'')+'">'+(ui.fromHome?btn('v:0','返回本周观察','back','link mb'):'')+'<div class="row wrap"><div class="flex wrap"><h2>'+(typeof wdShortSwitch==='function'?'全部分类':'机会发现')+'</h2>'+tag(s.day)+tag(weeklyUI.marketNames[s.market.state][0],'amber')+
       (ui.accountBlock?tag(esc(ui.accountBlock)):'')+'</div><div class="flex wrap">'+btn('sectors','行业筛选'+(ui.sector?' · '+esc(ui.sector):''),'filter',ui.sectors?'btn teal':'btn')+btn('boards','更多榜单','','link')+btn('export','交给金融 Agent','agent','link')+search(ui.keyword,'名称、代码、行业或概念')+'</div></div>'+
       '<div class="wp-cats '+(ui.moreCats?'wp-show':'')+'">'+wdRankGroups.map(([label,pairs])=>'<div><small>'+label+'</small>'+pairs.map(([k,name])=>btn('category:'+k,name+' <span>'+universe(k).length+'</span>','','wp-cat '+(k===cat?'on':''))).join('')+'</div>').join('')+btn('moreCats',ui.moreCats?'收起分类 ↑':'全部分类 ↓','','wp-more link')+'</div>'+
       '<div class="wp-board-grid">'+sidebar+'<div class="wp-main"><div class="wp-breakdown"><div class="row wrap"><div class="flex wrap"><b>'+wdModels[m][0]+'</b>'+(cat==='first'?'合并 '+count+' 次入选，去重后 '+source+' 只':wdLabels[cat]+' · '+source+' 只')+'</div>'+

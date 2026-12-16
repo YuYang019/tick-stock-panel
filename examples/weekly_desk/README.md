@@ -15,11 +15,35 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.9.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.10.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.10.0 研究轮换、动态持仓与策略验证
+
+[使用说明与模拟规则](../../docs/research/weekly-desk-510.md) · [验收矩阵](../../docs/research/weekly-desk-510-checklist.md) · [回补对照](../../docs/research/weekly-reentry-510.md)
+
+导入 `weekly-desk-v5.10.0.zip` 后重启，刷新 `/weekly-desk`。5.9 配套宿主可继续使用。已有登记、观察组、规则与私人记录保留各自原有的存储范围。回退用扩展管理的回退按钮，再重启。旧版忽略新建的模拟和名单目录。
+
+### 补齐模拟输入
+
+机会发现、持仓与组合风险沿用已有行情和 P0。为独立模拟另准备交易日历、涨跌停价和停牌表。先按[行情归档](../../docs/market-archive.md)与 [P0](../../docs/research/market-p0.md) 同步行情，再把以下命令接到现有数据同步流程末尾。使用宿主实际数据目录。不要在代码或日志中填写令牌。
+
+```bash
+uv run scripts/sync_weekly_validation.py "$DATA_DIR"
+```
+
+该命令只读现有 OSS 原始清单及相应的限价和停牌对象，复用本地校验通过的缓存。Tushare 补日历及停牌尾部。沿用 ALI_OSS_REGION、ALI_OSS_BUCKET、ALI_OSS_AK、ALI_OSS_SK 和 TUSHARE_TOKEN 环境变量。无需给运行时扩展分配凭据。也可离线导入已恢复的同一归档副本。
+
+```bash
+backend/.venv/bin/python scripts/sync_weekly_validation.py "$DATA_DIR" --local "$RAW_DIR" --through "$LAST_VERIFIED_DATE"
+```
+
+RAW_DIR 下应有 SSE 逐自然日 `cal.parquet`、`stk_limit/*.parquet` 和 `suspend_d/*.parquet`，字段采用原始 Tushare 命名。停牌可能为空，须按归档完整覆盖日声明 LAST_VERIFIED_DATE（YYYY-MM-DD），不能把最后一条停牌记录当成数据已覆盖的证明。日历覆盖到当周周五才能提前识别节假日短周。校验成功才切换 `research/weekly-validation-inputs/current.json`。旧输入、回测历史与修订记录不自动清理，请监控磁盘。
+
+宿主每 15 分钟独立检查盘后数据、研究名单和模拟输入。首次计算较慢，旧结果会保留到新版本通过核账。缺日历、限价、停牌或 P0 时只暂停依赖它们的验证。可在“往期追踪 → 策略验证”查看状态、重建历史。前瞻从资料齐备的实际交易日收盘开始，历史重建不能修改前瞻记录。
 
 ## 5.9.0 个股诊断与长期观察
 

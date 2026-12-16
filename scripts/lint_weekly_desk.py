@@ -163,6 +163,7 @@ def backend():
             "examples/weekly_desk",
             "scripts/check_agent_skills.py",
             "scripts/check_ui_contracts.py",
+            "scripts/sync_weekly_validation.py",
             "tests/e2e/weekly-desk",
             "scripts/lint_weekly_desk.py",
             "scripts/test_stock_checks.py",

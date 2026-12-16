@@ -137,4 +137,31 @@ def seed(root, friday):
             ),
         )
         put("daily_basic/" + month + "01", part.with_columns(total_mv=pl.lit(1e6)))
+    # A calendar with synthetic non-trading Tuesdays and Thursdays is intentional.
+    put(
+        "stock_basic/L",
+        members.select("ts_code", "name", delist_date=pl.lit(None, dtype=pl.String)),
+    )
+    put(
+        "stock_basic/D",
+        members.head(0).select(
+            "ts_code", "name", delist_date=pl.lit(None, dtype=pl.String)
+        ),
+    )
+    raw = root / "research/weekly-validation-inputs"
+    for name in ["suspend_d", "stk_limit"]:
+        (raw / name).mkdir(parents=True)
+    stop = calendar.head(0).with_columns(
+        suspend_timing=pl.lit(None, dtype=pl.String),
+        suspend_type=pl.lit(None, dtype=pl.String),
+    )
+    stop.write_parquet(raw / "suspend_d/test.parquet")
+    calendar.with_columns(
+        up_limit=pl.lit(10000.0), down_limit=pl.lit(0.01)
+    ).write_parquet(raw / "stk_limit/test.parquet")
+    natural = [(friday - timedelta(days=i)).strftime("%Y%m%d") for i in range(86 * 7)]
+    pl.DataFrame(
+        dict(cal_date=natural, is_open=[int(d in dates) for d in natural])
+    ).write_parquet(raw / "cal.parquet")
+    (raw / "coverage.json").write_text(json.dumps(dict(through=dates[-1])))
     (home / "current.json").write_text(json.dumps({"end": dates[-1], "files": files}))

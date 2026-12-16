@@ -347,7 +347,7 @@ function weeklyScreens(ui, s) {
         (filter === 'watch' && watches.has(k)))
     )
   }
-  const scoring = mode===7&&s.priority ? wdRankView(ui,s,{spark,star,strategy}) : null
+  const scoring = mode===7&&s.priority ? wdRankView(ui,s,{spark,star,strategy,mini}) : null
   function listed() {
     if(scoring)return scoring.listed()
     if (mode === 6) return quality.keys()
