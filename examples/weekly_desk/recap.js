@@ -111,11 +111,23 @@ function wdMidSignals(ui,s){
 }
 function wdMidweek(ui,s,latest){
   const {btn}=weeklyUI
-  if(!latest)return '<div class="wm-asof">历史回看 · 周收 '+esc(s.day)+'</div>'
+  if(!latest)return '<small class="wm-asof">历史回看 · 周收 '+esc(s.day)+'</small>'
   const t=ui.tape?.tracking
   const active=t?.day>s.day&&t.days?.at(-1)===t.day
-  const label=active?(t.stale?'上次日收 ':'日收 ')+esc(t.day)+(t.stale?' · 待更新':' · 周中涨跌从上周收盘算起'):t?.day===s.day&&!t.stale?'日线与周收同日':'日线待更新'
-  return `<div class="wm-asof"><div class="row wrap"><span>周线名单 ${esc(s.day)}　·　${label}</span><div class="flex wrap">${t?.stale||!t?.day?btn('midRefresh','核对日收','history','link'):''}${btn('wpTape','盘后预警','next','link')}</div></div></div>`
+  const compact=!active||t.day.slice(0,4)===s.day.slice(0,4)
+  const stamp=day=>compact?`<time datetime="${esc(day)}"><span class="wm-year">${esc(day.slice(0,5))}</span>${esc(day.slice(5))}</time>`:esc(day)
+  const label=active?(t.stale?'上次日收 ':'日收 ')+stamp(t.day)+(t.stale?' · 待更新':''):t?.day===s.day&&!t.stale?'日线与周收同日':'日线待更新'
+  return `<small class="wm-asof" title="周收 ${esc(s.day)} · 周中涨跌从上周收盘算起">周线 ${stamp(s.day)}　·　${label}</small>
+    <div class="flex wrap wm-alerts">${t?.stale||!t?.day?btn('midRefresh','核对日收','history','link'):''}${btn('wpTape','盘后预警','next','link')}</div>`
+}
+
+function wdWeekTools(ui,s,controls){
+  const {btn}=weeklyUI
+  const tabs=[['focus','本周重点'],['start','刚刚启动'],['quality','优质趋势'],['near','回踩观察'],['cycle','周期反转']]
+  const ten=ui.rounds&&s.priority&&(!ui.recap||ui.recap==='ten')
+  const tab=ui.recap||'focus'
+  const choices=tabs.map(([key,text])=>btn('recap:'+key,text,'',!ten&&tab===key?'on':'')).join('')
+  return `<div class="wm-week-tools"><div class="recap-tabs wm-week-tabs">${ui.rounds&&s.priority?btn('homeTen','优先十只','',ten?'on':''):''}${choices}</div>${controls}</div>`
 }
 function wdObservationQuote(ui,s,k){
   const {ret,num,ratio}=weeklyUI
@@ -214,7 +226,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
   const original=wdRecapRows(s,tab,ids)
   const list=ui.original?original:wdRecapRows(s,tab,ids,ui.preferences)
   const skipped=original.filter(x=>!list.some(t=>t.key===x.key)).map(x=>name(x.key))
-  const tabs=[['focus','本周重点'],['start','刚刚启动'],['quality','优质趋势'],['near','回踩观察'],['cycle','周期反转']]
+  const comparison=`<div class="row wrap wp-compare"><small>${ui.original?'原始名单':skipped.length?'按偏好让出 '+skipped.length+' 个位置 · '+skipped.join('、'):'已应用研究偏好'}${list.length<5?' · 符合条件 '+list.length+' 只':''}</small>${link('original',ui.original?'应用研究偏好':'对照原始名单')}</div>`
   const more={focus:link('recapHelp','名单来源'),start:link('rt:1','趋势突破')+link('rt:5','启动预警'),
     quality:link('quality:top','质量前 10%'),near:link('quality:near','全部回踩'),cycle:link('rt:2','放量收复')}
   const info=tab==='near'?'试用筛选 · 回落至上行十周线上方 3% 以内。越近不代表越值得买。':
@@ -224,10 +236,10 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
     ${!ui.rounds&&s.priority&&typeof wdShortHome==='function'?wdShortHome(ui,s):''}
     <section class="panel wm-card"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
       ${interactive?wmControls(ui,s):''}
-      <div class="flex wrap">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
       ${wdMidweek(ui,s,latest)}
-      ${mid?wmSection(ui,s,spark):`<div class="recap-tabs wm-week-tabs">${ui.rounds&&s.priority?btn('homeTen','优先十只','',ten?'on':''):''}${tabs.map(([key,text])=>btn('recap:'+key,text,'',!ten&&tab===key?'on':'')).join('')}</div>
-      ${ten?wdHomeTable(ui,s):`<div class="row wrap wp-compare"><small>${ui.original?'原始名单':skipped.length?'按偏好让出 '+skipped.length+' 个位置 · '+skipped.join('、'):'已应用研究偏好'}${list.length<5?' · 符合条件 '+list.length+' 只':''}</small>${link('original',ui.original?'应用研究偏好':'对照原始名单')}</div>
+      <div class="flex wrap wm-actions">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
+      ${mid?wmSection(ui,s,spark):`
+      ${ten?wdHomeTable(ui,s):`${wdWeekTools(ui,s,comparison)}
       <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>
       ${list.map(observation).join('')||'<div class="empty">'+(!s.quality&&['near','quality'].includes(tab)?'质量资料暂不可用。':'暂无其他符合条件的标的。')+'</div>'}
       `}
@@ -239,7 +251,8 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
 
 function wdRecapHelp(){
   return `<div class="hint teal">优先十只和各分类按已完成周筛选。周中用最新可核对的日收看变化，周收确认后再更新正式名单。</div>
-    <p class="mt">默认看两只质量前 10% 且结构完好的股票、一只趋势突破、一只回踩和一只放量收复。按各榜顺序取样，已登记持仓单列，同股不重复，允许留空。研究偏好只改变首页展示，完整名单可随时对照。它们没有共同的买入排名。</p>
+    <p class="mt">优先十只先看综合前五，再由启动预警和原榜补位。少看重复只调整前五中近四周重复出现的席位，点替换数量可查看明细。</p>
+    <p class="mt">本周重点默认看两只质量前 10% 且结构完好的股票、一只趋势突破、一只回踩和一只放量收复。按各榜顺序取样，已登记持仓单列，同股不重复，允许留空。研究偏好只改变首页展示，完整名单可随时对照。它们没有共同的买入排名。</p>
     <h3 class="gap">四类观察</h3>
     <p class="mt">刚刚启动并列展示趋势突破与启动预警，预警本身不能开仓。优质趋势要求守住上行十周线。周期反转展示放量收复，行业周期仍需另行验证。</p>
     <p class="mt">回踩观察为试用筛选。在结构完好的质量前 10% 中，取周收回落、未触发正式趋势突破、距上行十周线不超过 3% 的标的。按距离由近到远展示，接近均线不代表支撑已经确认，不触发买入或追加。</p>

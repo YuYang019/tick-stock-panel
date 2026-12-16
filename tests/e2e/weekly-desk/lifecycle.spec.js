@@ -67,3 +67,54 @@ test('本周变化与完整榜分开，按来源保留筛选', async ({desk})=>{
   await filter.selectOption('')
   await expect(app.locator('[data-wb-total]')).toContainText('100')
 })
+
+test('本周观察的日期和分类合并为两行，切换去重、原榜和手机宽度仍可操作', async ({ desk, page }) => {
+  const { app, click, capture, day } = desk
+  const card = app.locator('.wm-card')
+  const toggle = card.getByRole('switch', { name: '少看重复' })
+  const rows = card.locator('[data-source=priority]')
+  await expect(rows).toHaveCount(10)
+  await expect(toggle).toBeEnabled()
+  const measure = () => card.evaluate(el => {
+    const box = selector => el.querySelector(selector).getBoundingClientRect()
+    const center = selector => box(selector).y + box(selector).height / 2
+    return {
+      first: box('[data-source=priority]').y - el.getBoundingClientRect().y,
+      heading: Math.abs(center('.wm-asof') - center('.recap-top h2')),
+      tools: Math.abs(center('.wm-week-tabs') - center('[data-a=original]')),
+    }
+  })
+  await page.evaluate(() => document.fonts.ready)
+  await expect(card.locator('time').first()).toHaveAttribute('datetime',day)
+  const before = await measure()
+  expect(before.first).toBeLessThan(160)
+  expect(before.heading).toBeLessThan(3)
+  expect(before.tools).toBeLessThan(3)
+  await toggle.press('Space')
+  await expect(toggle).toBeChecked()
+  await expect(card.locator('.wm-changes')).toContainText('替换')
+  expect(Math.abs((await measure()).first-before.first)).toBeLessThan(2)
+  await click('freshInfo')
+  await expect(app.locator('#sheet-content')).toContainText('近四周')
+  await click('close')
+  await click('original')
+  await expect(toggle).toHaveCount(0)
+  await expect(card.locator('.wp-compare')).toContainText('原始名单')
+  await click('original')
+  await expect(toggle).toBeChecked()
+  for (const width of [1280, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 950 })
+    await fit(app)
+    await expect(card.locator('.wm-week-tabs button')).toHaveCount(6)
+    await expect(toggle).toBeVisible()
+    await expect(card.locator('[data-a=original]')).toBeVisible()
+    expect(await card.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    if (width===390) await capture('compact-phone',card)
+  }
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await click('recap:focus')
+  await expect(card.locator('.wm-week-tabs .on')).toHaveText('本周重点')
+  await click('homeTen')
+  await expect(rows).toHaveCount(10)
+})

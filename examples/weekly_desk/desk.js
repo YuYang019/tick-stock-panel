@@ -737,9 +737,12 @@ function mountDesk(el,ctx){
       ui.weeklyReplay=true;ui.replayAt=v;ui.replay=ui.stock;ui.replayScroll=box.scrollTop
       render();main.focus({preventScroll:true});return
     }
+    if(a==='freshInfo'&&data?.shortlist?.rotation_ready)return drawer('少看重复',lifeRotationNote(data))
     if(a==='freshList'){
       ui.fresh=!ui.fresh;ui.shortPage=0;ui.shortScore=''
-      return render(box.scrollTop)
+      render(box.scrollTop)
+      $('[data-a="freshList"]')?.focus({preventScroll:true})
+      return
     }
     if(a==='homeTen'){ui.recap='ten';ui.original=false;return render(box.scrollTop)}
     if(data&&typeof wdShortAction==='function'&&wdShortAction(a,v,{ui,s:data,go,render,box,body,changeLong,currentWeek,toast,remember,reset}))return

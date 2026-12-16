@@ -161,13 +161,19 @@ function lifeChanges(s,k){
 function lifeReading(ui,s){
   return ui.fresh&&s.shortlist.rotation_ready?s.shortlist.rotation.selected:s.shortlist.selected
 }
-function lifeRotation(ui,s){
+function lifeRotationNote(s){
+  const name=k=>esc(s.stocks[k]?.name||k)
+  return (s.shortlist.rotation.changes.map(x=>name(x.removed)+' → '+name(x.added)).join('，')||'本周没有可替换位置')+
+    ' · 仅让出前五内近四周重复席位，不改变关注和正式优先级。'
+}
+function lifeRotation(ui,s,compact=false){
   const v=s.shortlist
   if(!v)return ''
   const label=v.rotation_ready?'少看重复':'少看重复 · 待补历史'
-  const name=k=>esc(s.stocks[k]?.name||k)
-  return `<div class="life-toggle"><button class="btn" data-a="freshList" aria-pressed="${!!ui.fresh&&!!v.rotation_ready}" ${v.rotation_ready?'':'disabled'}>${label}</button>
-    ${ui.fresh&&v.rotation_ready?'<small>'+(v.rotation.changes.map(x=>name(x.removed)+' → '+name(x.added)).join('，')||'本周没有可替换位置')+' · 仅让出前五内近四周重复席位，不改变关注和正式优先级。</small>':''}</div>`
+  const active=!!ui.fresh&&!!v.rotation_ready
+  const state=compact?`role="switch" aria-checked="${active}" title="减少前五中近四周重复出现的标的"`:`aria-pressed="${active}"`
+  return `<div class="life-toggle"><button class="btn" data-a="freshList" ${state} ${v.rotation_ready?'':'disabled'}>${label}</button>
+    ${active&&!compact?'<small>'+lifeRotationNote(s)+'</small>':''}</div>`
 }
 function lifeCompare(report){
   const {num,pct}=weeklyUI

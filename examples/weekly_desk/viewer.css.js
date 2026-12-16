@@ -1,11 +1,10 @@
 const vwCss=`
-.wm-card .recap-top{flex-wrap:wrap}
 .wm-views,.wm-board .recap-tabs{display:flex;align-items:center;gap:3px;border-radius:8px;padding:3px;border:1px solid var(--bd);background:var(--canvas)}
 .wm-views button,.wm-board .recap-tabs button,.vw-tools button:not(.link){padding:6px 12px;color:var(--mut);font-size:13px;border-radius:5px}
 .wm-views button.on,.wm-board .recap-tabs button.on,.vw-tools button.on{background:var(--tint);color:var(--blue);font-weight:600}
 .wm-views .wm-auto{font-size:11px;padding:5px 7px;color:var(--dim)}
 .wm-views .wm-auto[aria-pressed=true]{color:var(--blue)}
-.wm-week-tabs{margin:10px 16px;flex-wrap:wrap}
+.wm-card .wm-views button{padding-block:5px}
 .wm-head{padding:10px 16px;gap:10px}
 .wm-head .select,.wm-head .btn{font-size:12px}
 .wm-row{display:grid;grid-template-columns:23px minmax(118px,1.1fr) 1fr .83fr .8fr .9fr 1.64fr 1.16fr 1.28fr 27px;align-items:center;gap:10px;min-height:64px;padding:7px 16px;border-top:var(--sep);font-size:13px}
@@ -30,8 +29,7 @@ const vwCss=`
  .wm-row>*:nth-child(3),.wm-row>*:nth-child(9){display:none}
 }
 @container(max-width:730px){
- .wm-head,.wm-card .recap-top{padding:10px}
- .wm-asof{padding:6px 10px}
+ .wm-head{padding:10px}
  .wm-head>.flex{width:100%;justify-content:space-between}
  .wm-head .recap-tabs{order:0}
  .wm-row small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

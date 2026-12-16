@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.17.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.17.1.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.17.1 本周观察紧凑布局
+
+从 5.17.0 升级时导入 `weekly-desk-v5.17.1.zip` 并重启宿主。日期与预警合并到标题行，分类、去重开关与原榜对照共用下方一行。保留原有筛选、排序、研究偏好及交易规则。无需更新 MCP、Skills 或三库。
 
 ## 5.17.0 周中异动与三栏详情
 
