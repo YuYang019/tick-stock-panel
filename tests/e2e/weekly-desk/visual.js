@@ -43,6 +43,7 @@ async function theme(page, dark) {
 }
 
 async function tableReady(app) {
+  if (await app.locator('[data-a="homeTen"].on').count()) await app.locator('[data-a="recap:focus"]').click()
   const rows = app.locator('.recap-row[data-source]')
   await expect(rows).toHaveCount(5)
   const table = rows.first().locator('..')

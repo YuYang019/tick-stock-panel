@@ -15,11 +15,17 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.10.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.11.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.11.0 投资工作台、跟踪与决策复盘
+
+[新版入口、使用方法和研究边界](../../docs/research/weekly-desk-511.md)。四个工作区共用个股图表和证据。关注表支持跨来源去重和相对强度排序。登记删除不触发清仓。自动跟踪个人历史需要用户明确选择经核对的完整趋势仓成交文件。公共轮次依赖完整交易日、停牌和限价资料，缺档时不生成虚构的退出。
+
+导入 `weekly-desk-v5.11.0.zip` 后重启宿主。首次升级可在研究中心重建历史。旧前瞻记录保持原样，新前瞻从新版本的完整收盘开始。安装包不含账户、行情和研究样本。
 
 ## 5.10.0 研究轮换、动态持仓与策略验证
 

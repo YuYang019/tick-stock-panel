@@ -203,16 +203,20 @@ function wdBookPanel(el,ctx,tools,account){
     const b=holdingBudget(inputs)
     if(b.lock)locks.add(key)
     const canValue=(paper||state.verified)&&assets>0&&cash>=0&&!partial&&paperMatch
+    // Keep confirmed funds with this snapshot while asynchronous risk checks finish.
+    summary.funds=canValue?{assets,peak:state.verified?peakValue:null}:null
     function refresh(plan){
       if(!dynamic||!tools.current())return
       summary.plan=plan
       const costs=new Map(rows.map(r=>[r.symbol,{cost:Number.isFinite(r.cost)&&r.cost>0?r.cost:null,
         ...(Number.isSafeInteger(r.sellable)?{sellable:r.sellable}:{})}]))
       wdPortfolioRefresh(ctx.api,session,data,rules,tools.tape,{
-        current:()=>!disposed&&current===ticket&&tools.current(),source:snapshot.swing.source_id,
+        current:()=>session.account===state&&tools.current(),source:snapshot.swing.source_id,
         unmatched:!paperMatch,cycles,locked:locks.has(key),assets:canValue?assets:null,
         peak:state.verified?peakValue:null,plan,costs,watch:[...watch],
         repaint(){
+          if(disposed){tools.onSummary?.(summary);return}
+          if(current!==ticket)return
           tabs.paint()
           for(const box of el.querySelectorAll('[data-pf-detail]')){
             box.innerHTML=wdPortfolioDetail(summary,box.dataset.pfDetail,tools.tape,data)

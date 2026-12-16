@@ -1,6 +1,6 @@
 // Account numbers here belong exclusively to the versioned simulation.
 const wdValidationGroups={A:'现行基线',B:'周线保护',C:'日周联动'}
-const wdVReasons={
+const wdVReasons={reentry:'旧仓再入',reset:'整理再突破',
   overextended:'再突破 · 超过涨幅上限',renewed:'减仓后盈利再突破',lot_size:'不满足拆分手数',trend:'强市趋势突破',cycle:'过渡市放量收复',volume:'放量触高后次周收低',blade:'放量断头铡刀',
   high:'放量新高顶分型',ma10:'失守十周线',ma24:'失守二十四周线',delist:'退市',open:'尚未平仓',
   suspension:'停牌',limit_up:'涨停',limit_down:'跌停',missing:'缺少报价',price_error:'价格异常',
@@ -59,17 +59,19 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
   function detail(row,group){
     const c=group==='C',a=group==='A'
     const text=a?'按已完成周的退出线复核，不提前减仓。':c?'周线保护、放量新高顶分型和放量断头铡刀，先确认的条件只减半一次。':'放量触及此前 26 周高点，次周收低，趋势仓模拟减半一次。'
-    const base=current.accounts[0],gain=row.cagr-base.cagr,risk=row.dd-base.dd
+    const base=selected()[0],gain=row.cagr-base.cagr,risk=row.dd-base.dd
     const diff=v=>(v>0?'+':'')+num(v*100,2)+' 个百分点'
     return `<aside class="wv-info"><h2>${icon(group)}${labels[group]} · 规则</h2>
        <p>强市趋势突破，过渡市空仓时可试仓。趋势仓看十周线，周期仓看二十四周线。</p><p>${text}</p>
        <small>正式退出优先 · 下一可成交开盘 · 仅模拟</small>
        <div class="wv-note">对照基线　年化 ${a||row.cagr==null?'—':diff(gain)}<br/>最大回撤${a?'　—':(risk>=0?'收窄 ':'扩大 ')+num(Math.abs(risk)*100,2)+' 个百分点'}</div></aside>`
   }
+  const selected=()=>!state.variant||state.variant==='base'?current?.accounts:current?.experiments?.filter(a=>a.variant===state.variant)
   function draw(){
     ++serial
     const {kind,slots,group,metric}=state,forward=kind==='forward'
-    const rows=current?.accounts,head=current?.head,busy=current?.busy
+    if(selected()?.length!==3)state.variant='base'
+    const rows=selected(),head=current?.head,busy=current?.busy
     const until=head?.day
     const error=current?.error
     const header=`<div class="row wrap mb"><div class="flex wrap">${choices()}${head?'<small>'+esc(head.start)+' 至 '+esc(until)+'</small>':''}</div>
@@ -85,7 +87,7 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     }
     const a=rows.find(x=>x.group===group),pair=current.paired
     const pending=head.gaps?.length||0
-    node.innerHTML=header+info+`<section class="panel pad wv-main">
+    node.innerHTML=header+info+(current.experiments?.length?wdLabHeader(current,state,sub):'')+`<section class="panel pad wv-main">
      <div class="row wrap"><div class="flex wrap"><h2>三组策略对照</h2>${tag(forward?(pending?'含补算':current.weeks>=52?'已达复核周数':'积累中'):'历史回测','blue')}
      <span class="sm">初始 100 万元 · 首仓 20% · 已完成 ${current.weeks} 周</span></div>
      <div class="flex wrap">${sub('slots',[[2,'两只持仓'],[3,'三只持仓']],slots)}${sub('metric',[['net','净值'],['dd','回撤']],metric)}</div></div>
@@ -127,7 +129,7 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     const id=++serial,cursor=state.cursor||0,book=state.book||'events'
     el.textContent='正在核对流水…'
     try{
-      const r=await api(`validation/events?${params()}&revision=${current.head.revision}&group=${state.group}&book=${book}&cursor=${cursor}`)
+      const r=await api(`validation/events?${params()}&revision=${current.head.revision}&group=${state.group}&variant=${state.variant||'base'}&book=${book}&cursor=${cursor}`)
       if(!live()||id!==serial)return
       if(r.revision!==current.head.revision||r.cursor!==cursor)throw Error()
       const labels={watch:'仅观察',filled:'成交',deferred:'顺延',pending:'排队',rejected:'未成',superseded:'撤换',writeoff:'注销'}
@@ -191,6 +193,7 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
       state.cursor=0
       return refresh()
     }
+    if(d.vVariant){state.variant=d.vVariant;state.cursor=0;return draw()}
     if(d.vGroup||d.vMetric){
       if(d.vGroup){state.group=d.vGroup;state.cursor=0}
       if(d.vMetric)state.metric=d.vMetric

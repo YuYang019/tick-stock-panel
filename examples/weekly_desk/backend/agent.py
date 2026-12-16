@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.10.0"
+VERSION = "5.11.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -357,6 +357,12 @@ def register(parent, context):
         daily_watch.run(root)
         return daily_watch.status(root)
 
+    @internal.get("/waves", include_in_schema=False)
+    def wave_evidence(v: View = Depends(view)):
+        from . import waves
+
+        return v.reply(**waves.projection(v))
+
     @internal.post("/attribution", include_in_schema=False)
     def summarize(ledger: attribution.Ledger, v: View = Depends(view)):
         if str(ledger.trades[-1].day) > v.day:
@@ -364,6 +370,7 @@ def register(parent, context):
         try:
             result = attribution.calculate(ledger)
             attribution.review_exits(v, result)
+            result["rounds"] = attribution.watch_rounds(v, ledger, result)
         except ValueError as exc:
             raise HTTPException(
                 422, "流水不完整，请从首次买入开始，核对数量和交割"

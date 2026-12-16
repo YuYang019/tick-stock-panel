@@ -1,6 +1,6 @@
 """Frozen A/B/C experiments. Never read or mutate a personal trading account."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 import math
 from pathlib import Path
@@ -8,7 +8,7 @@ from statistics import fmean, median
 
 from . import validation_data
 
-VERSION = "weekly-validation-2"
+VERSION = "weekly-validation-3.2"
 GROUPS = ("A", "B", "C")
 CAPITAL = 1_000_000.0
 WINDOW = 26
@@ -55,7 +55,7 @@ class Order:
     ceiling: float = 0.0
 
 
-def _entry(day, symbol, cycle, budget, cash):
+def _entry(day, symbol, cycle, budget, cash, *, multiplier=1, capacity=0.01):
     quote = day.quote(symbol)
     if not quote.close or not quote.scale or quote.delisted:
         return None
@@ -70,9 +70,13 @@ def _entry(day, symbol, cycle, budget, cash):
         )
     )
     ceiling = math.ceil(quote.close * (1 + pct) * 100 - 1e-6) / 100
-    room = min(budget, quote.amount * 0.01)
+    room = min(budget, quote.amount * capacity)
     n = 100 * math.floor(
-        min(room / quote.close, (cash - 5) / (ceiling * 1.00072)) / 100
+        min(
+            room / quote.close,
+            (cash - 5 * multiplier) / (ceiling * (1 + 0.00072 * multiplier)),
+        )
+        / 100
     )
     if n < _lot(symbol):
         return None
@@ -96,13 +100,16 @@ class Position:
     # Observation only. Keep the undiluted unit cost through corporate actions.
     cost_per_unit: float = 0.0
     reviewed: bool = False
+    multiplier: int = 1
+    best: float = 0.0
+    initial: float = 0.0
     exit: date | None = None
     reason: str = "open"
 
     @classmethod
-    def enter(cls, order, day, q):
+    def enter(cls, order, day, q, multiplier=1):
         gross = q.opening * order.qty
-        fee = _fee(gross, day, False)
+        fee = _fee(gross, day, False) * multiplier
         return (
             cls(
                 order,
@@ -110,6 +117,8 @@ class Position:
                 gross + fee,
                 order.qty / q.scale,
                 q.close * q.scale,
+                multiplier=multiplier,
+                initial=q.opening * q.scale,
                 cost_per_unit=(gross + fee) * q.scale / order.qty,
             ),
             gross,
@@ -154,13 +163,14 @@ class Position:
         else:
             self.exit, self.reason, self.units = day, order.reason, 0.0
         gross = qty * q.opening
-        fee = _fee(gross, day, True)
+        fee = _fee(gross, day, True) * self.multiplier
         self.proceeds += gross - fee
         return "filled", order.reason, qty, gross, fee
 
     def observe(self, frame, q, group):
         if q.close and q.scale:
             self.mark = q.close * q.scale
+            self.best = max(self.best, self.mark)
         elif not q.suspended:
             raise ValueError("模拟持仓缺少当日报价且没有停牌依据")
         else:
@@ -202,6 +212,7 @@ def _trade(p, name):
         buy=str(p.bought),
         exit=_date(p.exit),
         cycle=p.entry.reason == "cycle",
+        entry=p.entry.reason,
         cost=p.cost,
         pnl=p.pnl,
         ret=p.ret,
@@ -214,7 +225,14 @@ def _trade(p, name):
 
 
 class Account:
-    def __init__(self, group, slots):
+    def __init__(self, group, slots, variant="base", stress=""):
+        self.multiplier = 2 if stress == "fees" else 1
+        self.capacity = 0.001 if stress == "thin" else 0.01
+        self.weight = 0.4 / slots if stress == "equal" else 0.2
+        self.stress = stress
+        self.variant = variant
+        self.watch = {}
+        self.elapsed = 0
         self.group, self.slots = group, slots
         self.nav = self.cash = self.peak = CAPITAL
         self.locked = self.paused = False
@@ -265,6 +283,12 @@ class Account:
             self.cash += gross - fee
             if p.exit:
                 self.trades.append(_trade(p, q.name))
+                if (
+                    self.variant in ("sold", "both")
+                    and p.reason == "ma10"
+                    and p.best >= 1.2 * p.initial
+                ):
+                    self.watch[symbol] = self.elapsed
                 del self.book[symbol]
             self.log(frame, order, status, reason, qty, gross, fee, p.entry.signal)
         for order in self.buys:
@@ -275,7 +299,8 @@ class Account:
             if problem or q.opening > order.ceiling + 1e-8:
                 self.log(frame, order, "rejected", problem or "over_budget", order.qty)
                 continue
-            p, gross, fee = Position.enter(order, frame.day, q)
+            p, gross, fee = Position.enter(order, frame.day, q, self.multiplier)
+            self.watch.pop(order.symbol, None)
             self.book[order.symbol] = p
             self.cash -= p.cost
             self.log(frame, order, "filled", None, order.qty, gross, fee)
@@ -283,6 +308,9 @@ class Account:
 
     def step(self, frame):
         self.opening(frame)
+        if frame.week is not None:
+            self.elapsed += 1
+            self.watch = {k: t for k, t in self.watch.items() if self.elapsed - t <= 52}
         for symbol, p in self.book.items():
             order = p.observe(frame, frame.quote(symbol), self.group)
             if order:
@@ -351,16 +379,35 @@ class Account:
         free = 1 if cycle else self.slots - len(self.book)
         cash = self.cash
         space = 0.8 * self.nav - value
-        for symbol in frame.cycle if cycle else frame.trend:
+        normal = frame.trend
+        if self.variant in ("reset", "both") and frame.expanded is not None:
+            normal = frame.expanded
+        retry = sorted(
+            (s for s in self.watch if frame.quote(s).rebreak),
+            key=lambda s: (-frame.quote(s).relative, s),
+        )
+        for symbol in frame.cycle if cycle else dict.fromkeys((*retry, *normal)):
             if not free:
                 break
             if symbol in self.book:
                 continue
-            budget = min(space, (0.1 if cycle else 0.2) * self.nav)
-            order = _entry(frame, symbol, cycle, budget, cash)
+            budget = min(space, (0.1 if cycle else self.weight) * self.nav)
+            order = _entry(
+                frame,
+                symbol,
+                cycle,
+                budget,
+                cash,
+                multiplier=self.multiplier,
+                capacity=self.capacity,
+            )
             if order:
+                if not cycle and (symbol in retry or symbol not in frame.trend):
+                    order = replace(
+                        order, reason="reentry" if symbol in retry else "reset"
+                    )
                 ceiling = order.ceiling * order.qty
-                cash -= ceiling + _fee(ceiling, frame.day, False)
+                cash -= ceiling + _fee(ceiling, frame.day, False) * self.multiplier
                 space -= order.qty * frame.quote(symbol).close
                 free -= 1
                 self.buys.append(order)
@@ -390,6 +437,7 @@ class Account:
         ]
         return dict(
             group=self.group,
+            variant=self.variant,
             slots=self.slots,
             nav=self.nav,
             cash=self.cash,
@@ -510,6 +558,18 @@ class Paired:
 
 def replay(tape, start):
     accounts = [Account(group, slots) for slots in (2, 3) for group in GROUPS]
+    experiments = [
+        Account(g, n, v)
+        for v in ("sold", "reset", "both")
+        for n in (2, 3)
+        for g in GROUPS
+    ]
+    stress = [
+        Account(a.group, a.slots, a.variant, mode)
+        for a in accounts + experiments
+        for mode in ("fees", "thin", "equal")
+    ]
+    ledgers = accounts + experiments + stress
     paired = Paired()
     weeks = 0
     last = None
@@ -517,18 +577,32 @@ def replay(tape, start):
         if frame.day < start or (last and frame.day <= last.day):
             raise ValueError("模拟交易日重复或顺序不一致")
         weeks += int(frame.week is not None)
-        for account in accounts:
+        for account in ledgers:
             account.step(frame)
         paired.step(frame)
         last = frame
     if not last:
         raise ValueError("验证时间内无交易日")
+    sensitivity = {}
+    for account in stress:
+        r = account.report(last, start)
+        key = (account.variant, account.group, account.slots)
+        sensitivity.setdefault(key, {})[account.stress] = dict(
+            cagr=r["cagr"], dd=r["dd"]
+        )
+
+    def finish(account):
+        r = account.report(last, start)
+        r["stress"] = sensitivity[account.variant, account.group, account.slots]
+        return r
+
     return dict(
         version=VERSION,
         start=str(start),
         day=str(last.day),
         weeks=weeks,
-        accounts=[a.report(last, start) for a in accounts],
+        accounts=[finish(a) for a in accounts],
+        experiments=[finish(a) for a in experiments],
         paired=paired.report(),
     )
 

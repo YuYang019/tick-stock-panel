@@ -78,3 +78,14 @@ test('the same exposure produces different alerts at 5% and 10% without altering
   assert.doesNotMatch(wdPortfolioHome({rules,summary,tape},s),/将触及暂停线/)
   assert.equal(summary.plan,undefined)
 })
+
+test('returning to workbench before pressure review settles preserves verified funds',()=>{
+  const summary=sample()
+  wdPortfolioMark(summary,s,rules,new Set())
+  summary.funds={assets:3000,peak:4000}
+  const html=wdPortfolioHome({rules,summary,tape},s)
+  assert.match(html,/50.00%/)
+  assert.match(html,/核对中/)
+  assert.doesNotMatch(html,/待补总资产|待补账户高点/)
+  assert.match(wdPortfolioHome({rules:{...rules},summary,tape},s),/待补总资产/)
+})

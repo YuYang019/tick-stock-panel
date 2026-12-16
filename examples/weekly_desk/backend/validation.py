@@ -35,6 +35,12 @@ def _home(root):
     return root / "research" / "weekly-validation" / VERSION
 
 
+def _ledger(root, kind):
+    # Keep old immutable forward sequences readable by the matching release.
+    # A new entry universe needs a new live inception, not backdated fills.
+    return _home(root) / ("forward-511" if kind == "forward" else kind)
+
+
 def raw_path(root):
     folder = root / "research" / "weekly-validation-inputs"
     pointer = folder / "current.json"
@@ -142,7 +148,14 @@ def _check(report):
         or {(a["group"], a["slots"]) for a in report["accounts"]} != expected
     ):
         raise ValueError("incomplete comparison")
-    for a in report["accounts"]:
+    variants = report.get("experiments", [])
+    if variants and (
+        len(variants) != 18
+        or {(a["variant"], a["group"], a["slots"]) for a in variants}
+        != {(v, g, n) for v in ("sold", "reset", "both") for g, n in expected}
+    ):
+        raise ValueError("incomplete reentry comparison")
+    for a in report["accounts"] + variants:
         if a["cash"] < -0.01 or a["nav"] < a["cash"] - 0.01:
             raise ValueError("cash mismatch")
         curve = a["curve"]
@@ -157,9 +170,14 @@ def _check(report):
 def _consistent(old, fresh):
     # Forward decisions are sealed. Do not replace a previously observed
     # position path after a provider revision or a change to a rule.
-    by = {(a["group"], a["slots"]): a for a in fresh["accounts"]}
-    for before in old["accounts"]:
-        after = by[before["group"], before["slots"]]
+    if bool(old.get("experiments")) != bool(fresh.get("experiments")):
+        return False
+    by = {
+        (a.get("variant", "base"), a["group"], a["slots"]): a
+        for a in fresh["accounts"] + fresh.get("experiments", [])
+    }
+    for before in old["accounts"] + old.get("experiments", []):
+        after = by[before.get("variant", "base"), before["group"], before["slots"]]
         for key in ("events", "curve"):
             prev = before[key]
             if prev != after[key][: len(prev)]:
@@ -168,8 +186,7 @@ def _consistent(old, fresh):
 
 
 def _publish(root, kind, cut, job, now, force):
-    home = _home(root)
-    folder = home / kind
+    folder = _ledger(root, kind)
     status = folder / "status.json"
     current = _read(status)
     old = current.get("head")
@@ -259,7 +276,7 @@ def _publish(root, kind, cut, job, now, force):
 
 
 def _work(root, kind, limit, job, now, force):
-    folder = _home(root) / kind
+    folder = _ledger(root, kind)
     status = folder / "status.json"
     try:
         with _owner(_home(root)):
@@ -330,7 +347,7 @@ class Rebuild(BaseModel):
 
 
 def _status(root, kind, cut):
-    home = _home(root) / kind
+    home = _ledger(root, kind)
     state = _read(home / "status.json")
     head = state.get("head")
     if head and cut and head["day"] > str(cut):
@@ -358,6 +375,24 @@ def _status(root, kind, cut):
     return result, report
 
 
+def paired_exits(report, slots):
+    accounts = [a for a in report["accounts"] if a["slots"] == slots]
+    indexed = [
+        {(r["symbol"], r["signal"]): r for r in a.get("trades", []) if r["exit"]}
+        for a in accounts
+    ]
+    if len(indexed) != 3:
+        return []
+    return [
+        dict(indexed[2][k], base=indexed[0][k]["ret"], weekly=indexed[1][k]["ret"])
+        for k in sorted(
+            set.intersection(*(set(m) for m in indexed)),
+            key=lambda k: (k[1], k[0]),
+            reverse=True,
+        )
+    ]
+
+
 def summary(root, kind, cut=None, slots=2):
     result, report = _status(root, kind, cut)
     if report is None:
@@ -375,6 +410,11 @@ def summary(root, kind, cut=None, slots=2):
         row["recent"] = [
             p for p in a["events"] if p["action"] == "half" and p["status"] == "filled"
         ][-3:][::-1]
+        special = [
+            r for r in a.get("trades", []) if r.get("entry") in ("reentry", "reset")
+        ]
+        row["entries"] = len(special)
+        row["direct_pnl"] = sum(r["pnl"] for r in special)
         row["pending_count"] = len(a.get("pending", []))
         return row
 
@@ -382,6 +422,10 @@ def summary(root, kind, cut=None, slots=2):
     return dict(
         result,
         accounts=[slim(a) for a in report["accounts"] if a["slots"] == slots],
+        experiments=[
+            slim(a) for a in report.get("experiments", []) if a["slots"] == slots
+        ],
+        comparison=paired_exits(report, slots),
         paired=pair,
         weeks=report["weeks"],
         engine=report["version"],
@@ -407,6 +451,7 @@ def register(router, context):
     def events(
         kind: Kind,
         group: Group,
+        variant: Literal["base", "sold", "reset", "both"] = "base",
         revision: str = Query(pattern="^[0-9a-f]{64}$"),
         slots: int = Query(2, ge=2, le=3),
         book: Literal["events", "pending", "trades", "paired", "renewed"] = "events",
@@ -418,8 +463,17 @@ def register(router, context):
         if not report or status["head"]["revision"] != revision:
             raise HTTPException(409, "模拟版本已变更，请刷新对照")
         a = next(
-            a for a in report["accounts"] if a["group"] == group and a["slots"] == slots
+            (
+                a
+                for a in report["accounts"] + report.get("experiments", [])
+                if a["group"] == group
+                and a["slots"] == slots
+                and a.get("variant", "base") == variant
+            ),
+            None,
         )
+        if not a:
+            raise HTTPException(409, "请先生成新版验证账本")
         if book == "renewed":
             rows = [r for r in a["events"] if r["action"] == "review"]
         else:

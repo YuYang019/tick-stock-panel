@@ -213,3 +213,38 @@ def missed(view, book):
         )
     ]
     return view.reply(count=len(records), rows=records[:30], since=start)
+
+
+def watch_rounds(view, book, result):
+    """Only the last fully closed cycle of an explicitly reconciled ledger."""
+    from . import extension, waves
+    from .review import close_panel
+
+    latest = {
+        r["symbol"]: r
+        for r in result["cycles"]
+        if r["symbol"] not in result["open_symbols"]
+    }
+    if not latest:
+        return []
+    weeks = extension.calendar(view.root, view.cut, 156)
+    targets = [
+        r
+        for r in latest.values()
+        if r["exit"] >= str(weeks[-min(104, len(weeks))][0][0])
+    ]
+    if not targets:
+        return []
+    pairs = [p for w in weeks for p in w]
+    before = extension._stamp([p for _, p in pairs])
+    index, px = close_panel([[p] for p in pairs], set(latest))
+    if before != extension._stamp([p for _, p in pairs]):
+        raise ValueError("观察窗口报价已变更")
+    days = [str(d) for d, _ in pairs]
+    return waves.qualified(
+        book.trades,
+        targets,
+        days,
+        {k: px[:, j].tolist() for k, j in index.items()},
+        [days.index(str(w[-1][0])) for w in weeks],
+    )

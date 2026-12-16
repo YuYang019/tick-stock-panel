@@ -740,6 +740,7 @@ function weeklyScreens(ui, s) {
       btn('export', '交给金融 Agent', 'agent', alert ? 'btn primary' : 'btn') +
       btn('edit:' + k, '记录研究判断', 'edit', 'btn primary') +
       '</div></div>' +
+      (ui.rounds&&s.insights?wdWaveDetail(ui,s,k):'') +
       '<div class="grid details"><div><section class="panel"><div class="row cap cut wrap"><div class="flex wrap"><h2 class="pageTitle">' +
       esc(r.name) +
       '</h2><div class="md quiet">' +

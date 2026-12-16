@@ -32,6 +32,8 @@ class Quote:
     blade: bool = False
     overextended: bool = False
     gain13: float | None = None
+    rebreak: bool = False
+    relative: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +44,7 @@ class Session:
     trend: tuple
     cycle: tuple
     quote: Callable[[str], Quote]
+    expanded: tuple | None = None
 
 
 def _completed(day, calendar):
@@ -131,7 +134,10 @@ def _signals(weeks, axis):
     gain[13:] = c[13:] / c[:-13] - 1
     stretched = gate & (gain > 0.5)
     gate &= gain <= 0.50
-    return ma10, ma24, confirm, gate, gate & (c >= ma24), stretched, gain
+    from .waves import setup_flags
+
+    tight, cross, _ = setup_flags(c, v, h, ma10, ma30)
+    return ma10, ma24, confirm, gate, gate & (c >= ma24), stretched, gain, tight, cross
 
 
 def _table(files, days):
@@ -202,9 +208,13 @@ def _num(x):
     return float(x) if math.isfinite(x) and x > 0 else None
 
 
-def _block(root, raw, weeks, t0, states, history, assets, axis, calendar, start):
+def _block(
+    root, raw, weeks, t0, states, history, assets, axis, calendar, start, eligible
+):
     ids = {s: i for i, s in enumerate(axis["symbol"])}
-    m10, m24, confirm, can_buy, can_try, stretched, gain = _signals(weeks, axis)
+    m10, m24, confirm, can_buy, can_try, stretched, gain, tight, cross = _signals(
+        weeks, axis
+    )
     # 22 previous sessions cover the longest daily pattern, independent of
     # holiday weeks. No signal is generated from an incomplete week.
     pairs = [p for week in weeks[:32] for p in week][-22:] + [
@@ -235,7 +245,7 @@ def _block(root, raw, weeks, t0, states, history, assets, axis, calendar, start)
                 else None
             )
             state = states[t] if t is not None else ""
-            trend = cycles = ()
+            trend = cycles = expanded = ()
             items = {}
             if t is not None:
                 items = history[day.strftime("%Y%m%d")]
@@ -243,6 +253,15 @@ def _block(root, raw, weeks, t0, states, history, assets, axis, calendar, start)
                     s
                     for s in sorted(items, key=lambda s: -items[s][0])
                     if items[s][2] and can_buy[w, ids[s]]
+                )
+                expanded = tuple(
+                    s
+                    for s in sorted(items, key=lambda s: -items[s][0])
+                    if items[s][2]
+                    and (
+                        can_buy[w, ids[s]]
+                        or (stretched[w, ids[s]] and tight[w, ids[s]])
+                    )
                 )
                 cycles = tuple(
                     s for s, x in items.items() if x[3] and can_try[w, ids[s]]
@@ -272,9 +291,15 @@ def _block(root, raw, weeks, t0, states, history, assets, axis, calendar, start)
                     float(gain[w, j])
                     if t is not None and np.isfinite(gain[w, j])
                     else None,
+                    t is not None
+                    and symbol in eligible[day.strftime("%Y%m%d")]
+                    and bool(cross[w, j] and can_buy[w, j]),
+                    float(gain[w, j])
+                    if t is not None and np.isfinite(gain[w, j])
+                    else 0.0,
                 )
 
-            yield Session(day, t, state, trend, cycles, quote)
+            yield Session(day, t, state, trend, cycles, quote, expanded)
 
 
 def sessions(root, cut, start, raw):
@@ -291,6 +316,18 @@ def sessions(root, cut, start, raw):
     completed = weeks if _completed(weeks[-1][-1][0], calendar) else weeks[:-1]
     history = dict(swing._history(completed, objects, paths[1:], stamp))
     states = _market(root, completed)
+    # A former holding can break out without appearing on either current entry board.
+    dated = [w[-1][0].strftime("%Y%m%d") for w in completed]
+    status = swing._read(
+        [p for kind, _, p in objects if kind == "features"], dated, ["listed", "is_st"]
+    )
+    eligible = {d: set() for d in dated}
+    for day, symbol in (
+        status.filter(pl.col("listed") & ~pl.col("is_st"))
+        .select("trade_date", "ts_code")
+        .iter_rows()
+    ):
+        eligible[day].add(symbol)
     assets = _securities(root)
     symbols = sorted({s for row in history.values() for s in row})
     # Keep the storage axis independent of the decision pool. No order is
@@ -312,4 +349,5 @@ def sessions(root, cut, start, raw):
             axis,
             calendar,
             start,
+            eligible,
         )

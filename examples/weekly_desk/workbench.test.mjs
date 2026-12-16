@@ -1,0 +1,49 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+const source=await readFile(new URL('workbench.js',import.meta.url),'utf8')
+const {rounds,context,keys}=Function(source+';return {rounds:wdRounds,context:wdWaveContext,keys:wdFollowKeys}')()
+const symbol='600000.SH'
+const ends=Array.from({length:53},(_,i)=>new Date(Date.UTC(2025,0,3+i*7)).toISOString().slice(0,10))
+function example(){
+  const exit={symbol,sale:ends[0],origin:'成交复核'}
+  const ui={rounds:{manual:[],imported:[exit],removed:[],bought:[],mine:52,market:26,focus:8,strong:50,cool:4},
+    watches:new Set([symbol]),observed:new Set([symbol]),canFollow:true}
+  const r={active:true,cross:true,tight:true,breaks:[47,51],public:{start:26}}
+  const s={day:ends[51],waves:{ends:ends.slice(0,52),rows:{[symbol]:r}},
+    market:{state:'up'},stocks:{[symbol]:{close:15,m30:9,m10:10,r13:.5,trend_rank:1}}}
+  return {ui,s,r}
+}
+test('last eligible week, cooldown and no permanent removal of a long-term selection',()=>{
+  const {ui,s,r}=example()
+  assert.equal(rounds(ui,s)[0].delayed,true)
+  r.breaks=[46,51]
+  const old=rounds(ui,s)[0]
+  assert.equal(old.alert,true)
+  assert.equal(old.age,52)
+  ui.activeRounds=new Map([[symbol,old]])
+  const x=context(ui,s,symbol)
+  assert.equal(x.retry,true)
+  assert.equal(x.strong,false)
+  assert.equal(x.age,26)
+  assert.deepEqual(keys(ui,s),[symbol])
+  s.waves.ends=ends
+  assert.equal(rounds(ui,s)[0].archived,true)
+  assert.equal(context(ui,s,symbol).pub,null)
+  assert.deepEqual(keys(ui,s),[symbol])
+  ui.canFollow=false
+  assert.deepEqual(rounds(ui,s),[])
+})
+test('a watch is not an order or an automatic exemption from the gain limit',()=>{
+  const {ui,s}=example()
+  ui.activeRounds=new Map([[symbol,rounds(ui,s)[0]]])
+  s.stocks[symbol].r13=.51
+  assert.equal(context(ui,s,symbol).retry,false)
+  assert.equal(context(ui,s,symbol).reset,true)
+  s.stocks[symbol].r13=.2
+  s.market.state='dry'
+  assert.equal(context(ui,s,symbol).retry,false)
+  s.market.state='up'
+  ui.activeRounds.get(symbol).origin='手动补记'
+  assert.equal(context(ui,s,symbol).retry,false)
+})

@@ -31,7 +31,7 @@ def startup(context):
 
 
 def register_scheduled_jobs(context):
-    from . import daily_watch, priority_snapshot, validation
+    from . import daily_watch, priority_snapshot, validation, waves
     from functools import partial
 
     if context.register_interval is not None:
@@ -50,6 +50,9 @@ def register_scheduled_jobs(context):
             "research.weekly-desk.validation",
             15,
             partial(validation.run, Path(context.data_dir)),
+        )
+        context.register_interval(
+            "research.weekly-desk.waves", 15, partial(waves.run, Path(context.data_dir))
         )
         priority_snapshot.scheduled = True
         validation.scheduled = True

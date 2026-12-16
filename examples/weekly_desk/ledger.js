@@ -1,5 +1,5 @@
 // This private view is opt-in. Clearing the view also invalidates pending reads.
-function wdLedger(el,ctx,s,current){
+function wdLedger(el,ctx,s,current,track){
   const {table,pct,num,btn}=weeklyUI
   el.innerHTML='<h2>交易归因 · 首仓与追加贡献</h2>'+
     '<div class="hint gap">完整平仓才计胜负。仅在本次复核时向本机观察台提交已核对的成交，不写入公开研究文件。当前截止 '+s.day+'。</div>'+
@@ -7,6 +7,7 @@ function wdLedger(el,ctx,s,current){
     '<label class="btn">选择成交 JSON<input type="file" data-file hidden accept=".json,application/json"></label>'+
     '<button class="link" data-demo>体验虚拟流水</button></div>'+
     '<div class="sm mt" data-ready></div><div class="row gap wrap"><label><input type="checkbox" data-verified> 已核对同一账户、股数、成交顺序、公司行动和费用</label><button class="btn primary" data-run disabled>计算归因</button></div>'+
+    (track&&current?'<label class="sm mt"><input type="checkbox" data-track-rounds> 此文件为我的趋势仓完整成交，计算后替换本机自动跟踪（不保存流水）</label>':'')+
     '<details class="mt"><summary>导入格式与口径</summary><p class="sm mt">按成交先后提供 JSON 数组。每笔包括 id、day、symbol、qty、price、fee。买入为正股数，卖出为负。原始成交价，费用与税费合计为元。送转可填 split 倍数，现金分红填税后总额 dividend。独立权益记录的 qty 和 price 填 0。仅导入同一账户，须从零持仓开始。按剩余份额比例分摊，卖出净额与首仓和追加成本分别核算。</p></details>'+
     '<div class="gap" data-attribution></div>'+
     (s.day>='2026-12-11'?'<details class="gap"><summary>历史研究对照 · 两只与三只持仓</summary>'+wdResearchAccounts()+'</details>':'')
@@ -73,8 +74,10 @@ function wdLedger(el,ctx,s,current){
         method:'POST',body:JSON.stringify({source,verified:true,trades}),quiet:true,timeoutMs:120000})
       if(n!==seq||!el.isConnected)return
       if(r.meta.day!==s.day||r.meta.source_id!==s.insights.source_id)throw Error()
+      const synced=current&&source==='private'&&get('[data-track-rounds]')?.checked&&Array.isArray(r.rounds)
+      const notice=synced?(track(r.rounds)?'本机已同步 '+r.rounds.length+' 笔符合条件的旧仓，已买回及未清仓股票不入池。':'本机存储失败，未替换跟踪记录。'):''
       const metric=(label,value)=>'<div class="wp-reason"><small>'+label+'</small><strong>'+value+'</strong></div>'
-      box.innerHTML='<h3>'+(r.source==='simulation'?'模拟归因':'个人文件归因')+' · 已平 '+r.closed+' 笔，未平 '+r.open+' 笔</h3><div class="grid g3 mt">'+
+      box.innerHTML=(notice?'<div class="hint mb">'+notice+'</div>':'')+'<h3>'+(r.source==='simulation'?'模拟归因':'个人文件归因')+' · 已平 '+r.closed+' 笔，未平 '+r.open+' 笔</h3><div class="grid g3 mt">'+
         metric('已平净利 / 元',num(r.net))+metric('首仓贡献 / 元',num(r.first))+metric('追加贡献 / 元',num(r.extra))+
         metric('胜率 · 平均盈亏比',pct(r.win_rate,1,false)+' · '+num(r.payoff))+metric('期望 / 元 · 利润因子',num(r.expectancy)+' · '+num(r.factor))+
         metric('最长连亏 · 前三笔贡献',r.streak+' · '+pct(r.top3,1,false))+'</div>'+

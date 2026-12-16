@@ -75,17 +75,18 @@ function wdPortfolioHome(ui,s){
   const {summary,tape}=ui
   if(!summary)return ''
   const r=summary.rules===ui.rules?summary.risk:null
+  const funds=summary.rules===ui.rules?summary.funds:null
   const scenario=r?.scenarios.find(x=>x.level===(summary.level||10))
   const m=wdPortfolioMoney,{btn,pct,tag}=weeklyUI
   const note=r?.locked?'风险已锁定':r?.paused?'已达到暂停线':scenario?.paused?'同跌 '+scenario.level+'% 将触及暂停线':
-    r?.peak?'未触及暂停线':r?.partial||summary.partial?'部分持仓待核对':'资金资料可选'
+    r?.peak?'未触及暂停线':summary.failed?'风险核对失败，保留账户估值':funds?.peak?'正在核对压力情景':r?.partial||summary.partial?'部分持仓待核对':'资金资料可选'
   const value=r?.invested??summary.value
   return `<section class="panel pad gap pf-audit" data-portfolio-home>
     <div class="row wrap"><div class="flex wrap"><h2>组合风险</h2>${tag(note,r?.paused||r?.locked||scenario?.paused?'amber':'blue')}</div>
     ${btn('portfolio','查看组合风险','next','link')}</div>
-    <div class="pf-strip"><span>${summary.partial?'已估值部分':'持仓市值'} <b>${m(value)} 元</b></span><span>总仓位 <b>${r?.assets?pct(value/r.assets,2,false):'待补总资产'}</b></span>
+    <div class="pf-strip"><span>${summary.partial?'已估值部分':'持仓市值'} <b>${m(value)} 元</b></span><span>总仓位 <b>${(r?.assets||funds?.assets)?pct(value/(r?.assets||funds.assets),2,false):'待补总资产'}</b></span>
     <span>同跌 ${scenario?.level||10}% <b class="amber">约损失 ${m(scenario?.loss??value*.1)} 元</b></span>
-    <span>${r?.space<0?'已超暂停线':'距暂停线'} <b>${r?.peak?m(Math.abs(r.space))+' 元':'待补账户高点'}</b></span>
+    <span>${r?.space<0?'已超暂停线':'距暂停线'} <b>${r?.peak?m(Math.abs(r.space))+' 元':funds?.peak?(summary.failed?'核对失败':'核对中'):'待补账户高点'}</b></span>
     <span>全市场预警 <b>${esc(tape?.day||'—')}${!tape?.day||tape.stale||tape.error?' · 待更新':''}</b>　个股日收 ${esc(tape?.tracking?.day||'—')}${tape?.tracking?.stale?' · 待更新':''}</span></div>
     ${r?.stranded?'<p class="amber">仅持现金无法自行恢复，需人工复核。</p>':''}</section>`
 }

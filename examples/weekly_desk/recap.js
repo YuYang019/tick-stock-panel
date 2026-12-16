@@ -76,7 +76,8 @@ function wdRecapAccount(plan){
 
 function wdRecap(ui,s,{spark,star,mini},account,latest){
   const {num,pct,ret,ratio,ic,btn,link,tag,marketNames}=weeklyUI
-  const m=s.market,rules=ui.rules,tab=ui.recap||'focus'
+  const m=s.market,rules=ui.rules,tab=ui.recap==='ten'?'focus':ui.recap||'focus'
+  const ten=ui.rounds&&s.priority&&(!ui.recap||ui.recap==='ten')
   const held=account?.held||ui.summary?.held||[],first=held[0],full=held.length>=rules.slots
   const reduce=first&&['退出','减仓','待核对'].includes(first.action)
   const st=k=>s.stocks[k],name=k=>esc(st(k).name||k)
@@ -161,17 +162,19 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
     quality:link('quality:top','质量前 10%'),near:link('quality:near','全部回踩'),cycle:link('rt:2','放量收复')}
   const info=tab==='near'?'试用筛选 · 回落至上行十周线上方 3% 以内。越近不代表越值得买。':
     paused?'市场暂停新增，继续跟踪原始信号。':'按来源展示，保留原榜名次。顺序不代表买入优先级。'
-  return `<div class="recap">${hero}${latest&&ui.summary&&typeof wdPortfolioHome==='function'?wdPortfolioHome(ui,s):s.insights?wdExposure(account,ui.rules):''}<div class="recap-pair">${positions()}${industries()}</div>
-    ${s.insights?wdEvidenceStrip(ui,s,account):''}
-    ${s.priority&&typeof wdShortHome==='function'?wdShortHome(ui,s):''}
+  return `<div class="recap">${hero}${latest&&ui.summary&&typeof wdPortfolioHome==='function'?wdPortfolioHome(ui,s):s.insights?wdExposure(account,ui.rules):''}<div class="recap-pair">${positions()}${ui.rounds&&s.priority?wdChanged(ui,s):industries()}</div>
+    ${ui.rounds&&s.priority?'<div class="wb-industries">'+industries()+'</div>':''}
+    ${!ui.rounds&&s.priority&&typeof wdShortHome==='function'?wdShortHome(ui,s):''}
     <section class="panel"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
-      <div class="recap-tabs">${tabs.map(([key,text])=>btn('recap:'+key,text,'',tab===key?'on':'')).join('')}</div>
+      <div class="recap-tabs">${ui.rounds&&s.priority?btn('homeTen','优先十只','',ten?'on':''):''}${tabs.map(([key,text])=>btn('recap:'+key,text,'',!ten&&tab===key?'on':'')).join('')}</div>
       <div class="flex wrap">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
-      <div class="row wrap wp-compare"><small>${ui.original?'原始名单':skipped.length?'按偏好让出 '+skipped.length+' 个位置 · '+skipped.join('、'):'已应用研究偏好'}${list.length<5?' · 符合条件 '+list.length+' 只':''}</small>${link('original',ui.original?'应用研究偏好':'对照原始名单')}</div>
+      ${ten?wdHomeTable(ui,s):`<div class="row wrap wp-compare"><small>${ui.original?'原始名单':skipped.length?'按偏好让出 '+skipped.length+' 个位置 · '+skipped.join('、'):'已应用研究偏好'}${list.length<5?' · 符合条件 '+list.length+' 只':''}</small>${link('original',ui.original?'应用研究偏好':'对照原始名单')}</div>
       <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">周收 / 涨跌</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>
       ${list.map(observation).join('')||'<div class="empty">'+(!s.quality&&['near','quality'].includes(tab)?'质量资料暂不可用。':'暂无其他符合条件的标的。')+'</div>'}
-      <div class="row recap-foot"><span>${info}</span><div class="flex">${s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>
+      `}
+      <div class="row recap-foot"><span>${info}</span><div class="flex">${ten?link('short:picks','查看全部重点机会'):s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>
     </section>
+    ${s.insights?wdEvidenceStrip(ui,s,account):''}
     <div class="flex wrap recap-tools">${btn('lookup','查标的','search')}${btn('booktab:1','星标 '+ui.watches.size,'star')}${link('market','市场依据')}${link('mov','往期变化')}</div></div>`
 }
 
