@@ -1,7 +1,7 @@
 // Research notes live in the current browser. The public task is read-only.
 const drKey='weekly-desk.research.v1'
 const drModes={auto:'按行情选题',discover:'首次发现',entry:'参与前复核',conviction:'提高投入前',risk:'转弱复核',profit:'高位复核',reentry:'重新走强',compare:'同业与持仓比较',update:'跟踪更新'}
-const drTitles={discover:'这次走强，值得花时间深研吗？',entry:'突破有没有基本面支持？',conviction:'凭什么提高确信度？',risk:'投资逻辑是否受损？',profit:'盈利兑现能否支撑当前预期？',reentry:'原来的风险消除了吗？',update:'哪些新证据改变了判断？'}
+const drTitles={auto:'按当前行情研究',compare:'哪家公司更值得占用持仓名额？',discover:'这次走强，值得花时间深研吗？',entry:'突破有没有基本面支持？',conviction:'凭什么提高确信度？',risk:'投资逻辑是否受损？',profit:'盈利兑现能否支撑当前预期？',reentry:'原来的风险消除了吗？',update:'哪些新证据改变了判断？'}
 function drScenario(ui,s,k){
   const x=s.insights?.rows[k]
   if(!x)return 'discover'
@@ -54,6 +54,10 @@ function drStore(win){
     const raw=win.localStorage.getItem(drKey)
     if(raw){
       const v=JSON.parse(raw)
+      // 5.15 and older could leave a preference object at the archive key.
+      if(typeof v.bank==='boolean'&&typeof v.insurance==='boolean'&&Array.isArray(v.exclude)&&!('records' in v)){
+        if(!win.localStorage.getItem(wdPreferenceKey))win.localStorage.setItem(wdPreferenceKey,raw)
+      }else{
       if(!['records','sent','news'].every(k=>Array.isArray(v[k])))throw Error()
       for(const r of v.records){
         if(!drDate(r.task?.day)||!r.task.subjects.every(s=>swingCode(s.symbol)))throw Error()
@@ -61,6 +65,7 @@ function drStore(win){
       }
       if(v.news.some(n=>!swingCode(n.symbol)||!drDate(n.day)||typeof n.note!=='string'))throw Error()
       state=v
+      }
     }
   }catch{blocked=true}
   let remote=[],unavailable=false
@@ -199,13 +204,29 @@ function drComparison(task){
   return '<div class="dr-table scroll"><table><thead><tr><th>横向比较</th>'+task.subjects.map(x=>'<th>'+esc(x.name)+'<small>'+esc(x.symbol)+'</small></th>').join('')+'</tr></thead><tbody>'+
     cols.map(([label,val])=>'<tr><td>'+label+'</td>'+task.subjects.map(x=>'<td>'+esc(val(x))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
 }
+// Copy never depends on the archive, account, or a second scan of the market.
+function drSnapshotTask(s,codes,mode){
+  const subjects=codes.map(symbol=>{
+    const r=s.stocks[symbol],e=s.insights?.rows?.[symbol]||{}
+    const methods=(e.lenses||[]).map(id=>s.insights.methods?.[id]).filter(Boolean)
+    return {symbol,name:r.name||symbol,industry:r.l3_name,concepts:Array.isArray(r.concepts)?r.concepts.slice(0,8):[],
+      close:r.close,ma10:r.m10,ma20:e.ma20,prior_high:e.h4,gain13:r.r13,rps:r.rps,volume_ratio:r.vol,
+      relative_windows:e.relative_windows,weekly:e.weekly?.stage||'待核实',daily_at_week_close:e.daily?.stage||'待核实',
+      methods,support:e.support||[],counter:e.counter||[],restrictions:[],industry_above:e.above??'—',industry_total:e.peers??'—'}
+  })
+  const title=drTitles[mode==='auto'?subjects.length>1?'compare':s.insights?.rows?.[codes[0]]?.research_mode||'discover':mode]||drTitles.discover
+  return {subjects,title,cutoff:s.day+'T15:00:00+08:00',
+    narrative_questions:['对照旧预期与新预期，市场在交易什么？经营事实是否发生变化？','为什么可能选择这家公司？请比较同业、替代路线和利润归属，指出预期已兑现多少。'],
+    questions:[...subjects.flatMap(x=>x.methods.slice(0,1).map(m=>x.name+' · '+m.question+' '+m.checks)),title,'列出最强反证、失效条件和下一项可核实事件。'],
+    instructions:['仅使用截止时点已经公开的材料，注明出处、首次公开时间和链接。','区分事实、假设与资料缺口。不能用事后表现解释当时判断。']}
+}
 async function drRequest(ctx,s,k,mode,peers){
   const list=[...peers].sort()
   const query=new URLSearchParams({as_of:friday(s.day),symbol:k,mode,compare:list.join(',')})
   const r=await ctx.api.extensionRequest('research.weekly-desk','research-task?'+query,{timeoutMs:180000,quiet:true})
   const t=r.research_task
   if(r.meta?.source_id!==s.source_id||t?.day!==s.day||t?.source_id!==s.source_id||
-    t?.schema!=='weekly.research.v1'||t.symbol!==k||t.symbols.join()!==[k,...list].join()||
+    t?.schema!=='weekly.research.v1'||(mode!=='auto'&&t.mode!==mode)||!Array.isArray(t.narrative_questions)||!t.subjects.every(x=>Array.isArray(x.methods))||t.symbol!==k||t.symbols.join()!==[k,...list].join()||
     t.subjects.map(x=>x.symbol).join()!==t.symbols.join()||!/^[a-f0-9]{64}$/.test(t.task_id))throw Error('研究任务与观察周不一致，请重新扫描')
   return t
 }
@@ -216,12 +237,11 @@ function drCompose(node,ctx,ui,s,k,compare,toast,close){
   const selected=new Set()
   const known=new Set(ui.canFollow?[...(ui.heldKeys||[]),...(ui.summary?.held||[]).map(p=>p.symbol)]:[])
   let task=null,seq=0,disposed=false,mode=compare?'compare':store.history(k,s.day).length?'update':drScenario(ui,s,k)
-  const options=Object.entries(drModes).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')
+  const options=Object.entries(drTitles).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')
   node.closest('.sheet').classList.add('dr-wide')
   node.innerHTML=`<div class="dr-top row wrap"><div><h2>${esc(s.stocks[k].name)}　<small>${k}</small></h2><small>${s.day} 15:00 北京时间 · 公开行情</small></div>
-   <select class="select" aria-label="研究目的" data-dr-mode>${options}</select></div>
-   <div data-dr-picks></div><div class="hint mt">仅分享预览中的公司和公开证据。不会标注哪只属于持仓，不含成本、股数、资金或私人判断。不会自动发送。</div>
-   <div data-dr-out></div><div class="dr-message" role="status"></div>
+   <details class="dr-aim"><summary>换个研究问题</summary><select class="select" aria-label="研究目的" data-dr-mode>${options}</select></details></div>
+   <div data-dr-picks></div><div data-dr-out></div><div data-dr-status></div><div class="dr-message" role="status"></div>
    <footer class="flex wrap"><button class="btn primary" data-dr-copy disabled>复制研究问题</button><button class="btn" id="download" disabled>下载研究文件</button>
    ${btn('archive:'+k,'研究档案','book','link')}</footer>`
   const get=q=>node.querySelector(q),out=get('[data-dr-out]'),message=get('[role=status]'),members=get('[data-dr-picks]')
@@ -236,7 +256,7 @@ function drCompose(node,ctx,ui,s,k,compare,toast,close){
       <div class="row wrap"><b>选择比较公司 · 已选 ${selected.size} / 4</b>${ui.canFollow?'<button class="link" data-dr-lots>读取本机登记持仓</button>':'<small>历史周不读取当前账户</small>'}</div>
       <div class="flex wrap">${keys.slice(0,24).map(code=>`<button class="btn" data-dr-pick="${code}" aria-pressed="${selected.has(code)}">${selected.has(code)?'✓ ':''}${esc(s.stocks[code].name)}${known.has(code)?' · 持仓':''}</button>`).join('')}</div>
       <form class="flex wrap"><input class="field" placeholder="其他股票的完整名称或代码" name="stock" aria-label="添加比较公司" required><button class="btn">加入比较</button></form>
-      <small>只有勾选的公司会进入任务。若不愿公开持仓关系，请仅选你愿意分享的公司。</small></div>`
+</div>`
     members.querySelector('form').onsubmit=e=>{
       e.preventDefault()
       const ids=wdSymbolIndex(s.stocks).match(e.target.elements.stock.value)
@@ -262,46 +282,72 @@ function drCompose(node,ctx,ui,s,k,compare,toast,close){
     else selected.add(code)
     choices();refresh()
   }
+  function show(t){
+    const x=t.subjects[0]
+    const prior=drLookup(store,k,s.day)
+    const reminder=mode==='update'&&prior.v?'<details class="mt"><summary>对照上次判断 · 仅本机可见</summary><p>'+esc(prior.v.thesis)+'</p><p>上次要查　'+esc(prior.v.next_check)+'</p><p>失效条件　'+esc(prior.v.invalidate)+'</p></details>':''
+    out.innerHTML=`<div class="dr-problem"><h3>${esc(t.title)}</h3>
+      <p>${t.subjects.map(q=>esc(q.name)+' '+esc(q.symbol)).join('　·　')}</p></div>
+      ${reminder}
+      ${mode==='compare'?drComparison(t):`<div class="dr-figures">${[['周收盘',num(x.close)],['13 周涨幅',pct(x.gain13,2)],['相对强度',num(x.rps,1)],['周量比',num(x.volume_ratio)+' ×']].map(([n,v])=>'<span>'+n+'<b>'+v+'</b></span>').join('')}</div>
+      <p>支持　${esc(x.support.join('、')||x.weekly)}</p><p>风险　${esc(nrLimits(x).join(' · ')||'暂无明确反证')}</p>
+      <div class="flex wrap mt">${x.methods.map(m=>tag(esc(m.name),'blue')).join('')}</div>`}
+      <h3 class="gap">市场在定价什么？</h3>
+      ${mode==='compare'?'':nrPanel(x.relative_windows)}
+      <ol>${t.narrative_questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol>
+      <details class="mt"><summary>经营与估值</summary><ol>${t.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol></details>
+      <details class="mt"><summary>预览完整提问</summary><textarea class="field" rows="11" readonly></textarea></details>`
+    get('textarea').value=drPrompt(t)
+    copy.disabled=false
+  }
   async function refresh(){
     const id=++seq
     task=null;copy.disabled=download.disabled=true;message.textContent=''
-    if(mode==='compare'&&!selected.size){out.innerHTML='<div class="empty">先选择对照公司，再逐行比较趋势、风险和待核实的经营证据。</div>';return}
-    out.innerHTML='<p class="mt" role="status">按同一周收准备研究问题…</p>'
+    const status=get('[data-dr-status]')
+    status.replaceChildren()
+    if(mode==='compare'&&!selected.size){out.innerHTML='<div class="empty">选择要和当前标的比较的公司。</div>';return}
+    const peers=mode==='compare'?[...selected].sort():[]
+    const fallback=drSnapshotTask(s,[k,...peers],mode)
+    show(fallback)
+    status.textContent='正在核对完整文件…'
     try{
-      const t=await drRequest(ctx,s,k,mode,mode==='compare'?selected:[])
+      const t=await drRequest(ctx,s,k,mode,peers)
       if(!active()||id!==seq)return
+      const previewOpen=get('textarea').closest('details').open
+      if(!previewOpen)show(t)
       task=t
-      const x=t.subjects[0]
-      const prior=drLookup(store,k,s.day)
-      const reminder=mode==='update'&&prior.v?'<p class="hint mt">仅本机对照 · '+prior.r.task.day+'　'+esc(prior.v.thesis)+'<br>需核对　'+esc(prior.v.next_check)+'<br>失效条件　'+esc(prior.v.invalidate)+'<br>以下任务不含这些记录。</p>':''
-      out.innerHTML=`${reminder}<div class="dr-problem"><div class="flex wrap">${tag(esc(t.mode_label),'blue')}<h3>${esc(t.title)}</h3></div>
-        <p>${t.subjects.map(q=>esc(q.name)+' '+q.symbol).join('　·　')}</p></div>
-        ${mode==='compare'?drComparison(t):`<div class="dr-figures">${[['周收盘',num(x.close)],['13 周涨幅',pct(x.gain13,2)],['相对强度',num(x.rps,1)],['周量比',num(x.volume_ratio)+' ×']].map(([n,v])=>'<span>'+n+'<b>'+v+'</b></span>').join('')}</div>
-        <p>支持　${esc(x.support.join('、')||x.weekly)}</p><p>反证与限制　${esc(nrLimits(x).join(' · ')||'暂缺明确反证，仍需核实经营情况')}</p>`}
-        ${mode==='compare'?'':'<div class="flex wrap mt">'+x.methods.map(m=>tag(esc(m.name),'blue')).join('')+'</div>'}
-        <h3 class="gap">市场在定价什么？</h3>
-        ${mode==='compare'?'':nrPanel(x.relative_windows)}
-        <ol>${t.narrative_questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol>
-        <details class="mt"><summary>经营与估值 · 展开核查依据</summary><ol>${t.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ol></details>
-        <details class="mt"><summary>预览给网页 AI 的问题</summary><textarea class="field" rows="11" readonly></textarea></details>
-        <small>网页 AI 直接回答，无需回填。已连接本机 MCP 的 Agent 可按授权归档。深研任务采用公开默认规则。下载的完整文件另附本页研究评分权重及阈值。</small>`
-      get('textarea').value=drPrompt(t)
-      copy.disabled=download.disabled=false
+      status.replaceChildren()
+      download.disabled=false
     }catch(e){
       if(!active()||id!==seq)return
-      out.innerHTML='<p class="amber">未能核对同周行情，请稍后重试。不会分享过期资料。</p><button class="btn">重试</button>'
-      out.querySelector('button').onclick=refresh
+      if(!get('textarea'))show(fallback)
+      const reason=String(e?.message||'')
+      const detail=/观察周|版本|重新扫描|409/.test(reason)?'数据版本有变化，请重新扫描后再下载。':
+        /404|not found/i.test(reason)?'请检查扩展后端版本并重启服务。':
+        /timeout|超时/i.test(reason)?'完整文件请求超时。':'完整文件暂不可用。'
+      status.innerHTML='<small>已用当前页面行情生成提问。'+detail+'</small><button class="link">重新获取文件</button>'
+      status.querySelector('button').onclick=refresh
     }
   }
-  selector.onchange=()=>{mode=selector.value;choices();refresh()}
+  selector.onchange=()=>{mode=selector.value;selector.closest('details').open=false;choices();refresh()}
   function issue(t){
     try{store.remember(t);return true}catch(e){message.textContent=e.message;return false}
   }
   copy.onclick=async()=>{
-    if(!task)return
-    const saved=issue(task)
-    try{await doc.defaultView.navigator.clipboard.writeText(drPrompt(task));if(saved)message.textContent='已复制，粘贴给金融 Agent 即可。'}
-    catch{get('textarea').closest('details').open=true;get('textarea').select();message.textContent='请手动复制已选中的任务。'}
+    const field=get('textarea')
+    if(!field?.value)return
+    const text=field.value,id=seq
+    if(task)issue(task)
+    try{
+      await doc.defaultView.navigator.clipboard.writeText(text)
+      if(active()&&id===seq)message.textContent='已复制，粘贴给金融 Agent 即可。'
+    }catch{
+      if(!active()||id!==seq)return
+      const current=get('textarea')
+      current.closest('details').open=true
+      current.focus();current.select()
+      message.textContent='浏览器未开放剪贴板，请复制选中的文字。'
+    }
   }
   download.onclick=async()=>{
     if(!task)return

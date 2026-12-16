@@ -26,6 +26,9 @@ const drCss=`
 .dr-block .dr-headline,.dr-block .dr-excerpt,.dr-notice>span:not(.pill){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .dr-block>.flex{margin-top:10px;gap:12px}
 .dr-wide .dr-top{padding-block:7px}
+.dr-wide details.dr-aim{border:0;padding:4px 0;max-width:100%}
+.dr-wide .dr-aim select{margin-top:8px;max-width:100%}
+.dr-wide [data-dr-status]:not(:empty){display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--mut);padding-block:6px}
 .dr-wide .dr-problem{margin-top:14px;padding:12px 14px;border-radius:7px;background:var(--tint)}
 .dr-wide .dr-problem p{margin:6px 0 0;color:var(--ink)}
 .dr-wide .dr-figures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}

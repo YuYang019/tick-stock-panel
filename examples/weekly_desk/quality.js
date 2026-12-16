@@ -149,7 +149,7 @@ function wdQualityView(ui,s,tools) {
   }
   function groupDetail(current,preview=false){
     const {name,count,valid,counts}=current
-    const leaders=members(current)
+    const leaders=members(current).filter(k=>!preview||ui.original||!wdOmit(ui.preferences,k,st(k)))
     return `<section><div class="panel pad"><div class="row"><h2>${esc(name)}</h2><b>${pct(count/valid,1,false)}</b></div>
       <div class="mt"><b class="big teal">${count}</b> / ${valid} 家　前 10% 且结构完好</div>
       <div class="wq-bars">${counts.map((x,i)=>`<div><b>${x??'—'}</b><i style="height:${(x||0)/Math.max(...counts,1)*85}px"></i>${data.days[i].slice(5)}</div>`).join('')}</div></div>

@@ -22,6 +22,18 @@ function wdRecapGroups(groups){
   return selected
 }
 
+function wdDirectionChoices(s,prefs){
+  const q=s.quality
+  if(!q)return []
+  const leaders=new Map()
+  for(const k of q.ranked){
+    const r=s.stocks[k],v=q.rows[k]
+    if(!r||!v?.top||!v.intact||wdOmit(prefs,k,r)||leaders.has(r.l3_name))continue
+    leaders.set(r.l3_name,k)
+  }
+  return q.industries.map((g,index)=>({g,index,k:leaders.get(g.name)})).filter(x=>!prefs||x.k)
+}
+
 function wdRecapRows(s,tab,held,prefs){
   const st=k=>s.stocks[k],q=k=>s.quality.rows[k]
   const quality=(s.quality?.ranked||[]).filter(k=>q(k).top&&q(k).intact)
@@ -74,6 +86,47 @@ function wdRecapAccount(plan){
   return {held,exposure:plan.exposure,assets:plan.assets,cash:plan.cash,weight:plan.invested/plan.assets,blocked:plan.blocked,lock:plan.budget.lock}
 }
 
+function wdMidSignals(ui,s){
+  const tape=ui.tape,tracking=tape?.tracking
+  if(!tracking||tracking.day<=s.day||tracking.stale)return []
+  const events=new Map()
+  if(!tape.stale&&tape.day===tracking.day){
+    for(const x of tape.events||[]){
+      if(x.confirmed_on===tracking.day&&['break','advance','recover_line','surge','rebound'].includes(x.type))
+        events.set(x.symbol,s.insights?.labels?.[x.type]||'日线走强')
+    }
+  }
+  const rows=[]
+  for(const k of Object.keys(tracking.rows||{})){
+    const r=s.stocks[k]
+    if(!r||(!ui.original&&wdOmit(ui.preferences,k,r)))continue
+    const q=wdTracking(tape,s,k)
+    if(!q||q.close<=r.close)continue
+    const high=s.insights?.rows[k]?.h4
+    const reason=events.get(k)||(high>0&&r.close<=high&&q.close>high?'越过前四周高点':
+      r.m10>0&&r.close<r.m10&&q.close>=r.m10?'站回上周十周线':'')
+    if(reason)rows.push({k,reason,change:q.close/r.close-1})
+  }
+  return rows.sort((a,b)=>b.change-a.change||a.k.localeCompare(b.k))
+}
+function wdMidweek(ui,s,latest){
+  const {btn,ret}=weeklyUI
+  if(!latest)return '<div class="wm-asof">历史回看 · 周收 '+esc(s.day)+'</div>'
+  const t=ui.tape?.tracking
+  const active=t?.day>s.day&&t.days?.at(-1)===t.day
+  const label=active?(t.stale?'上次日收 ':'日收 ')+esc(t.day)+(t.stale?' · 待更新':' · 周中涨跌从上周收盘算起'):t?.day===s.day&&!t.stale?'日线与周收同日':'日线待更新'
+  const items=active?wdMidSignals(ui,s):[]
+  const pick=({k,reason,change})=>btn('midStock:'+k,esc(s.stocks[k].name)+'　'+esc(reason)+' '+ret(change,1),'','link')
+  return `<div class="wm-asof"><div class="row wrap"><span>周线名单 ${esc(s.day)}　·　${label}</span><div class="flex wrap">${t?.stale||!t?.day?btn('midRefresh','核对日收','history','link'):''}${btn('wpTape','盘后预警','next','link')}</div></div>
+    ${items.length?'<div class="flex wrap wm-moves"><b>周中异动</b>'+items.slice(0,3).map(pick).join('')+(items.length>3?'<details><summary>全部 '+items.length+' 只</summary><div class="wm-list">'+items.slice(3).map(pick).join('')+'</div></details>':'')+'</div>':''}</div>`
+}
+function wdObservationQuote(ui,s,k){
+  const {ret,num,ratio}=weeklyUI
+  const r=s.stocks[k],q=ui.tape&&wdTracking(ui.tape,s,k)
+  const weekly=num(r.close)+' '+ret(ratio(r.close,r.prev_close),2)
+  return q?`<b>${num(q.close)} ${ret(q.change,2)}</b><small>周中 ${ret(q.close/r.close-1,2)}</small><small>周收 ${weekly}</small>`:
+    `<b>${num(r.close)}</b><small>周涨跌 ${ret(ratio(r.close,r.prev_close),2)}</small>${ui.tape?.tracking?.day>s.day?'<small>日收待核</small>':''}`
+}
 function wdRecap(ui,s,{spark,star,mini},account,latest){
   const {num,pct,ret,ratio,ic,btn,link,tag,marketNames}=weeklyUI
   const m=s.market,rules=ui.rules,tab=ui.recap==='ten'?'focus':ui.recap||'focus'
@@ -126,15 +179,17 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
       ${bottom}${held.length>3?link('v:2','查看全部持仓'):''}</section>`
   }
   function industries(){
-    const q=s.quality,groups=q?.industries||[]
+    const q=s.quality
+    const choices=wdDirectionChoices(s,ui.original?null:ui.preferences)
+    const groups=choices.map(a=>a.g)
     const featured=wdRecapGroups(groups)
     if(ui.allIndustries)groups.forEach((g,i)=>{
       if(!featured.some(v=>v.i===i))featured.push({i,label:'入围家数',score:g.count})
     })
     const rows=featured.map(({i,label,score},j)=>{
-      const g=groups[i],k=q.ranked.find(k=>q.rows[k].top&&q.rows[k].intact&&st(k).l3_name===g.name)
+      const g=groups[i],{index,k}=choices[i]
       const scale=Math.max(...g.counts,1)
-      return `<button class="recap-direction" data-a="industryPeek:${i}">
+      return `<button class="recap-direction" data-a="industryPeek:${index}">
         <span class="clip"><b>${esc(g.name)}</b><small>${label} · ${label==='行业占比'?pct(score,1,false):score+' 家'}</small></span>
         <span class="recap-bars ${['teal','blue','purple'][j%3]}">${g.counts.map(n=>n==null?'—':'<i style="height:'+Math.max(5,n/scale*100)+'%"></i>').join('')}</span>
         <b>${g.count} <span class="quiet">/ ${g.valid}</span></b><span class="sm quiet clip">${k?name(k):'—'}</span>${ic('next',14)}</button>`
@@ -148,8 +203,8 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
     return `<div class="recap-row" tabindex="0" role="button" data-source="${source}" data-a="stk:${k}">
       <span class="clip"><b>${name(k)}</b><small class="clip">${k.slice(0,6)} · ${esc(r.l3_name||'—')}</small></span>
       <span>${path(k,'blue')}</span>
-      <span class="end"><b>${num(r.close)}</b><small>${ret(ratio(r.close,r.prev_close),2)}</small></span>
-      <span class="pick-cell">${wdPickTag(source,title)}<small>${rank}</small>${s.insights?'<small>'+esc(s.insights.rows[k]?.daily.stage)+'</small>':''}</span>
+      <span class="end wm-quote">${wdObservationQuote(ui,s,k)}</span>
+      <span class="pick-cell">${wdPickTag(source,title)}<small>${rank}</small>${s.insights?'<small>'+esc(wdTracking(ui.tape,s,k)?.state||s.insights.rows[k]?.daily.stage)+'</small>':''}</span>
       <span>${signal}${s.insights?'<small>强度 '+num(r.rps,1)+'</small>':''}<small class="clip">${esc(r.concepts?.[0]||'—')}</small></span>
       <span>${tip}<small>日均量比 ${r.vol>0?num(r.vol)+'×':'—'}</small></span><div class="wp-miniactions">${star(k)}${ui.original?'':btn('omit:'+k,'−','','link','少看'+name(k))}</div></div>`
   }
@@ -168,8 +223,9 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
     <section class="panel"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
       <div class="recap-tabs">${ui.rounds&&s.priority?btn('homeTen','优先十只','',ten?'on':''):''}${tabs.map(([key,text])=>btn('recap:'+key,text,'',!ten&&tab===key?'on':'')).join('')}</div>
       <div class="flex wrap">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
+      ${wdMidweek(ui,s,latest)}
       ${ten?wdHomeTable(ui,s):`<div class="row wrap wp-compare"><small>${ui.original?'原始名单':skipped.length?'按偏好让出 '+skipped.length+' 个位置 · '+skipped.join('、'):'已应用研究偏好'}${list.length<5?' · 符合条件 '+list.length+' 只':''}</small>${link('original',ui.original?'应用研究偏好':'对照原始名单')}</div>
-      <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">周收 / 涨跌</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>
+      <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>
       ${list.map(observation).join('')||'<div class="empty">'+(!s.quality&&['near','quality'].includes(tab)?'质量资料暂不可用。':'暂无其他符合条件的标的。')+'</div>'}
       `}
       <div class="row recap-foot"><span>${info}</span><div class="flex">${ten?link('short:picks','查看全部重点机会'):s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>
@@ -179,11 +235,12 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
 }
 
 function wdRecapHelp(){
-  return `<div class="hint teal">本周观察每类最多五只，沿用来源榜单的名次。先看持仓，再选值得深入研究的标的。</div>
+  return `<div class="hint teal">优先十只和各分类按已完成周筛选。周中用最新可核对的日收看变化，周收确认后再更新正式名单。</div>
     <p class="mt">默认看两只质量前 10% 且结构完好的股票、一只趋势突破、一只回踩和一只放量收复。按各榜顺序取样，已登记持仓单列，同股不重复，允许留空。研究偏好只改变首页展示，完整名单可随时对照。它们没有共同的买入排名。</p>
     <h3 class="gap">四类观察</h3>
     <p class="mt">刚刚启动并列展示趋势突破与启动预警，预警本身不能开仓。优质趋势要求守住上行十周线。周期反转展示放量收复，行业周期仍需另行验证。</p>
     <p class="mt">回踩观察为试用筛选。在结构完好的质量前 10% 中，取周收回落、未触发正式趋势突破、距上行十周线不超过 3% 的标的。按距离由近到远展示，接近均线不代表支撑已经确认，不触发买入或追加。</p>
+    <h3 class="gap">周中异动</h3><p>仅在日线更新到位后展示。选取相对周收上涨且触发日线突破、推进、修复、放量新高、反弹，或越过周线前高、站回上周十周线的公司。按周中涨幅排列，可包含原榜以外的标的。</p>
     <h3 class="gap">本周方向</h3>
     <p class="mt">依次查看近四周入围家数净增、当周入围家数、行业入围占比，每项取尚未展示的领先行业。至少五家有完整资料，缺乏可比数据不计算净增。同业走强不能证明资金流向。</p>`
 }
@@ -205,20 +262,23 @@ function wdRecapBoards(s){
   ].map(([a,h,t])=>btn(a,'<span><b>'+h+'</b><small>'+t+'</small></span>'+ic('next'),'','recap-route')).join('')
 }
 
-const wdPreferenceKey='weekly-desk.research.v1'
+const wdPreferenceKey='weekly-desk.preferences.v2'
 function wdReadPreferences(){
   try{
-    const v=JSON.parse(localStorage.getItem(wdPreferenceKey))
+    const v=JSON.parse(localStorage.getItem(wdPreferenceKey)??localStorage.getItem('weekly-desk.research.v1'))
     if(typeof v?.bank==='boolean'&&typeof v.insurance==='boolean'&&Array.isArray(v.exclude)&&v.exclude.every(k=>swingCode(k)))return v
   }catch{}
   return {bank:true,insurance:true,exclude:['600900.SH']}
 }
 function wdOmit(p,k,r){
-  return !!p&&(p.exclude.includes(k)||p.bank&&r.l1_name==='银行'||p.insurance&&/^保险(?:Ⅱ|II)?$/.test(r.l2_name))
+  if(!p)return false
+  const sectors=[r.l1_name,r.l2_name,r.l3_name].filter(Boolean)
+  return p.exclude.includes(k)||p.bank&&sectors.some(n=>/银行|城商行|农商行/.test(n)&&!n.includes('非银'))||
+    p.insurance&&sectors.some(n=>/保险/.test(n))
 }
 function wdPreferences(el,prefs,stocks,save){
   const selected=new Set(prefs.exclude)
-  el.innerHTML='<form class="wp-prefs"><p class="hint">只调整首页推荐位。原榜、行业统计、持仓与星标继续保留。</p>'+
+  el.innerHTML='<form class="wp-prefs"><p class="hint">同步调整首页方向和观察名单。行业统计按全行业计算，持仓和原榜保留。</p>'+
     '<h3 class="mt">不优先展示</h3><div class="flex wrap mt">'+
     [['bank','银行 · 一级行业'],['insurance','保险 · 二级行业']].map(([k,n])=>'<label><input type="checkbox" name="'+k+'" '+(prefs[k]?'checked':'')+'>'+n+'</label>').join('')+'</div>'+
     '<h3 class="gap">少看这些股票</h3><div class="flex wrap mt"><input class="select" placeholder="股票名或六位代码" aria-label="少看股票"><button type="button" class="btn" data-add>加入</button></div><small role="status"></small><div class="mt" data-excluded></div>'+

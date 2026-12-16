@@ -769,7 +769,7 @@ function weeklyScreens(ui, s) {
         'period',
         period
       ) +
-      (recent?btn('track',ui.live?'回看周收 '+day:'最新日 '+ui.tape.tracking.day,'','btn'):'') +
+      (recent?btn('track',ui.live?'回看周收 '+day:(recent.stale?'上次日收 ':'最新日 ')+recent.day,'','btn'):'') +
       (s.insights?btn('wpReplay:'+k,'逐日回放','history','link'):'') +
       '</div><div class="chartwrap">' +
       '<slot name="native-chart"></slot></div></section><section class="panel grid g4 deskStats pad gap">' +
@@ -792,18 +792,21 @@ function weeklyScreens(ui, s) {
       '</section></div>' +
       '<section class="panel dx-side">' +
       (ui.library&&s.insights?drCard(ui,s,k):'')+
+      wdDiagnosis(ui,s,k)+'</section></div>'+
+      '<div class="dx-panels gap">'+
+      '<section class="panel">'+
       (ui.rounds&&s.insights?'<section data-life class="life-box"></section>':'')+
-      wdDiagnosis(ui,s,k)+'<div class="dx-side-body"><div data-dx-note></div>'+
-      (s.insights?'<details class="dx-evidence"><summary>查看评分、月线和量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>':'')+
-      wdQualityDetail(s.quality?.rows[k],r) +
-      block('本周证据', tag(day), 'cut') +
-      notes() + '<div class="insight">' + btn('past:'+k,'查往期趋势','history','link') + '</div>' +
+      '<div data-dx-note></div><div class="insight">' + btn('past:'+k,'查往期趋势','history','link') + '</div>' +
       '<div class="insight">' +
       (watches.has(k)
         ? link('v:2', '查看买卖与仓位建议')
         : '加入星标后，在「我的投资」查看买卖与仓位建议。') +
-      '</div>' +
-      '</div></section></div>' +
+      '</div></section>' +
+      '<section class="panel dx-side-body">'+wdQualityDetail(s.quality?.rows[k],r)+'</section>'+
+      '<section class="panel dx-side-body">'+
+      block('本周证据', tag(day), 'cut') + notes() +
+      (s.insights?'<details class="dx-evidence"><summary>查看评分、月线和量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>':'')+
+      '</section></div>' +
       evidence(k)
     )
   }

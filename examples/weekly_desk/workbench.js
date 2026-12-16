@@ -308,13 +308,13 @@ function wdHomeTable(ui,s){
     return `<div class="recap-row" data-source="priority" tabindex="0" role="button" data-a="stk:${k}">
      <span class="clip"><b>${esc(q.name||k)}</b><small class="clip">${esc(q.l3_name||k)}</small></span>
      <span><span data-bars="26" class="plot mini" data-mode="mini" data-plot="${k}"></span></span>
-     <span class="end"><b>${num(q.close)}</b><small>${ret(ratio(q.close,q.prev_close),2)}</small></span>
+     <span class="end wm-quote">${wdObservationQuote(ui,s,k)}</span>
      <span class="pick-cell">${why}<small>原榜 #${r.rank} · ${num(r.score.total,1)} 分</small></span>
      <span>${esc(x.weekly.stage)} · 强度 ${num(q.rps,1)}<small>13 周 ${ret(q.r13)} · 量比 ${num(q.vol)}</small></span>
      <span>${wdNextLevel(s,k)}<small>${d?esc(d.day.slice(5)+' '+(d.stale?'待更新':d.state)):esc(wdConclusion(ui,s,k)[0])}</small></span>
      <div class="wp-miniactions">${btn('watch:'+k,'','star',ui.watches.has(k)?'star on':'star','星标'+esc(q.name))}${ui.original?'':btn('omit:'+k,'−','','link','少看'+esc(q.name))}</div></div>`
   }
   return `<section data-short-home><div class="row wrap wp-compare">${ui.original?'':lifeRotation(ui,s)}<small>${ui.original?'原始名单':'前五与启动补位 · 已应用研究偏好'} · ${rows.length} 只</small>${btn('original',ui.original?'应用研究偏好':'对照原始名单','','link')}</div>
-   <div class="recap-row recap-label"><span>股票 / 行业</span><span>近 26 周</span><span class="end">周收 / 涨跌</span><span>依据 / 原榜</span><span>趋势与量价</span><span>下一观察位</span></div>
+   <div class="recap-row recap-label"><span>股票 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>依据 / 原榜</span><span>趋势与量价</span><span>下一观察位</span></div>
    ${rows.map(row).join('')||'<div class="empty">没有符合条件的标的</div>'}</section>`
 }

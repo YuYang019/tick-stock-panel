@@ -245,7 +245,7 @@ function wdDiagnosis(ui,s,k){
   return '<section class="dx-report pad cut"><div class="row wrap"><h2>个股诊断 <span class="dx-mobile-name">'+esc(r.name||k)+'</span></h2>'+tag(esc(label),'blue')+'</div>'+
     '<small>截至 '+esc(s.day)+' 周收 · 仅供研究</small><dl>'+rows.map(([title,value],i)=>
       '<div><dt>'+title+'</dt><dd class="'+(i===2?'bold':i===5&&risk.length?'amber':'')+'">'+esc(value)+'</dd></div>').join('')+'</dl>'+
-    (ui.live?(position&&typeof wdPortfolioDetail==='function'&&ui.summary?.rules===ui.rules?wdPortfolioDetail(ui.summary,k,ui.tape,s):wdDailyText(ui.tape,s,k,true)):'')+'</section>'
+    (ui.live||ui.tape&&wdTracking(ui.tape,s,k)?(position&&typeof wdPortfolioDetail==='function'&&ui.summary?.rules===ui.rules?wdPortfolioDetail(ui.summary,k,ui.tape,s):wdDailyText(ui.tape,s,k,true)):'')+'</section>'
 }
 
 const wdLongGroup='周线长期观察'

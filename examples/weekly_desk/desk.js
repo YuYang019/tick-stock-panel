@@ -250,19 +250,21 @@ function mountDesk(el,ctx){
           portal.style.height='100%'
           target.append(portal)
           const week={mode:'detail',symbol,asOf:data.day,visibleBars,expectedClose,period:'weekly'}
-          const daily=typeof wdTracking==='function'?wdTracking(ui.tape,data,symbol):null
-          const chart=ctx.ui?.mountStockChart?.(portal,week)
+          const daily=currentWeek()&&typeof wdTracking==='function'?(wdTracking(ui.tape,data,symbol)||
+            (expectedClose>0?{day:data.day,close:expectedClose,weeklyOnly:true}:null)):null
+          const day=daily?{...week,asOf:daily.day,period:'daily',visibleBars:95,expectedClose:daily.close}:null
+          const chart=ctx.ui?.mountStockChart?.(portal,day||week)
           if(chart?.update&&daily){
             const switcher=doc.createElement('div')
             switcher.className='flex wrap pf-cutoff'
             const slot=dest.querySelector('slot[name=native-chart]')
             slot?.before(switcher)
-            switcher.innerHTML='<button class="btn" data-cutoff="week" aria-pressed="true">已完成周 '+data.day.slice(5)+'</button><button class="btn" data-cutoff="day" aria-pressed="false">'+(daily.stale?'上次日收 ':'最新日 ')+daily.day.slice(5)+'</button><small>只切换图表，周线判断保持不变</small>'
+            switcher.innerHTML='<button class="btn" data-cutoff="week" aria-pressed="false">周线 '+data.day.slice(5)+'</button><button class="btn" data-cutoff="day" aria-pressed="true">'+(daily.weeklyOnly?'日线截至 ':daily.stale?'上次日收 ':'最新日 ')+daily.day.slice(5)+'</button><small>周线判断截至 '+data.day+'</small>'
             switcher.onclick=e=>{
               const button=e.target.closest('[data-cutoff]')
               if(!button||!portal.isConnected)return
               for(const b of switcher.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button))
-              chart.update(button.dataset.cutoff==='week'?week:{...week,asOf:daily.day,period:'daily',visibleBars:95,expectedClose:daily.close})
+              chart.update(button.dataset.cutoff==='week'?week:day)
             }
           }
           if(!chart)portal.textContent='请更新主程序以启用内嵌行情图'
@@ -490,7 +492,7 @@ function mountDesk(el,ctx){
     render()
     main.focus({preventScroll:true})
   }
-  function openStock(k,parent){
+  function openStock(k,parent,midweek){
     if(!data?.stocks[k])return toast('当周没有该股票的可用资料')
     returnY=box.scrollTop
     ui.lastRead=k
@@ -508,9 +510,13 @@ function mountDesk(el,ctx){
       ui.view===0&&body.querySelector('.recap-row[data-a="stk:'+k+'"]')?
         Array.from(body.querySelectorAll('.recap-row[data-a^="stk:"]'),row=>row.dataset.a.split(':')[1]):keys
     ui.source=group?.includes(k)?[...new Set(group.filter(x=>data.stocks[x]))]:[k]
+    if(midweek){
+      ui.origin='本周观察 · 周中异动'
+      if(midweek.includes(k))ui.source=midweek
+    }
     ui.openedShort=null
     ui.stock=k
-    ui.live=ui.view===2||ui.view===0&&(ui.watches.has(k)||!!(ui.recapHeld||ui.summary?.held)?.some(i=>i.symbol===k))
+    ui.live=!!currentWeek()&&(ui.view===2||ui.view===0&&!!(ui.tape?.tracking?.day>data.day||ui.watches.has(k)||held.includes(k)))
     ui.period=data.stocks[k].lead?26:52
     pushDetail()
     render()
@@ -599,7 +605,7 @@ function mountDesk(el,ctx){
     ui.original=false
     close()
     render(box.scrollTop)
-    toast('已更新首页推荐位，完整榜单和持仓不变')
+    toast('已更新本周方向和观察名单')
   }
   root.addEventListener?.('change',e=>{
     const key=e.target.dataset?.wb
@@ -698,6 +704,23 @@ function mountDesk(el,ctx){
     }
     else if(a==='wpLedger'){ui.historyList=true;ui.validation=false;ui.ledger=v==='1'}
     else if(a==='wpStudy')return drawer('研究依据与反证',wdStudies())
+    else if(a==='midStock'&&currentWeek()&&data.stocks[v]){
+      const group=wdMidSignals(ui,data).map(x=>x.k)
+      return openStock(v,null,group)
+    }
+    else if(a==='midRefresh'&&currentWeek()){
+      const ticket=generation,b=body.querySelector('[data-a=midRefresh]')
+      if(b){b.disabled=true;b.textContent='核对中…'}
+      readTape(true).then(value=>{
+        if(ticket!==generation||disposed)return
+        if(b){b.disabled=false;b.textContent='核对日收'}
+        if(!value?.tracking?.day)return toast('未取得新日线，已保留原行情')
+        tape=ui.tape=value
+        if(!ui.stock&&!ui.replay&&ui.view===0&&!$('#drawer').firstChild)render(box.scrollTop)
+        toast(value.tracking.stale?'本地日线截至 '+value.tracking.day+'，请在数据页补齐行情':'日线已核对至 '+value.tracking.day)
+      })
+      return
+    }
     else if(a==='wpTape')return drawer('盘后预警',wdTape(ui,data))
     else if(a==='wpSync'){
       const ticket=generation,node=drawer('盘后预警','正在检查收盘数据…')

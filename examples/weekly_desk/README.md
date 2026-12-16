@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.15.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.16.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.16.0 周中使用与深研
+
+在 5.15 配套宿主导入 `weekly-desk-v5.16.0.zip` 后重启。参阅[两种日期、研究偏好与复制故障处理](../../docs/research/weekly-desk-516.md)。旧版 MCP 和投研 Skills 可继续使用。
 
 ## 5.15.0 市场叙事与催化
 
