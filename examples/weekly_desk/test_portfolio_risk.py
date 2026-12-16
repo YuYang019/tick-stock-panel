@@ -188,3 +188,21 @@ def test_private_route_reuses_strict_sizing_and_no_sale_proceeds(monkeypatch, tm
         assert client.post("/decision-review", json=item).json()["items"][0]["broken"]
         v.cut = date(2025, 6, 20)
         assert client.post("/decision-review", json=item).status_code == 409
+
+
+def test_only_same_close_daily_signal_warns_on_trend():
+    def read(cycle=False, tape=None, close=100):
+        return decision.decision(
+            decision.Holding(symbol=A, cycle=cycle),
+            advice.Rules(),
+            DAY,
+            dict(QUOTE, close=close, plan_ma=90),
+            {"events": [dict(type="high", confirmed_on=DAY)]},
+            tape or {},
+        )
+
+    assert read()["daily_warning"]["type"] == "high"
+    assert read()["stage"] == "protect"
+    assert read(cycle=True)["daily_warning"] is None
+    assert read(close=80)["stage"] == "exit"
+    assert read(tape=dict(day="2025-07-01", stale=True))["daily_warning"] is None

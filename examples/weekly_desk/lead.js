@@ -186,7 +186,7 @@ function mountLead(el,ctx,report){
       <section class="card">${!x?(stock&&!s?'请核对 000985 的周末收盘。':all.length?'本期原名单已全部隐藏。取消“隐藏前期翻倍”可恢复。':'本周没有满足条件的对象，保留空名单。'):`
       <div class="heading"><b>${esc(x.name)}　${esc(x.symbol||x.code)} · ${esc(x.industry||'申万三级')}</b>
       <div class="fields"><button id="leadExport">交给金融 Agent</button>
-      ${stock?'<button id="leadRisk">退出复核</button>':''}
+      ${stock?'<button id="leadRisk">查看退出条件</button>':''}
       ${stock&&ctx.ui?.openStockPreview?'<button id="leadChart">当前行情 ↗</button>':''}</div></div>
       ${phase?`<p class="terms">原第 ${esc(active.rank)} 位 · 个股背离与行业轮动 · ${typeof phaseSummary==='function'?phaseSummary(phase):''}</p>`:''}
       <div class="change-market compact-stats">

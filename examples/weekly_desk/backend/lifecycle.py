@@ -192,6 +192,18 @@ def reading(view, frame):
     )
 
 
+def milestones(rows):
+    """Within the published window only. Never count an archive gap as a rank."""
+    result = {}
+    for key in ("trend", "top100", "short", "breakout", "sustained", "lifting"):
+        dates = [r["day"] for r in rows if key in r["events"]]
+        if dates:
+            result[key] = dict(first=dates[0], latest=dates[-1], weeks=len(dates))
+    ranks = [r["rank"] for r in rows if r["rank"]]
+    result["best_rank"] = min(ranks, default=None)
+    return result
+
+
 def profile(view, symbol):
     from . import waves
 
@@ -242,6 +254,9 @@ def profile(view, symbol):
         symbol=symbol,
         price_basis="qfq",
         weeks=rows,
+        leadership=entry.get("leadership"),
+        companions=entry.get("companions"),
+        milestones=milestones(rows),
         ma20=entry["ma20"],
         ma20_prior=entry["ma20_prior"],
         archive_weeks=sum(x["archived"] for x in rows),
@@ -321,8 +336,7 @@ def holding_path(report, symbol, days, slots):
         item = dict(day=day, count=point["count"], slots=slots, reason=reason)
         if seen:
             item["orders"] = [
-                dict(day=r["day"], status=r["status"], action=r["action"])
-                for r in seen
+                dict(day=r["day"], status=r["status"], action=r["action"]) for r in seen
             ]
         result.append(item)
     return result

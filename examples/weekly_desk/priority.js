@@ -126,10 +126,10 @@ function wdConclusion(ui,s,k){
   const r=s.stocks[k],x=s.insights?.rows[k],held=ui.recapHeld?.find(i=>i.symbol===k)
   const position=ui.summary?.held.find(i=>i.symbol===k)
   if(!held&&position)return [position.label,position.reason,position.weak?'amber':'blue']
-  if(held&&['退出','减仓','待核对'].includes(held.action))return [held.action+'复核',held.reason,'amber']
-  if(held&&x?.signals.some(t=>['blade','failure','high','climax','stall','upthrust','weekhigh'].includes(t)))return ['利润保护','核对支撑与回吐风险','amber']
-  if(held)return [held.action==='持有'?'继续持有':held.action+'复核',held.reason,'teal']
-  if(s.market.state!=='up')return ['仅观察',s.market.state==='transition'?'限空仓复核周期收复':'暂停趋势新增','quiet']
+  if(held&&['退出','减仓','待核对'].includes(held.action))return [{退出:'考虑退出',减仓:'考虑减仓',待核对:'补齐持仓资料'}[held.action],held.reason,'amber']
+  if(held&&x?.signals.some(t=>['blade','failure','high','climax','stall','upthrust','weekhigh'].includes(t)))return ['留意回落','关注支撑与利润回吐','amber']
+  if(held)return [held.action==='持有'?'继续持有':held.action==='加仓'?'考虑加仓':held.action,held.reason,'teal']
+  if(s.market.state!=='up')return ['仅观察',s.market.state==='transition'?'仅空仓时考虑周期反转':'暂停趋势新增','quiet']
   if(r.r13>ui.rules.maxGain)return ['暂不追高','13 周涨幅超过 '+weeklyUI.pct(ui.rules.maxGain,0,false),'amber']
   if(!r.close||!r.plan_ma)return ['待核对','缺少有效价格或均线','quiet']
   if(r.close<r.plan_ma)return ['等待修复','未守住 '+ui.rules.exitWeeks+' 周线','quiet']

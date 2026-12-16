@@ -1,5 +1,6 @@
 // The timeline is a public projection. Local reading and fill notes are merged only in the UI.
 const lifeNames={
+  sustained:'持续强势',lifting:'强度提速',pair:'连续大阳',rush:'四周急涨',upper_volume:'放量长上影',
   excess:'涨幅超限',alert:'启动预警',trend:'趋势突破',eligible:'个股达标',top100:'综合前百',short:'优先十只',
   lost10:'失守十周',lost20:'失守二十周',recover:'收复十周',breakout:'过四周高',reset:'整理再突破'
 }
@@ -11,11 +12,12 @@ function lifeEvents(rows){
   }
   const start=key('eligible'),recent=key('eligible','last')
   return [key('alert'),key('trend'),start, start?.day!==recent?.day&&recent,key('top100'),key('short'),
-    key('lost10','last'),key('lost20','last'),key('recover','last'),key('breakout','last'),key('reset','last')]
+    key('lost10','last'),key('lost20','last'),key('recover','last'),key('breakout','last'),key('reset','last'),
+    key('sustained'),key('lifting'),key('pair','last'),key('rush','last'),key('upper_volume','last')]
     .filter(Boolean).sort((a,b)=>a.day.localeCompare(b.day))
 }
 function lifeMarkers(rows,through){
-  const labels={lost10:'破十',lost20:'破二十',top100:'前百',eligible:'达标',recover:'收复',short:'十只',reset:'再破',alert:'预警'}
+  const labels={sustained:'强势',lifting:'提速',pair:'连阳',rush:'急涨',upper_volume:'上影',lost10:'破十',lost20:'破二十',top100:'前百',eligible:'达标',recover:'收复',short:'十只',reset:'再破',alert:'预警'}
   const list=lifeEvents(rows.filter(r=>r.day<=through)).filter(r=>labels[r.type])
   const markers=[]
   for(const x of list){
@@ -23,7 +25,8 @@ function lifeMarkers(rows,through){
     const distance=last?(Date.parse(x.day)-Date.parse(last.date))/86400000:Infinity
     const above=x.type.startsWith('lost')||x.type==='alert'
     if(distance===0){
-      if(x.type==='lost20')last.label='破双线'
+      if(x.type==='lost20'&&last.label==='破十')last.label='破双线'
+      if(x.type==='upper_volume'&&!last.label.startsWith('破'))last.label='上影'
       continue
     }
     markers.push({date:x.day,label:labels[x.type],above:distance<=14?!last.above:above})
@@ -40,7 +43,7 @@ function lifePressure(summary,k){
   const p=summary?.risk?.items?.find(x=>x.symbol===k)?.ma20_stress
   if(!p)return ''
   const {pct,num}=weeklyUI
-  return p.below?'周收已低于二十周线，请按正式退出规则复核。':
+  return p.below?'周收已低于二十周线，请查看持仓的退出条件。':
     '按现有股数回落到该线，估算少 '+num(p.loss)+' 元'+(p.weight==null?'':'，约占总资产 '+pct(p.weight,2,false))+'。折合原价 '+num(p.raw_line)+' 元，跳空可能扩大损失。'
 }
 function lifeRisk(ui,s,k){
@@ -49,7 +52,7 @@ function lifeRisk(ui,s,k){
   const intact=stock.close>0&&q?.ma20>0&&stock.close>=q.ma20
   const split=intact&&stock.close<stock.m10
   return `<div class="life-band"><span>十周线 <b>${weeklyUI.num(stock.m10)}</b></span>${lifeMA(q,stock.close)}
-    <span>${split?'十周失守，中期仍守线。正式退出条件独立复核。':!intact&&q?.ma20&&stock.close?'二十周线失守，留意中期风险。':'按完整交易周确认'}</span>
+    <span>${split?'十周失守，中期仍守线。按持仓设置判断是否退出。':!intact&&q?.ma20&&stock.close?'二十周线失守，留意中期风险。':'按完整交易周确认'}</span>
     ${pressure?'<small>'+pressure+'</small>':''}</div>`
 }
 function validLife(s,k,x){
@@ -80,9 +83,15 @@ function lifeSummary(info){
   const events=[...groups.values()]
   const missing=info.weeks.length-info.archive_weeks
   const status=events.some(r=>r.type==='short')?'曾入优先十只':missing?'已归档周未入选，缺 '+missing+' 周':'未入优先十只'
+  const history=info.milestones
+  const dates=history?['trend','top100','short','breakout'].filter(key=>history[key]).map(key=>{
+    const m=history[key]
+    return '<p>'+lifeNames[key]+'　'+esc(m.first)+(m.latest!==m.first?' → '+esc(m.latest):'')+' · '+m.weeks+' 周</p>'
+  }).join(''):''
   const visits=info.weeks.filter(r=>r.events.includes('trend')).length
   return `<div class="row wrap"><h3>关键节点　<small>近 ${info.weeks.length} 周 · 周收 / 名次</small></h3>${btn('lifeAt:'+info.day,'逐周复核','history','link')}</div>
-    <div class="sm mt">${visits} 次趋势突破　·　${status}</div>
+    <div class="row wrap sm mt"><span>${visits} 次趋势突破　·　${status}</span><label><input type="checkbox" data-life-markers> 显示行情标记</label></div>
+    ${dates?`<details class="mt" data-strength-history><summary>首次与最近出现 · ${history.best_rank?'最高 #'+history.best_rank:'暂无名次'}</summary>${dates}<small>只统计窗口内可核对的周，缺档不代表没上榜。</small></details>`:''}
     <div class="life-events">${events.map(x=>`<button data-a="lifeAt:${x.day}" class="${x.type.startsWith('lost')?'life-warn':''}"><span>${x.day}</span><b>${x.label}</b><small>${num(info.weeks.find(w=>w.day===x.day)?.close)}　${x.rank?'#'+x.rank:'—'}</small></button>`).join('')||'<small>暂无满足条件的节点</small>'}</div>
     <small>行情重建 · 名次有归档 ${info.archive_weeks}/${info.weeks.length} 周。达标只核对市场与价格，未计名额和现金。点日期查看当时信息。</small>`
 }
@@ -98,7 +107,13 @@ function lifeMount(node,ctx,s,k,update,ui){
       const pending=node.querySelector('[data-life-trace]')
       drMarketReview(pending,x)
       if(ui.inspectGap){ui.inspectGap=false;pending.open=true}
-      update([...lifeMarkers(x.weeks,x.day),...trades])
+      const toggle=node.querySelector('[data-life-markers]')
+      toggle.checked=!ui.hideLifeMarkers
+      toggle.onchange=()=>{
+        ui.hideLifeMarkers=!toggle.checked
+        update([...(toggle.checked?lifeMarkers(x.weeks,x.day):[]),...trades])
+      }
+      toggle.onchange()
     }).catch(()=>{
       if(closed||!node.isConnected)return
       node.innerHTML='<small>信号资料不完整，原图仍可用。</small> <button class="link">重新读取</button>'
@@ -132,7 +147,7 @@ function lifeReplay(node,target,ctx,s,k,start){
 
       const m=weeklyUI.marketNames[r.market]?.[0]||'市场资料待补'
       const notes=r.events.map(t=>lifeNames[t])
-      const verdict=!(p>0&&line>0)?'本周缺少价格或均线':p<line?'十周失守，趋势仓复核退出':r.events.includes('eligible')?'个股达标，仍需名额和现金':r.events.includes('reset')?'仅整理再突破试验':'观察'
+      const verdict=!(p>0&&line>0)?'本周缺少价格或均线':p<line?'十周失守，查看趋势仓退出条件':r.events.includes('eligible')?'个股达标，仍需名额和现金':r.events.includes('reset')?'仅整理再突破试验':'观察'
       const foot=node.closest('main')?.querySelector('footer.foot')
       if(foot)foot.innerHTML='<span>'+r.day+' · 回放截止周 · 前复权</span>'
       node.querySelector('[data-life-facts]').innerHTML=`<div class="life-band"><b>${r.day} 周收　${num(p)}</b><span>十周线 ${num(line)}　${ret(ratio(p,line))}</span>${lifeMA(w,p)}${tag(esc(m))}<b>${verdict}</b></div><div class="sm mt">${r.archived?(r.rank?'综合 #'+r.rank:'当周榜外')+' · '+(r.events.includes('short')?'入选':'未入')+'优先十只':'该周缺榜单归档'}　${notes.join(' · ')||'本周无新信号'}　13 周 ${ret(r.gain13)}　相对强度 ${num(r.rps,1)}　量比 ${num(r.volume_ratio)} ×</div>`
@@ -152,8 +167,8 @@ function lifeReplay(node,target,ctx,s,k,start){
 function lifeChanges(s,k){
   const ev=s.waves?.rows[k]?.events||{},now=(s.waves?.ends.length||0)-1
   const result=[]
-  for(const key of ['lost10','lost20','recover','eligible','alert','reset']){
-    if(ev[key]?.includes(now)&&(!['eligible','alert','reset'].includes(key)||!ev[key].some(t=>t>=now-4&&t<now)))result.push(lifeNames[key])
+  for(const key of ['lost10','lost20','upper_volume','recover','eligible','alert','reset','sustained','lifting','pair','rush']){
+    if(ev[key]?.includes(now)&&(['lost10','lost20','recover'].includes(key)||!ev[key].some(t=>t>=now-4&&t<now)))result.push(lifeNames[key])
   }
   if(s.shortlist?.entered100?.includes(k))result.push('新进前百')
   return result

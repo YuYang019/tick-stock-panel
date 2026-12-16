@@ -184,6 +184,8 @@ function drPrompt(task){
     ...x.methods.map(m=>'候选研究方法 '+m.name+'。'+m.question+m.checks+'。估值思路　'+m.valuation+'。检验反面情形　'+m.reversal+'。'),
     '周收 '+num(x.close)+'，十周线 '+num(x.ma10)+'，二十周线 '+num(x.ma20)+'，前四周最高 '+num(x.prior_high)+'。13 周涨幅 '+pct(x.gain13,2)+'，相对强度 '+num(x.rps,1)+'，周量比 '+num(x.volume_ratio)+'。',
     '周线 '+x.weekly+'，截至周收的日线 '+x.daily_at_week_close+'。支持证据 '+(x.support.join('、')||'未识别')+'。反证及限制 '+(nrLimits(x).join('、')||'未识别，仍须查证')+'。',
+    ...(x.weekly_position?.zone?['距十周线 '+pct(x.weekly_position.gap,1)+'，'+x.weekly_position.zone+'。'+(x.weekly_position.pair?'连续两周阳线实体至少7%。':'')+(x.weekly_position.upper?'放量长上影。':'')]:[]),
+    ...(x.companions?.peers?.length?['跨行业同伴（此前13周扣除行业中位数后的相关系数） '+x.companions.peers.map(p=>(p.name||p.symbol)+' '+p.symbol+' '+(p.industry||'')+' '+num(p.correlation,2)).join('、')+'。联动原因待查。']:[]),
     nrLine(x.relative_windows),
     '同业站上十周线 '+x.industry_above+' / '+x.industry_total+'。首次趋势信号 '+(x.first_trend||'未核实')+'。'
   ].join('\n')).join('\n\n')
@@ -211,7 +213,7 @@ function drSnapshotTask(s,codes,mode){
     const methods=(e.lenses||[]).map(id=>s.insights.methods?.[id]).filter(Boolean)
     return {symbol,name:r.name||symbol,industry:r.l3_name,concepts:Array.isArray(r.concepts)?r.concepts.slice(0,8):[],
       close:r.close,ma10:r.m10,ma20:e.ma20,prior_high:e.h4,gain13:r.r13,rps:r.rps,volume_ratio:r.vol,
-      relative_windows:e.relative_windows,weekly:e.weekly?.stage||'待核实',daily_at_week_close:e.daily?.stage||'待核实',
+      weekly_position:e.position,relative_windows:e.relative_windows,weekly:e.weekly?.stage||'待核实',daily_at_week_close:e.daily?.stage||'待核实',
       methods,support:e.support||[],counter:e.counter||[],restrictions:[],industry_above:e.above??'—',industry_total:e.peers??'—'}
   })
   const title=drTitles[mode==='auto'?subjects.length>1?'compare':s.insights?.rows?.[codes[0]]?.research_mode||'discover':mode]||drTitles.discover

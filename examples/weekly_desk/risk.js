@@ -55,7 +55,7 @@ function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf,peakDrop=.2}) 
     const lastWeek=h.weeks.at(-1)
     const phase=lastWeek?.day===h.week && weeklyPublicPhase(h.phase_v1,h.week,lastWeek?.close)
     el.innerHTML=`<div class="card" style="background:var(--wash);margin:6px 0 14px;overflow-wrap:anywhere">
-      <div class="head"><h3>${esc(name||symbol)} · 退出复核</h3><label>观察起点 <input data-risk-date aria-label="观察起点" type="date" min="${esc(from)}" max="${esc(h.last)}" value="${esc(value)}"></label></div>
+      <div class="head"><h3>${esc(name||symbol)} · 查看退出条件</h3><label>观察起点 <input data-risk-date aria-label="观察起点" type="date" min="${esc(from)}" max="${esc(h.last)}" value="${esc(value)}"></label></div>
       <small>周线截至 ${esc(h.week)} · 日收截至 ${esc(h.last)} · 前复权，含起点前一交易日的周末加速信号</small>
       <div data-risk-body role="status"></div>
       ${phase?'<h3 style="margin-top:12px">最新完整周 · 公开形态</h3>'+phaseSummary(phase)+phaseDetail(phase):''}

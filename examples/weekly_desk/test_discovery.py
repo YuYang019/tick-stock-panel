@@ -140,7 +140,7 @@ def test_managed_package_scan_holidays_and_cache_invalidation(tmp_path):
     registry.freeze()
     app.state.extension_registry = registry
     start_managed_extensions(app, ExtensionContext(1, tmp_path, SimpleNamespace()))
-    assert app.state.managed_extension_versions == {"research.weekly-desk": "5.17.1"}
+    assert app.state.managed_extension_versions == {"research.weekly-desk": "5.18.0"}
     assert store.runtime_pages(app.state.managed_extension_versions)[0].enabled
     with TestClient(app) as client:
         assert client.get(API).status_code == 422

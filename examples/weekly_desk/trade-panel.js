@@ -15,7 +15,7 @@ function wdTradePanel(el,plan,tools,onCycle){
   const buys=items.filter(i=>i.delta>0).length
   const headline=blocked?blocked.replace(budget.marketLabel+'，',''):buys?
     buys+' 只符合'+(trial?'试仓':rules.allowAdd?'买入或追加':'开仓')+'条件':'本周暂无新增'
-  const note=blocked?'先复核持仓风险，不预支卖出款。':'先复核持仓，再按加星顺序分配现有现金。'
+  const note=blocked?'先检查持仓风险，不预支卖出款。':'先检查持仓，再按加星顺序分配现有现金。'
   const row=(i,index)=>`<div class="tp-row ${tone(i)}" data-order="${index}">
     <span class="tp-stock" data-symbol="${esc(i.symbol)}"><strong>${tools.inspect&&data.stocks[i.symbol]?btn('stk:'+i.symbol,esc(i.name),'','link'):esc(i.name)}</strong><small>${esc(i.symbol.slice(0,6))} · ${i.qty?i.cycle?'周期持仓':'持仓':'关注'}</small></span>
     <span class="plot mini" data-mode="mini" data-plot="${esc(i.symbol)}"></span>
@@ -25,7 +25,7 @@ function wdTradePanel(el,plan,tools,onCycle){
     <span class="tp-why">${esc(data.day)} 周收 · ${esc(i.reason)}${tools.tape?wdDailyText(tools.tape,data,i.symbol):''}</span>
     <button type="button" data-select="${index}" aria-label="查看${esc(i.name)}的${i.action}依据">${ic('next')}</button>
   </div>`
-  const overflow=invested>rules.totalCap*assets?'总仓已超上限，暂停新增。':count>rules.slots?'持股数量超限，先复核已有持仓。':''
+  const overflow=invested>rules.totalCap*assets?'总仓已超上限，暂停新增。':count>rules.slots?'持股数量超限，先检查已有持仓。':''
   el.innerHTML=`<div class="tp">
     <div class="tp-summary">
       <div class="tp-state ${blocked?'cutback':'increase'}"><span>${ic(blocked?'shield':'trend',21)}</span>
@@ -38,7 +38,7 @@ function wdTradePanel(el,plan,tools,onCycle){
     ${items.length?`<section class="tp-table">
       <div class="tp-row tp-head"><span>标的</span><span>近 18 周</span><span>本周建议</span><span>当前仓位　→　参考仓位</span><span>参考操作</span><span>主要原因</span></div>
       ${items.map(row).join('')}</section><div class="tp-detail"></div>`:''}
-    <div class="row wrap tp-foot"><small>仅复核持仓与本页星标 · 以未复权周收估算，仓位不计费用 · 不自动下单</small>
+    <div class="row wrap tp-foot"><small>仅检查持仓与本页星标 · 以未复权周收估算，仓位不计费用 · 不自动下单</small>
     ${btn('rt:0','去机会发现添加星标','star','link')}</div></div>`
   const table=el.querySelector('.tp-table')
   if(!table)return
@@ -68,12 +68,12 @@ function wdTradePanel(el,plan,tools,onCycle){
       '周收 '+money(q.close)+'，'+(q.reversal_rank?'放量收复 24 周线 '+money(q.m24)+'，周量比 '+money(q.vol)+' 倍。':
       '前四周高点 '+money(q.h4)+'，'+rules.trendWeeks+' 周强度百分位 '+money(q.plan_rps)+'。')+
       '13 周涨幅 '+pct(q.r13)+'，上限 '+pctInt(rules.maxGain)+'。'
-    const when=delta>0?'下个交易日开盘复核。预算 '+fmt(i.limit)+' 元，按 '+fmt(delta)+' 股计算，价格高于 '+fmt(Math.floor(i.limit/delta*100)/100)+' 元时需下调股数。高开超过 3% 重新核算，不放大股数。':
-      delta<0?'下个交易日开盘复核，'+operation(i)+'，保留 '+fmt(target)+' 股。停牌或跌停无法成交时保留提醒。':
+    const when=delta>0?'下个交易日开盘检查价格。预算 '+fmt(i.limit)+' 元，按 '+fmt(delta)+' 股计算，价格高于 '+fmt(Math.floor(i.limit/delta*100)/100)+' 元时需下调股数。高开超过 3% 重新核算，不放大股数。':
+      delta<0?'下个交易日开盘确认可成交后，'+operation(i)+'，保留 '+fmt(target)+' 股。停牌或跌停无法成交时保留提醒。':
       (qty?'维持 '+fmt(qty)+' 股。':'暂不开仓。')+(blocked?blocked+'。':reason+'。')
     const next=i.action==='退出'?'退出后等周收重新站上 '+ma+'，再看能否突破前四周高点。':
       qty||delta>0?'若下周收盘跌破届时的 '+ma+'，优先检查退出条件。'+(delta>0&&!trial?'若跌回前高下方，核对突破是否失效。':''):
-      q.reversal_rank?'过渡期空仓时复核放量收复信号，强市等趋势突破。':
+      q.reversal_rank?'过渡期空仓时关注放量收复信号，强市等趋势突破。':
       '等强市且趋势突破，13 周涨幅在上限内，再核对现金和仓位。'
     const section=(icon,title,text)=>'<div class="tp-fact">'+ic(icon)+'<div><b>'+title+'</b><p>'+esc(text)+'</p></div></div>'
     const ok=swingCode(symbol)&&q.symbol===symbol

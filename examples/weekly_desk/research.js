@@ -663,7 +663,7 @@ function weeklyScreens(ui, s) {
         : rs(k) || tr
           ? '跟踪原突破位 ' + num(tr?.h4 ?? r.h4) + ' 和十周线 ' + num(r.m10) + '。跌回前高下方，复查突破质量。'
           : s.quality?.rows[k]?.intact
-            ? '趋势仍在延续，等待新突破。已有持仓按原规则复核。'
+            ? '趋势仍在延续，等待新突破。已有持仓留意退出线。'
             : '检查周收能否收回十周线 ' + num(r.m10) + '，再核对相对强度。'
     const facts = (ti, txt, ico, c = 'teal') =>
       '<div class="insight"><h3><span class="' + c + '">' + ic(ico) + '</span>' + ti + '</h3>' + txt + '</div>'
@@ -706,7 +706,7 @@ function weeklyScreens(ui, s) {
             (rs(k) && overLimit(r)
               ? '近 13 周涨幅超过个人上限 ' + pct(maxGain, 0, false) + '，跳过趋势开仓复核。'
               : r.twice
-                ? '连续两周收在十周线下，优先复核持仓。'
+                ? '连续两周收在十周线下，查看持仓退出条件。'
                 : r.danger || r.risk
                   ? '有转弱信号，注意回落风险。'
                   : a

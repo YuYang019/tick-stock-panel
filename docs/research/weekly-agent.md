@@ -1,5 +1,13 @@
 # 金融 Agent 接入周线观察台
 
+## 5.18 公开线索
+
+`profile` 开启 `include_evidence` 可读 `evidence_v2.position`，包括距十周线的 `gap`、四周涨幅 `gain4`、周实体 `body`（小数）及连阳、急涨、放量长上影。`include_lifecycle` 可读 `leadership`、`milestones` 和 `companions`。深研任务的 `subjects` 同步提供 `weekly_position` 及可用的强度与跨行业同伴。公开导出不携带个人成本、仓位或星标。
+
+同伴需分属不同一级行业，两股当周都在十周线上、强度至少 80。每周按当时行业扣除周收益中位数，行业至少十只有效股票。用此前 13 个完整周计算相关性，达到 0.60 且同伴本周上涨、跑赢所属行业才计入。`count` 为匹配数，`peers` 最多三只，含代码、名称、行业、相关系数和本周涨幅。缺少可比数据或没有匹配时可能为空。同步价格不能证明共享客户或订单，应检查公开材料和风格共振等反例。
+
+## 接入与权限
+
 需要查整张趋势榜、跟踪概念或复核单只股票时，给 Agent 开通 `read:weekly` 即可。它可以从代码直接查一只落选股票，也可以先找行业，再展开当周全部候选。要算参考仓位，另行授予 `read:advice`，由调用方提供已核对的账户快照。两项权限默认关闭，均不允许读取账户、修改规则或下单。
 
 只想分享几只股票时，在[周线观察台](weekly-desk.md)复制研究 Markdown 或下载研究 JSON。文件包含所选股票的公开证据，接收方无需连接工作台。复核历史时请保留当时导出的名单。
@@ -110,7 +118,7 @@ uv run --project mcp-server --frozen python mcp-server/weekly_smoke.py --evidenc
 
 ## 首次接入
 
-1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.17.1.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
+1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.18.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
 2. 同步全市场前复权和未复权行情、指数与 P0 历史成分、上市和风险警示、市值及交易日历。先在页面确认所选周可用。启动预警需要至少 53 个完整交易周，历史复核还取决于更早的可用数据。概念依赖东财 `dc_index` 与 `dc_member` 同日快照。
 3. 进入「设置 → 开放接口」，为每个 Agent 独立新建 Token。仅研究时只勾选「周线观察台（只读）」。需要仓位计算时增加「周线仓位试算」。保存在客户端密钥管理中，避免粘贴到提示词、仓库和日志。Token 通道默认只接受本机和内网，远端可使用 SSH 隧道。
 4. 采用 [MCP stdio 配置](../../mcp-server/README.md)，启动命令为 `uv --directory /绝对路径/mcp-server run --frozen tsp-mcp-server`。设置 `TSP_BASE` 为后端地址，注入 `TSP_TOKEN`，并设置 `TSP_SCOPES=read:weekly` 或 `TSP_SCOPES=read:weekly,read:advice`。修改后重启 MCP 客户端。变量只控制展示，权限由网关裁决。建议客户端超时至少 200 秒，初次计算可能较慢。

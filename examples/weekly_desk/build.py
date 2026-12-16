@@ -73,6 +73,7 @@ def build(dest):
             "backend/narrative.py",
             "backend/research_archive.py",
             "backend/waves.py",
+            "backend/strength.py",
             "backend/lifecycle.py",
             "backend/priority_snapshot.py",
             "backend/review_decision.py",

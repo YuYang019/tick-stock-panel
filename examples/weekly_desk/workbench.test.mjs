@@ -47,3 +47,20 @@ test('a watch is not an order or an automatic exemption from the gain limit',()=
   ui.activeRounds.get(symbol).origin='手动补记'
   assert.equal(context(ui,s,symbol).retry,false)
 })
+
+test('background notifications cap the list, skip weekly picks and retire weak or expired leaders',()=>{
+  const changes=Function('wdOmit','lifeChanges',source+';return wdLeaderChanges')(
+    (_,k)=>k==='omitted',()=>['收复十周'])
+  const {ui,s}=example()
+  ui.rounds.take=1
+  const ids=['expired','weak','omitted','selected','second','first']
+  s.waves.ends=ends
+  s.shortlist={rows:new Map(ids.map(k=>[k,{rank:k==='second'?8:1}]))}
+  for(const k of ids){
+    s.stocks[k]={rps:95}
+    s.waves.rows[k]={active:true,weak:k==='weak',events:{trend:[k==='expired'?0:1]}}
+  }
+  assert.deepEqual(changes(ui,s,new Set(['selected'])),['first'])
+  assert.deepEqual(changes(ui,s,new Set(['first','selected'])),['second'])
+  assert(ui.watches.has(symbol))
+})

@@ -140,7 +140,7 @@ function wdShortView(ui,s,mini){
       '<button class="ws-score" data-a="shortScore:'+k+'" aria-expanded="'+open+'" aria-label="'+esc(st.name)+'评分明细"><span>'+(r.rank?'#'+r.rank:'榜外')+'</span><b>'+num(r.score.total,1)+'</b>'+(open?'⌃':'⌄')+'</button>'+
       '<span class="ws-name"><b>'+esc(st.name||k)+'</b><small>'+k.slice(0,6)+' · '+esc(st.l3_name||st.l1_name||'暂无行业')+'</small></span>'+
       '<span class="ws-plot">'+mini(k,26)+'</span><span class="end"><b>'+num(st.close)+'</b><small>'+ret(ratio(st.close,st.prev_close),2)+'</small></span>'+
-      '<span class="ws-reason">'+(mark?tag(esc(mark),'blue')+' ':'')+why+'<small>'+prev+'</small></span><span class="ws-stage">'+esc(r.stage)+'<small>量比 '+num(st.vol)+' ×　'+(fresh?'两周强度 '+num(r.alert_rps,1):'强度 '+num(st.rps,1))+'</small></span>'+
+      '<span class="ws-reason">'+(mark?tag(esc(mark),'blue')+' ':'')+why+'<small>'+prev+'</small></span><span class="ws-stage">'+esc(r.stage)+(ui.rounds?wdPosition(s.insights.rows[k]):'')+'<small>量比 '+num(st.vol)+' ×　'+(fresh?'两周强度 '+num(r.alert_rps,1):'强度 '+num(st.rps,1))+'</small></span>'+
       '<span class="ws-next">'+hint+'<small>'+conf+'</small></span>'+
       (ui.canFollow?'<button data-a="shortFollow:'+k+'" data-short-follow="'+k+'" class="ws-mark" aria-label="跟踪'+esc(st.name||k)+'">'+ic('book')+'</button>':'<small>历史</small>')+
       '</article>'+(open?'<div class="ws-factors"><div class="flex wrap">'+parts+'</div><small>默认权重 · 有效 '+r.score.coverage+'% · '+

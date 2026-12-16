@@ -215,7 +215,7 @@ function wdDiagnosis(ui,s,k){
   const trendText=available(trendLine)?exitWeeks+' 周线 '+num(trendLine)+' 元':'趋势线数据不足'
   const cycleText=available(cycleLine)?cycleWeeks+' 周线 '+num(cycleLine)+' 元':'周期线数据不足'
   const holdText=held?held.action+' · '+held.reason+'。'+held.weeks+' 周退出参考 '+num(held.line)+' 元。':
-    position?.weeks?(cycle?'周期仓看 '+cycleText:'趋势仓看 '+trendText)+(below?'，已失守，优先复核退出。':'。'):
+    position?.weeks?(cycle?'周期仓看 '+cycleText:'趋势仓看 '+trendText)+(below?'，已失守，考虑退出。':'。'):
     '趋势仓看 '+trendText+'，周期仓看 '+cycleText+'。'+(below?'趋势线已失守，优先检查退出条件。':'')
   let entry
   if(!available(price)||!s.planReady)entry='资料不全，不能确认入场条件。'

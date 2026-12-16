@@ -66,7 +66,7 @@ function holdingBudget({day,swing,count,cap,assets,peak,cash,verified,locked,pro
     else if (!Array.isArray(swing.reversal) || !swing.reversal.some(s=>typeof s==='string' && /^\d{6}\.(SH|SZ|BJ)$/.test(s))) {
       reasons.push('未确认符合条件的放量收复信号')
     }
-  } else if (state!=='up') reasons.push('仅观察，继续复核已有持仓')
+  } else if (state!=='up') reasons.push('仅观察，留意现有持仓的退出线')
   if (!Number.isFinite(cash)||cash<0) reasons.push('现金与持仓待核对')
   else if (!rules&&cash+1e-8<target*(transitional ? .5 : 1)) reasons.push('现金低于单股目标金额')
   const trial=!reasons.length && transitional

@@ -57,7 +57,7 @@ function wdQualityDetail(q,r) {
   const risk = q.broken || r.close != null && r.m10 && r.close < r.m10
   const state = risk ? '周收跌破十周线' : q.intact ? r.trend_rank?'本周突破':'趋势延续' : '均线待确认'
   return `<section class="wq-detail">
-    ${risk?'<div class="hint amber"><b>失守十周线 · 优先复核持仓</b><div>周收 '+num(r.close)+'，低于十周线 '+num(r.m10)+'。按实际仓位类型和退出规则复核。</div></div>':''}
+    ${risk?'<div class="hint amber"><b>失守十周线 · 查看持仓退出条件</b><div>周收 '+num(r.close)+'，低于十周线 '+num(r.m10)+'。不同仓位类型使用各自的退出线。</div></div>':''}
     <div class="row"><h3>趋势质量 <small>近 26 周</small></h3>${btn('qhelp','怎么看','help','link')}</div>
     ${q.rank?`<div class="row mt"><div><strong class="${risk?'quiet':'teal'}">${num(q.score,1)}</strong> / 100</div>
     <div class="end"><small>质量榜原始名次</small><div><b>${q.rank}</b> / ${q.total.toLocaleString()}</div></div></div>

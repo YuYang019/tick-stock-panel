@@ -8,7 +8,7 @@ function vwSummary(ui,s,k,item){
   const warning=item?.change>.15?'周中涨幅较大，留意回踩。':x.counter?.[0]
   return `<section class="vw-summary">
     <div class="row wrap">${tag(esc(item?.reason||x.weekly.stage),'blue')}${tag(esc(action),color)}</div>
-    <h3>${esc(signal)}</h3>
+    <h3>${esc(signal)}</h3>${wdPosition(x,true)}
     <p>${esc(ui.accountBlock||why)}${warning?' · '+esc(warning):''}</p>
     ${d?`<small>${esc(d.day)} ${d.stale?'上次日收':esc(d.state)}　周中 ${ret(d.close/r.close-1,2)}</small>`:''}
   </section>`

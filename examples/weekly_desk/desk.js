@@ -668,6 +668,9 @@ function mountDesk(el,ctx){
         ui.original=false
         ui.recap='ten'
         try{win.localStorage.setItem(wmPref,v)}catch{toast('切换已生效，本次未能记住偏好')}
+      }else if(a==='wmCompare'){
+        ui.midByScore=!ui.midByScore
+        ui.midScope='pick';ui.midSort=ui.midKind=ui.midSearch=''
       }else if(a==='wmScope'){
         ui.midScope=v;ui.midSearch=ui.midKind=ui.midSort=''
       }else if(a==='wmSort'){
@@ -1112,6 +1115,10 @@ function mountDesk(el,ctx){
           if(ui.view===0&&!ui.stock){
             const panel=body.querySelector('.wb-changed')
             if(panel)panel.outerHTML=wdChanged(ui,data)
+            for(const cell of body.querySelectorAll('[data-strength-label]')){
+              const k=cell.dataset.strengthLabel
+              if(cell.firstChild&&data.stocks[k])cell.firstChild.nodeValue=wdStrengthStage(data,k)+' · 强度 '+weeklyUI.num(data.stocks[k].rps,1)
+            }
             return
           }
           if(ui.stock){

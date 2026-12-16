@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from . import extension, history, risk, market, lifecycle
+from . import extension, history, risk, market, lifecycle, strength
 
 
 def setup_flags(close, volume, high, ma10, ma30):
@@ -106,13 +106,22 @@ def projection(view):
         axis = history._axis(pools).select("symbol").sort("symbol")
         keys = axis["symbol"].to_list()
         ids = {k: j for j, k in enumerate(keys)}
-        c, h, v, _ = extension.price_arrays(weeks, axis)
+        c, h, v, _, low, full_high, opening = extension.price_arrays(
+            weeks, axis, include_open=True, include_low=True
+        )
         ten, thirty = [risk.aligned_mean(c, n) for n in (10, 30)]
         tight, cross, dip = setup_flags(c, v, h, ten, thirty)
         valid = np.zeros_like(c, bool)
         rs = np.full_like(c, np.nan)
+        sectors = np.full_like(c, -1, dtype=np.int32)
+        groups = {}
         for t, pool in enumerate(pools, 13):
             ix = [ids[k] for k in pool["symbol"]]
+            if t >= len(c) - 14 and "l1_name" in pool.columns:
+                sectors[t, ix] = [
+                    groups.setdefault(g, len(groups)) if g else -1
+                    for g in pool["l1_name"]
+                ]
             valid[t, ix] = ~pool["suspended"].fill_null(False).to_numpy()
             with np.errstate(invalid="ignore", divide="ignore"):
                 rs[t, ix] = extension.percentile(c[t, ix] / c[t - 13, ix] - 1)
@@ -130,6 +139,13 @@ def projection(view):
                 for i in range(len(weeks))
             ]
         tags = lifecycle.events(c, h, v, valid, rs, regimes, ten, thirty, tight)
+        leaders, pace = strength.leadership(rs, valid)
+        peers = strength.companions(c, ten, rs, valid, sectors, keys, view.stocks)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            volume_ratio = v / np.roll(risk.aligned_mean(v, 10), 1, axis=0)
+        _, patterns = strength.position(opening, full_high, low, c, volume_ratio, ten)
+        for name, mask in (pace | patterns).items():
+            tags[name] = mask & valid
         current, previous = lifecycle.structure(c)
         weak = (c < thirty) & (thirty < np.roll(thirty, 4, 0)) & (rs < 50) & valid
         broken = (c < ten) & np.roll(c >= ten, 1, 0) & valid
@@ -166,7 +182,7 @@ def projection(view):
                     ten,
                     risk.aligned_mean(c, 20),
                     rs,
-                    v / np.roll(risk.aligned_mean(v, 10), 1, axis=0),
+                    volume_ratio,
                     c / np.roll(c, 13, axis=0) - 1,
                 ],
                 axis=-1,
@@ -186,6 +202,8 @@ def projection(view):
             )
             rows[k] = dict(
                 active=bool(valid[-1, j]),
+                leadership=leaders[j],
+                companions=peers.get(k),
                 ma20=lifecycle.number(current[j]),
                 ma20_prior=lifecycle.number(previous[j]),
                 events={
@@ -213,7 +231,7 @@ def projection(view):
         )
 
     signature = sha256(repr((view.source, before)).encode()).hexdigest()
-    path = view.root / "research" / "weekly-waves" / "v4" / (view.day + ".json.gz")
+    path = view.root / "research" / "weekly-waves" / "v5" / (view.day + ".json.gz")
 
     def compute():
         if path.is_file():

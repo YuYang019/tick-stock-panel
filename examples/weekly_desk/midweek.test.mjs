@@ -49,3 +49,12 @@ test('auto follows fresh sessions, history and delayed tape stay separate from a
   ui.obsPref='mid';ui.canFollow=false
   assert(!wmShowing(ui,s))
 })
+
+test('score comparison has no reserved seats and keeps the original order intact',()=>{
+  const pool=Array.from({length:14},(_,i)=>({k:String(i),score:90-i,kind:i>10?'收复':'突破',industry:String(i),parts:[20,12,5,5],change:.01,d:{ratio5:1}}))
+  const args=[pool,new Set(['0']),new Set(['1'])]
+  const original=wmSelect(...args).picks.map(r=>r.k)
+  assert.deepEqual(wmSelect(...args,true).picks.map(r=>r.k),pool.slice(2,12).map(r=>r.k))
+  assert.notDeepEqual(original,pool.slice(2,12).map(r=>r.k))
+  assert.deepEqual(wmSelect(...args).picks.map(r=>r.k),original)
+})

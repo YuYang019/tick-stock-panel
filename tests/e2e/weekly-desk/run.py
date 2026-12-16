@@ -65,7 +65,9 @@ async def run(root, args):
         listener.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{listener.getsockname()[1]}"
         server = uvicorn.Server(
-            uvicorn.Config(app, log_level="warning", access_log=False)
+            uvicorn.Config(
+                app, log_level="warning", access_log=False, timeout_keep_alive=60
+            )
         )
         task = asyncio.create_task(server.serve(sockets=[listener]))
         process = None

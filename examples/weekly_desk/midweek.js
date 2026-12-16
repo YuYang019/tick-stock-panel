@@ -27,7 +27,7 @@ function wmScore(ui,s,item){
   return {...item,d,level,kind,steady,parts,industry:r.l3_name||r.l2_name||r.l1_name||'未分类',
     score:valid?round(parts.reduce((a,b)=>a+b,0)):null}
 }
-function wmSelect(rows,week,held){
+function wmSelect(rows,week,held,byScore=false){
   const sorted=[...rows].sort((a,b)=>(b.score??-1)-(a.score??-1)||a.k.localeCompare(b.k))
   const groups=new Map(),picks=[]
   const all=sorted.map((r,i)=>({...r,rank:r.score===null?null:i+1,weekly:week.has(r.k),held:held.has(r.k)}))
@@ -41,18 +41,21 @@ function wmSelect(rows,week,held){
       picks.push(r);n--
     }
   }
-  take(all,6,'综合')
-  take(all.filter(r=>r.kind==='收复'),2,'修复')
-  take(all.filter(r=>r.parts[2]===15&&r.d.ratio5>=1.5)
-    .sort((a,b)=>b.change-a.change||a.k.localeCompare(b.k)),2,'异动')
-  take(all,10-picks.length,'补位')
+  if(byScore)take(all,10,'综合')
+  else {
+    take(all,6,'综合')
+    take(all.filter(r=>r.kind==='收复'),2,'修复')
+    take(all.filter(r=>r.parts[2]===15&&r.d.ratio5>=1.5)
+      .sort((a,b)=>b.change-a.change||a.k.localeCompare(b.k)),2,'异动')
+    take(all,10-picks.length,'补位')
+  }
   return {all,picks,byKey:new Map(all.map(r=>[r.k,r]))}
 }
 function wmBoard(ui,s){
   if(!wmFresh(ui,s))return wmSelect([],new Set(),new Set())
   const week=new Set(wdWeekPicks(ui,s).map(r=>r.symbol))
   const held=new Set([...(ui.heldKeys||[]),...(ui.recapHeld||ui.summary?.held||[]).map(x=>x.symbol)])
-  return wmSelect(wdMidSignals(ui,s).map(item=>wmScore(ui,s,item)),week,held)
+  return wmSelect(wdMidSignals(ui,s).map(item=>wmScore(ui,s,item)),week,held,ui.midByScore)
 }
 function wmRows(ui,s,board){
   const needle=(ui.midSearch||'').trim().toLowerCase()
@@ -74,6 +77,7 @@ function wmControls(ui,s){
 function wmExplain(){
   return `<h2>周中先看哪十只？</h2>
   <p class="mt">沿用研究偏好，在周中上涨并触发日线异动、越过前高或收复十周线的公司中排序。已持仓与周线精选保留在全表，不重复占位。</p>
+  <h3 class="gap">按分数选十只 · 对照</h3><p>不预留名额，按异动分依次选择。同一细分行业最多两只。两种排序都保留周选、持仓和资料不足的排除规则。</p>
   <h3 class="gap">综合六只 · 修复两只 · 异动两只</h3>
   <p class="mt">先按分数选六只。从剩余收复十周线的公司补两只。再从量比至少 1.5 倍且站上三条日均线的公司按周中涨幅选两只。同一细分行业最多两只，缺额按分数补，仍不足就留空。</p>
   <h3 class="gap">分数只决定阅读顺序</h3>
@@ -88,6 +92,7 @@ function wmSection(ui,s,spark){
   const options=['','突破','收复','日线'].map(n=>'<option value="'+n+'" '+(ui.midKind===n?'selected':'')+'>'+(n||'全部类型')+'</option>').join('')
   return `<section data-short-home class="wm-board">
     <div class="row wrap wm-head"><div class="flex wrap"><div class="recap-tabs">${link('pick','优先 '+board.picks.length)+link('all','全部 '+board.all.length)+link('star','已星标')}</div>
+    <button class="link" data-a="wmCompare" aria-pressed="${!!ui.midByScore}">${ui.midByScore?'按分数选十只 · 恢复原榜':'对照分数前十'}</button>
     ${btn('wmHelp','怎么选的？','help','link')}</div>
     <div class="flex wrap"><select class="select" aria-label="异动类型" id="wm-kind">${options}</select><input class="select" type="search" id="wm-find" aria-label="搜索异动" placeholder="代码、名称或行业" maxlength="50"></div></div>
     <div id="wm-results">${wmTable(ui,s,board,spark)}</div></section>`
@@ -100,7 +105,7 @@ function wmTable(ui,s,board,spark){
   const list=rows.slice(start,start+10).map((item,i)=>{
     const {k,d,level,kind,rank,score,reason,slot,change,steady}=item
     const r=s.stocks[k],x=s.insights.rows[k],path=d.recent20||d.recent
-    const warning=change>.15?'短期涨幅较大':x.counter?.[0]|| (d.ratio5<1?'量能偏弱':'复核能否守住')
+    const warning=x.position?.gap>=.3?'上周追高风险高':change>.15?'短期涨幅较大':x.counter?.[0]|| (d.ratio5<1?'量能偏弱':'留意能否守住')
     const origin=item.held?'持仓':item.weekly?'周榜':slot||kind
     const trigger=kind==='突破'?'越过前高':kind==='收复'?'站回十周线':reason
     return `<article tabindex="0" role="button" class="wm-row ${ui.lastRead===k?'wp-read':''}" data-a="midStock:${k}">

@@ -158,6 +158,7 @@ def subject(v, k, study, plan, ranked):
         rps=s.get("rps"),
         volume_ratio=s.get("vol"),
         strength_weeks=row.get("power"),
+        weekly_position=row.get("position"),
         industry_above=row.get("above"),
         industry_total=row.get("peers"),
         peer=row.get("peer"),
@@ -253,6 +254,19 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
         raise HTTPException(409, "研究版本已更新，请重新读取")
     plans = view.plans(advice.Rules())
     members = [subject(view, k, study, plans[k], view.ranked(k)) for k in codes]
+    if hasattr(view, "manifest"):
+        from . import waves
+
+        try:
+            track = waves.projection(view)
+        except (OSError, ValueError, pl.exceptions.PolarsError, HTTPException):
+            track = None
+        if track and track["ends"][-1] == view.day:
+            for item in members:
+                row = track["rows"].get(item["symbol"], {})
+                item.update(
+                    leadership=row.get("leadership"), companions=row.get("companions")
+                )
     main = members[0]
     if mode == "auto":
         mode = main["suggested_mode"]
@@ -283,6 +297,14 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
         ],
         definitions="relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
     )
+    if any(item.get("companions") for item in members):
+        content["questions"] = [
+            *content["questions"],
+            "跨行业同步走强的公司是否共享订单、客户或产能瓶颈？列出原始来源，并检验市场风格共振等其他解释。",
+        ]
+        content["definitions"] += (
+            " companions 为不同一级行业的强势股，此前13周扣除行业中位涨跌后相关系数至少0.60，且同伴本周上涨并跑赢行业。只列相关性最高三家，不能证明存在产业关系。"
+        )
     task_id = sha256(
         json.dumps(
             content, ensure_ascii=False, sort_keys=True, allow_nan=False

@@ -68,7 +68,9 @@ test('public research cannot override a verified exit, market pause or account l
     [k]:{signals:['leader','high','rebound'],scores:{general:{total:100}}}
   }}}
   const ui={rules:load(),recapHeld:[{symbol:k,action:'退出',reason:'失守十周线'}]}
-  assert.equal(decide(ui,s,k)[0],'退出复核')
+  assert.equal(decide(ui,s,k)[0],'考虑退出')
+  ui.recapHeld[0].action='减仓'
+  assert.equal(decide(ui,s,k)[0],'考虑减仓')
   ui.recapHeld=[]
   assert.equal(decide(ui,s,k)[0],'等待修复')
   row.close=82

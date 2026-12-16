@@ -150,16 +150,16 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
   const st=k=>s.stocks[k],name=k=>esc(st(k).name||k)
   const active=m.state==='up', trial=m.state==='transition'||(m.state==='dry'&&!rules.blockDry)
   const paused=!active&&!trial
-  const marketAction=active?'能否开仓还看账户与交易规则':trial?'仅空仓时复核放量收复':'暂停新增和追加'
+  const marketAction=active?'能否开仓还看账户与交易规则':trial?'仅空仓时观察放量收复':'暂停新增和追加'
   const weak=held.find(i=>i.weak)
   const headline=weak?'先看'+name(weak.symbol)+'，周收盘低于'+(weak.weeks&&weak.weeks!==10?weak.weeks+' 周线':'十周线'):reduce?'先检查'+name(first.symbol)+'的'+(first.action==='退出'?'退出条件':first.action==='减仓'?'减仓条件':'持仓资料'):
     account?.lock?'账户回撤触及锁定线':m.state==='missing'?'先核对市场行情':paused?'本周先观察，暂停开仓':
-    !latest?'回看当周方向和标的':!account?'先看持仓趋势，再挑选机会':full?'持仓已满，先复核已有标的':
-    account.blocked?'暂缓新增，复核账户约束':trial?'空仓时复核放量收复':'跟踪优质趋势和本周突破'
+    !latest?'回看当周方向和标的':!account?'先看持仓趋势，再挑选机会':full?'持仓已满，先看持仓风险':
+    account.blocked?'暂缓新增，查看资金和仓位限制':trial?'空仓时观察放量收复':'跟踪优质趋势和本周突破'
   const desc=account?.blocked?esc(account.blocked):paused?esc(m.reason||'等待行情确认'):
     !latest?'仅按所选周的行情复盘，不代入当前账户。':
     !account?'登记后即可看盈亏和风险。需要估算仓位时再填写资金。':
-    full?'已持有 '+held.length+' / '+rules.slots+' 只，卖出前不释放名额。':'按已填写的资金和交易规则复核仓位。'
+    full?'已持有 '+held.length+' / '+rules.slots+' 只，卖出前不释放名额。':'按已填写的资金和交易规则估算仓位。'
   const target=weak?'stk:'+weak.symbol:reduce?'stk:'+first.symbol:paused||!latest?'market':'v:2'
   const hero=`<section class="panel recap-hero ${paused?'cold':''}">
     <div><div class="flex sm"><b class="${paused?'amber':'teal'}">●　${marketNames[m.state][0]}</b><span class="quiet">·　${marketAction}</span></div>

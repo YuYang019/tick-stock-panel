@@ -4,7 +4,7 @@ from hashlib import sha256
 import numpy as np
 import polars as pl
 from fastapi import HTTPException
-from . import extension as ext, motion, risk, scores, structure
+from . import extension as ext, motion, risk, scores, structure, strength
 from .motion import number
 
 VERSION = "structure-1"
@@ -308,6 +308,7 @@ def compute(view, weeks, settings, keys):
     from . import industries, narrative
     from .research_task import drivers, scenario
 
+    positions, _ = strength.position(o, h, low, c, ratio, ma10)
     facts = scores.sectors(view.stocks)
     recent = narrative.compare(view.stocks, keys, c[-5:])
     prior = narrative.compare(view.stocks, keys, c[-9:-4])
@@ -340,6 +341,7 @@ def compute(view, weeks, settings, keys):
             else:
                 anchor[name] = number(matrix[-1, j])
         x.update(
+            position=positions[j],
             daily=motion.backdrop(daily[j], c[-1, j], ma10[-1, j]),
             weekly=motion.backdrop(weekly_states[j], c[-1, j], ma10[-1, j]),
             ma20=number(ma20[-1, j]),

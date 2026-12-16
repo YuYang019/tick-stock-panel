@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.17.1.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.18.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.18.0 强势跟踪与高位风险
+
+导入 `weekly-desk-v5.18.0.zip` 并重启宿主。沿用既有周选和验证账户。强势跟踪从周行情、当周股票池与已归档的综合排名重建。首次扫描生成 `weekly-waves/v5` 缓存，旧版缓存保留供回退。新增 `backend/strength.py` 负责周线位置、强势持续性和跨行业同步证据。页面不自行计算新的交易许可。[使用说明与历史验证](../../docs/research/weekly-desk.md)
 
 ## 5.17.1 本周观察紧凑布局
 

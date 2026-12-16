@@ -88,8 +88,8 @@ def decision(p, rules, day, stock, info, tape):
         missing.append("估值原价")
     daily, issue = observation(tape, day, p.symbol, close)
     signals = info.get("signals", [])
-    watch = "wk" in signals
-    status = tape.get("day", "")
+    watch = p.cycle is False and "wk" in signals
+    status = tape.get("day") or ""
     recent = [
         dict(type=e["type"], observed_on=e.get("observed_on"), confirmed_on=status)
         for e in tape.get("events", [])
@@ -99,6 +99,27 @@ def decision(p, rules, day, stock, info, tape):
         and e.get("type") in {"blade", "high", "lost"}
     ]
     stale = bool(tape.get("stale", True) or tape.get("error") or not status)
+    # A daily signal is actionable as a reminder only at its confirmation close.
+    # Once a newer session is visible, do not replay last Friday's signal.
+    newer = (tape.get("tracking") or {}).get("day") or day
+    latest = max(day, status or day, newer)
+    current = (
+        recent
+        if daily and not stale and not issue and status == daily["day"] == latest
+        else info.get("events", [])
+        if latest == day
+        else []
+    )
+    daily_warning = next(
+        (
+            dict(type=e["type"], confirmed_on=latest)
+            for e in current
+            if p.cycle is False
+            and e.get("confirmed_on") == latest
+            and e.get("type") in {"high", "blade"}
+        ),
+        None,
+    )
     weak = bool(
         (daily and not issue and daily["state"] == "日线转弱")
         or (recent and not stale and daily and not issue and daily["day"] == status)
@@ -109,7 +130,7 @@ def decision(p, rules, day, stock, info, tape):
         else "check"
         if missing
         else "protect"
-        if watch
+        if watch or daily_warning
         else "warn"
         if weak or stock.get("danger")
         else "hold"
@@ -129,6 +150,7 @@ def decision(p, rules, day, stock, info, tape):
         weeks=weeks if p.cycle is not None else None,
         broken=broken,
         protect=watch if info else None,
+        daily_warning=daily_warning,
         danger=stock.get("danger"),
         high=info.get("h4"),
         daily=daily,

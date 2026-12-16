@@ -167,7 +167,7 @@ function wdEditRules(container,current,onSave){
       <details><summary>预警与买卖点参数</summary>
         <small class="mt">调整建议的观察窗口，原有选股排名保持不变。</small>
         ${fields('alertWeeks','trendWeeks','exitWeeks','cycleWeeks','peakDrop','maxGain')}
-        <small class="mt">峰值回撤以加速后的日收盘高点为准，仅用于持仓退出复核。</small>
+        <small class="mt">峰值回撤以加速后的日收盘高点为准，用于判断是否退出。</small>
       </details>
       ${typeof wdRuleExtra==='function'?wdRuleExtra():''}
       <details><summary>历史版本与备份</summary>

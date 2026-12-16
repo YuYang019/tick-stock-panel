@@ -21,7 +21,7 @@ test('a recovery cannot clear a weekly exit and a cycle position uses its own li
   wdPortfolioMark(summary,s,rules,new Set())
   assert.equal(summary.held[0].weak,true)
   const html=wdPortfolioDetail(summary,symbol,tape,s)
-  assert.match(html,/退出复核/)
+  assert.match(html,/考虑退出/)
   assert.match(html,/12 周线/)
   assert.match(html,/日线修复/)
   assert.match(html,/全市场预警 .*待更新/)
@@ -31,7 +31,7 @@ test('a recovery cannot clear a weekly exit and a cycle position uses its own li
   wdPortfolioMark(summary,s,rules,new Set([symbol]))
   const next=wdPortfolioDetail(summary,symbol,tape,s)
   assert.match(next,/周期仓 · 26 周线/)
-  assert.doesNotMatch(next,/退出复核/)
+  assert.doesNotMatch(next,/考虑退出/)
 })
 
 test('automatic review excludes costs, cash, personal notes and rule drafts',async()=>{
@@ -88,4 +88,27 @@ test('returning to workbench before pressure review settles preserves verified f
   assert.match(html,/核对中/)
   assert.doesNotMatch(html,/待补总资产|待补账户高点/)
   assert.match(wdPortfolioHome({rules:{...rules},summary,tape},s),/待补总资产/)
+})
+
+test('new daily warning requires matching fresh tape, respects cycle and weekly exit',()=>{
+  const series=structuredClone(tape)
+  series.day=series.tracking.day;series.stale=false
+  const view=structuredClone(s)
+  view.stocks[symbol].plan_ma=10
+  view.insights={rows:{[symbol]:{signals:[],position:{gap:.4,zone:'追高风险高',pair:true}}}}
+  const summary=sample()
+  wdPortfolioMark(summary,view,rules,new Set())
+  const item={symbol,broken:false,daily_warning:{confirmed_on:series.day,type:'blade'},alerts:[{confirmed_on:series.day,observed_on:series.day,type:'blade'}]}
+  summary.decision={items:[item]}
+  series.tracking.rows[symbol].state='日线转弱'
+  const output=()=>wdPortfolioDetail(summary,symbol,series,view)
+  assert.match(output(),/考虑减仓/)
+  series.stale=true
+  assert.doesNotMatch(output(),/考虑减仓/)
+  series.stale=false
+  wdPortfolioMark(summary,view,rules,new Set([symbol]))
+  assert.doesNotMatch(output(),/考虑减仓/)
+  assert.match(output(),/追高风险高/)
+  item.broken=true
+  assert.match(output(),/考虑退出/)
 })
