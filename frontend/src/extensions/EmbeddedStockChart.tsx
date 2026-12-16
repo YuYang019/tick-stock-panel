@@ -76,6 +76,23 @@ function DetailChart({ options }: { options: Detail }) {
     [query.data, options, range.start])
   const marked = marker && marker.date <= asOf && (mapDateToPeriodBar(rows, marker.date) ??
     (choice === 'monthly' ? rows.find(r => r.date.slice(0, 7) === marker.date.slice(0, 7))?.date : undefined))
+  // Resolve dated notes against the actual bars (including shortened weeks).
+  // Multiple facts on one candle share a label, never a future bar.
+  const annotations = useMemo(() => {
+    const dates = new Map<string, { date: string; label: string; above: boolean; kind: 'neutral' }>()
+    for (const item of [...(options.markers ?? []), ...(marker ? [marker] : [])]) {
+      if (typeof item.label !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || item.date > asOf) continue
+      const date = mapDateToPeriodBar(rows, item.date) ??
+        (choice === 'monthly' ? rows.find(r => r.date.slice(0, 7) === item.date.slice(0, 7))?.date : undefined)
+      if (!date) continue
+      const prior = dates.get(date)
+      const label = item.label.slice(0, 12)
+      if (prior) {
+        if (!prior.label.split('·').includes(label) && prior.label.length + label.length < 10) prior.label += '·' + label
+      } else dates.set(date, { date, label, kind: 'neutral', above: !('above' in item) || item.above !== false })
+    }
+    return [...dates.values()].sort((a, b) => a.date.localeCompare(b.date))
+  }, [asOf, choice, marker, options.markers, rows])
   const last = rows.at(-1)
   const mismatch = query.data && (query.data.symbol !== symbol || (last?.date === asOf &&
     options.expectedClose != null && Math.abs(last.close - options.expectedClose) > 0.005))
@@ -108,7 +125,7 @@ function DetailChart({ options }: { options: Detail }) {
       symbol={symbol} period={period} timeframe={timeframe} dateRange={range} visibleBars={full ? 'all' : visibleBars}
       externalRows={rows} externalState={{ revision: query.dataUpdatedAt, stockInfo: query.data?.stock_info, assetType: query.data?.asset_type }}
       rangeControl={controls} height={height} rightOffsetPixels={marked ? 20 : undefined}
-      markers={marked && marker ? [{ date: marked, label: marker.label, kind: 'neutral', above: true }] : []}
+      markers={annotations}
       priceLines={level && level > 0 ? [{ value: level, label: '前高 ' + level.toFixed(2), color: '#d99b33' }] : []}
     />}
   </div>

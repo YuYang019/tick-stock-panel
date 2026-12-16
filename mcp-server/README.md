@@ -78,7 +78,7 @@ uv --directory mcp-server run --frozen python weekly_smoke.py --as-of 2025-12-26
 | | `list_strategies` / `get_strategy_detail` | 策略清单与定义 |
 | | `get_recent_alerts` | 最近告警 |
 | `read:weekly` | `get_weekly_candidates` / `get_early_alerts` / `get_sector_rotation` | 完整候选、启动预警、行业轮动 |
-| | `get_stock_weekly_profile` / `get_signal_history` / `get_concept_members` / `get_weekly_risk` | 个股量价、信号历史、概念和风险 |
+| | `get_stock_weekly_profile` / `get_signal_history` / `get_concept_members` / `get_weekly_risk` | 个股量价、信号历史、概念和风险。5.12 可对 get_stock_weekly_profile 设置 include_lifecycle=true 查询最近 52 周公开节点和归档覆盖 |
 | `read:advice` | `get_trade_advice` | 只按传入的已核对账户试算，无权读取账户或下单 |
 | `read:ext` | `list_ext_tables` / `query_ext_table` | 自有数据表查询 |
 | `write:ext` | `write_ext_rows` | 写入扩展表 (进入策略数据面, 慎授) |

@@ -121,6 +121,8 @@ def decision(p, rules, day, stock, info, tape):
         missing=missing,
         close=close,
         volume=stock.get("vol"),
+        ma20=info.get("ma20"),
+        ma20_prior=info.get("ma20_prior"),
         trend=trend,
         cycle_line=cycle,
         line=line if p.cycle is not None else None,
@@ -181,4 +183,12 @@ def register(internal, view, context):
                 data.model_dump(mode="json", exclude={"partial"})
             )
             plan = size_portfolio(v, account)
-        return v.reply(**portfolio_risk.calculate(data, v.stocks, plan))
+        quality = v.snap.get("quality_v1", {}).get("rows", {})
+        stocks = {
+            p.symbol: {
+                **v.stocks.get(p.symbol, {}),
+                "ma20": quality.get(p.symbol, {}).get("ma20"),
+            }
+            for p in data.positions
+        }
+        return v.reply(**portfolio_risk.calculate(data, {**v.stocks, **stocks}, plan))

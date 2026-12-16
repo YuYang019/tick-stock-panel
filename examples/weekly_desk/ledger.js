@@ -67,6 +67,7 @@ function wdLedger(el,ctx,s,current,track){
   }
   run.onclick=async()=>{
     if(!verified.checked||!trades.length)return
+    const acceptRounds=current&&source==='private'&&get('[data-track-rounds]')?.checked
     const n=++seq
     box.textContent='正在核对持仓周期…'
     try{
@@ -74,8 +75,9 @@ function wdLedger(el,ctx,s,current,track){
         method:'POST',body:JSON.stringify({source,verified:true,trades}),quiet:true,timeoutMs:120000})
       if(n!==seq||!el.isConnected)return
       if(r.meta.day!==s.day||r.meta.source_id!==s.insights.source_id)throw Error()
-      const synced=current&&source==='private'&&get('[data-track-rounds]')?.checked&&Array.isArray(r.rounds)
-      const notice=synced?(track(r.rounds)?'本机已同步 '+r.rounds.length+' 笔符合条件的旧仓，已买回及未清仓股票不入池。':'本机存储失败，未替换跟踪记录。'):''
+      const synced=acceptRounds&&get('[data-track-rounds]')?.checked&&Array.isArray(r.rounds)
+      const notice=synced?(track(r.rounds,trades.filter(t=>t.qty).map(t=>({symbol:t.symbol,day:t.day,side:t.qty>0?'买入':'卖出'})))?'本机已同步 '+r.rounds.length+' 笔符合条件的旧仓，已买回及未清仓股票不入池。':'本机存储失败，未替换跟踪记录。'):''
+      const history=typeof lifeTradeReview==='function'?lifeTradeReview(r,s):''
       const metric=(label,value)=>'<div class="wp-reason"><small>'+label+'</small><strong>'+value+'</strong></div>'
       box.innerHTML=(notice?'<div class="hint mb">'+notice+'</div>':'')+'<h3>'+(r.source==='simulation'?'模拟归因':'个人文件归因')+' · 已平 '+r.closed+' 笔，未平 '+r.open+' 笔</h3><div class="grid g3 mt">'+
         metric('已平净利 / 元',num(r.net))+metric('首仓贡献 / 元',num(r.first))+metric('追加贡献 / 元',num(r.extra))+
@@ -85,7 +87,7 @@ function wdLedger(el,ctx,s,current,track){
         table(['标的','首仓','退出','追加次数','首仓贡献','追加贡献','净利','未提前减仓差额','退出后 13 周'],r.cycles.map(t=>'<tr><td>'+esc(t.symbol)+'</td><td>'+t.start+'</td><td>'+t.exit+'</td><td>'+t.additions+'</td><td>'+num(t.first)+'</td><td>'+num(t.extra)+'</td><td>'+num(t.net)+'</td><td>'+num(t.hold_delta)+'</td><td>'+pct(t.after_13,2)+'</td></tr>').join(''))+
         '<p class="sm mt">未提前减仓差额按全部份额持至末笔卖价、末笔费率比例估算，正数表示提前卖出少赚。退出后 13 周为退出当日收盘至第 13 周末的复权价格变化，仅核对最近 104 周内、已到期且有价的记录。</p>'+
         '<div class="mt"><button class="link" data-missed>复核错过的原精选股</button><div data-gaps></div></div>'+
-        '<h3 class="gap">平仓后 13 周观察</h3>'+ (r.watch.map(t=>{
+        history+'<h3 class="gap">平仓后 13 周观察</h3>'+ (r.watch.map(t=>{
           const q=s.stocks[t.symbol]
           return '<div class="row wrap mt">'+(q?btn('stk:'+t.symbol,esc(q.name),'','link'):esc(t.symbol))+
             '<small>退出 '+t.exit+' · 含本周剩 '+t.left+' 周</small><span>'+(!q?.close||!q.m10?'资料不足':q.trend_rank?'重新入榜 #'+q.trend_rank:q.close>=q.m10?'已站上十周线，等待突破':'仍在十周线下')+'</span></div>'

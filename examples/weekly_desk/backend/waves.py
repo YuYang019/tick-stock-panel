@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from . import extension, history, risk
+from . import extension, history, risk, market, lifecycle
 
 
 def setup_flags(close, volume, high, ma10, ma30):
@@ -94,6 +94,7 @@ def projection(view):
             for w in weeks
             for d, _ in w
         )
+        files.extend(market.index_paths(view.root, weeks))
         for group in ("stk_limit", "suspend_d"):
             files.extend(sorted((raw / group).glob("*.parquet")))
         return extension._stamp([p for p in files if p.is_file()])
@@ -115,6 +116,21 @@ def projection(view):
             valid[t, ix] = ~pool["suspended"].fill_null(False).to_numpy()
             with np.errstate(invalid="ignore", divide="ignore"):
                 rs[t, ix] = extension.percentile(c[t, ix] / c[t - 13, ix] - 1)
+        try:
+            regimes = validation_data._market(view.root, weeks)
+        except (
+            KeyError,
+            ValueError,
+            OSError,
+            pl.exceptions.PolarsError,
+            ArithmeticError,
+        ):
+            regimes = [
+                market.market_state(view.root, weeks[: i + 1])["state"]
+                for i in range(len(weeks))
+            ]
+        tags = lifecycle.events(c, h, v, valid, rs, regimes, ten, thirty, tight)
+        current, previous = lifecycle.structure(c)
         weak = (c < thirty) & (thirty < np.roll(thirty, 4, 0)) & (rs < 50) & valid
         broken = (c < ten) & np.roll(c >= ten, 1, 0) & valid
         days = [d for w in weeks[27:] for d, _ in w]
@@ -140,11 +156,29 @@ def projection(view):
             )
             available = True
         rows = {}
+        # The full cross section stays server-side. Return only the requested
+        # symbol's historical strength, volume and price facts in /lifecycle.
+        start = max(35, len(weeks) - 52)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            stats = np.stack(
+                [
+                    c,
+                    ten,
+                    risk.aligned_mean(c, 20),
+                    rs,
+                    v / np.roll(risk.aligned_mean(v, 10), 1, axis=0),
+                    c / np.roll(c, 13, axis=0) - 1,
+                ],
+                axis=-1,
+            )[start:]
+        stats = np.where(np.isfinite(stats), stats.round(6), None)
+        trace = {}
         for k in view.stocks:
             if k not in ids:
                 continue
             j = ids[k]
             prev = c[-5:-1, j]
+            trace[k] = stats[:, j, :].tolist()
             span = (
                 float(prev.max() / prev.min() - 1)
                 if np.isfinite(prev).all() and prev.min() > 0
@@ -152,6 +186,12 @@ def projection(view):
             )
             rows[k] = dict(
                 active=bool(valid[-1, j]),
+                ma20=lifecycle.number(current[j]),
+                ma20_prior=lifecycle.number(previous[j]),
+                events={
+                    key: np.flatnonzero(mask[:, j]).tolist()
+                    for key, mask in tags.items()
+                },
                 tight=bool(tight[-1, j]),
                 span=span,
                 stood=bool((prev >= ten[-5:-1, j]).all()),
@@ -166,12 +206,14 @@ def projection(view):
         return dict(
             rows=rows,
             available=available,
+            regimes=regimes,
+            trace=trace,
             ends=[str(w[-1][0]) for w in weeks],
             sessions=[str(d) for w in weeks for d, _ in w],
         )
 
     signature = sha256(repr((view.source, before)).encode()).hexdigest()
-    path = view.root / "research" / "weekly-waves" / "v1" / (view.day + ".json.gz")
+    path = view.root / "research" / "weekly-waves" / "v4" / (view.day + ".json.gz")
 
     def compute():
         if path.is_file():
@@ -201,7 +243,9 @@ def run(root, now=None):
 
     root = Path(root)
     if (root / "research/p0/current.json").is_file():
-        projection(View(root, extension.complete_friday(now=now)))
+        cut = extension.complete_friday(now=now)
+        projection(View(root, cut))
+        lifecycle.warm_history(root, cut)
 
 
 def qualified(trades, cycles, days, closes, week_ends):

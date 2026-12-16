@@ -242,6 +242,7 @@ def history_for(view, symbol):
     wk = weekly(arr, ends)
     weeks_at = [dates[t] for t in ends]
     ma = risk.aligned_mean(wk[:, :, 3], 10)[:, 0]
+    m20 = risk.aligned_mean(wk[:, :, 3], 20)[:, 0]
     days = motion.sequence(arr, dates, replay=True)
     states = motion.sequence(wk, weeks_at, weekly=True, replay=True)
     for i, d in enumerate(days):
@@ -259,6 +260,8 @@ def history_for(view, symbol):
         if np.isfinite(wk[j, 0, 4]):
             wk[j, 0, 4] = np.nansum(arr[0 if not j else ends[j - 1] + 1 : t + 1, 0, 4])
         states[j]["ma10"] = number(ma[j])
+        states[j]["ma20"] = number(m20[j])
+        states[j]["ma20_prior"] = number(m20[j - 4]) if j >= 4 else None
     attach(days, arr)
     attach(states, wk)
     if stamp != ext._stamp([p for w in weeks for _, p in w]) or dates[-1] != view.day:
@@ -272,6 +275,7 @@ def compute(view, weeks, settings, keys):
     wd = [dates[i] for i in ends]
     o, h, low, c, v = wk.transpose(2, 0, 1)
     ma10 = risk.aligned_mean(c, 10)
+    ma20 = risk.aligned_mean(c, 20)
     daily = motion.sequence(bars, dates)
     weekly_states = motion.sequence(wk, wd, weekly=True)
     day_events = events(bars, dates, ends, settings)
@@ -333,6 +337,8 @@ def compute(view, weeks, settings, keys):
         x.update(
             daily=motion.backdrop(daily[j], c[-1, j], ma10[-1, j]),
             weekly=motion.backdrop(weekly_states[j], c[-1, j], ma10[-1, j]),
+            ma20=number(ma20[-1, j]),
+            ma20_prior=number(ma20[-5, j]),
             month=month,
             ma_month=number(monthly[j]),
             monthly=str(ms[j]),

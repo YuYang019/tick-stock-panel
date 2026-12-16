@@ -193,6 +193,8 @@ async def verify_mcp():
                 args = dict(params, as_of=day)
                 if endpoint in {"profile", "risk"}:
                     args["include_evidence"] = True
+                if endpoint == "profile":
+                    args["include_lifecycle"] = True
                 result = await server.mcp.call_tool(name, args)
                 assert not result.is_error
                 data = json.loads(result.content[0].text)

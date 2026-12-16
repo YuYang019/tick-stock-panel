@@ -791,6 +791,7 @@ function weeklyScreens(ui, s) {
         .join('') +
       '</section></div>' +
       '<section class="panel dx-side">' +
+      (ui.rounds&&s.insights?'<section data-life class="life-box"></section>':'')+
       wdDiagnosis(ui,s,k)+'<div class="dx-side-body"><div data-dx-note></div>'+
       (s.insights?'<details class="dx-evidence"><summary>查看评分、月线和量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>':'')+
       wdQualityDetail(s.quality?.rows[k],r) +
@@ -799,7 +800,7 @@ function weeklyScreens(ui, s) {
       '<div class="insight">' +
       (watches.has(k)
         ? link('v:2', '查看买卖与仓位建议')
-        : '加入星标后，在「持仓与决策」查看买卖与仓位建议。') +
+        : '加入星标后，在「我的投资」查看买卖与仓位建议。') +
       '</div>' +
       '</div></section></div>' +
       evidence(k)

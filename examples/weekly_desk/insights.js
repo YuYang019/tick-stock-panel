@@ -13,7 +13,7 @@ function wdCheckInsights(x,s){
 }
 function wdExportEvidence(s,k){
   const x=s.insights,v=x.rows[k]
-  const keep=pickFacts(v,'daily weekly month monthly ma_month anchors h4 peer above peers power defensive declining location from_high complete scores signals events')
+  const keep=pickFacts(v,'daily weekly ma20 ma20_prior month monthly ma_month anchors h4 peer above peers power defensive declining location from_high complete scores signals events')
   return {...keep,version:x.version,revision:x.revision,day:x.day,price_basis:x.price_basis,
     thresholds:x.thresholds,weights:x.weights,breadth:x.breadth,role:'research_only',
     labels:Object.fromEntries(v.signals.map(id=>[id,x.labels[id]])),

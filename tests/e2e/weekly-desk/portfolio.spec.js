@@ -26,6 +26,7 @@ test('弱势持仓、周期切换、临界暂停余量与清除资金', async ({
   await tab(2)
   await expect(review).toContainText('退出复核')
   await expect(review).toContainText('趋势仓 · 10 周线')
+  await expect(review.locator("[data-ma20]")).toContainText("二十周线")
   await app.locator('[data-pf-cycle]').selectOption('cycle')
   await expect(review).toContainText('周期仓 · 24 周线')
   await nativeChart(page)

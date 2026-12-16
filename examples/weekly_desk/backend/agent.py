@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.11.0"
+VERSION = "5.12.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -361,7 +361,25 @@ def register(parent, context):
     def wave_evidence(v: View = Depends(view)):
         from . import waves
 
-        return v.reply(**waves.projection(v))
+        return v.reply(
+            **{k: value for k, value in waves.projection(v).items() if k != "trace"}
+        )
+
+    @internal.get("/review-path", include_in_schema=False)
+    def path_review(
+        symbol: advice.Symbol,
+        slots: int = Query(2, ge=2, le=3),
+        v: View = Depends(view),
+    ):
+        from . import lifecycle
+
+        return lifecycle.review(v, symbol, slots)
+
+    @internal.get("/lifecycle", include_in_schema=False)
+    def trace(symbol: advice.Symbol, v: View = Depends(view)):
+        from . import lifecycle
+
+        return v.reply(lifecycle=lifecycle.profile(v, symbol))
 
     @internal.post("/attribution", include_in_schema=False)
     def summarize(ledger: attribution.Ledger, v: View = Depends(view)):
@@ -577,10 +595,13 @@ def register(parent, context):
         include_history: bool = True,
         include_evidence: bool = False,
         include_context: bool = False,
+        include_lifecycle: bool = False,
         v: View = Depends(view),
     ):
         """单股研究包，可查询本周未入选标的。"""
         v.include_context = include_context
+        from . import lifecycle
+
         stock = v.ranked(symbol)
         stock.update(v.plans(advice.Rules())[symbol])
         sector = next(
@@ -603,6 +624,9 @@ def register(parent, context):
             sector=sector,
             history=past,
             risk=v.risk(symbol, weeks, bars=True),
+            **(
+                {"lifecycle": lifecycle.profile(v, symbol)} if include_lifecycle else {}
+            ),
             **({"evidence_v2": evidence.public(v, symbol)} if include_evidence else {}),
         )
 

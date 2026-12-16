@@ -8,7 +8,7 @@ from statistics import fmean, median
 
 from . import validation_data
 
-VERSION = "weekly-validation-3.2"
+VERSION = "weekly-validation-4"
 GROUPS = ("A", "B", "C")
 CAPITAL = 1_000_000.0
 WINDOW = 26
@@ -167,7 +167,7 @@ class Position:
         self.proceeds += gross - fee
         return "filled", order.reason, qty, gross, fee
 
-    def observe(self, frame, q, group):
+    def observe(self, frame, q, group, variant="base"):
         if q.close and q.scale:
             self.mark = q.close * q.scale
             self.best = max(self.best, self.mark)
@@ -177,16 +177,29 @@ class Position:
             return None
         cycle = self.entry.reason == "cycle"
         # The formal exit supersedes a delayed trim, including on the same day.
-        line = q.ma24 if cycle else q.ma10
+        use_twenty = (
+            not cycle and variant in ("twenty", "half20") and q.ma20 is not None
+        )
+        line = q.ma24 if cycle else q.ma20 if use_twenty else q.ma10
         if frame.week is not None and line and self.mark < line * (1 - 1e-12):
             if not self.pending or self.pending.action == "half":
                 return Order(
                     self.entry.symbol,
                     frame.day,
-                    "ma24" if cycle else "ma10",
+                    "ma24" if cycle else "ma20" if use_twenty else "ma10",
                     "exit",
                     frame.week,
                 )
+        if (
+            use_twenty
+            and variant == "half20"
+            and not self.half_day
+            and not self.pending
+            and frame.week is not None
+            and q.ma10
+            and self.mark < q.ma10 * (1 - 1e-12)
+        ):
+            return Order(self.entry.symbol, frame.day, "half10", "half", frame.week)
         if group == "A" or cycle or self.half_day or self.pending:
             return None
         if q.confirm and frame.week is not None and frame.week > self.entry.week + 1:
@@ -230,6 +243,7 @@ class Account:
         self.capacity = 0.001 if stress == "thin" else 0.01
         self.weight = 0.4 / slots if stress == "equal" else 0.2
         self.stress = stress
+        self.watch_start = {}
         self.variant = variant
         self.watch = {}
         self.elapsed = 0
@@ -289,6 +303,12 @@ class Account:
                     and p.best >= 1.2 * p.initial
                 ):
                     self.watch[symbol] = self.elapsed
+                if (
+                    self.variant == "recover13"
+                    and symbol in self.watch_start
+                    and p.reason == "ma10"
+                ):
+                    self.watch[symbol] = self.watch_start.pop(symbol)
                 del self.book[symbol]
             self.log(frame, order, status, reason, qty, gross, fee, p.entry.signal)
         for order in self.buys:
@@ -301,6 +321,7 @@ class Account:
                 continue
             p, gross, fee = Position.enter(order, frame.day, q, self.multiplier)
             self.watch.pop(order.symbol, None)
+            self.watch_start.pop(order.symbol, None)
             self.book[order.symbol] = p
             self.cash -= p.cost
             self.log(frame, order, "filled", None, order.qty, gross, fee)
@@ -310,9 +331,20 @@ class Account:
         self.opening(frame)
         if frame.week is not None:
             self.elapsed += 1
-            self.watch = {k: t for k, t in self.watch.items() if self.elapsed - t <= 52}
+            horizon = 12 if self.variant == "recover13" else 52
+            self.watch = {
+                k: t for k, t in self.watch.items() if self.elapsed - t <= horizon
+            }
         for symbol, p in self.book.items():
-            order = p.observe(frame, frame.quote(symbol), self.group)
+            before = p.best
+            order = p.observe(frame, frame.quote(symbol), self.group, self.variant)
+            if (
+                self.variant == "recover13"
+                and order
+                and order.reason == "ma10"
+                and before >= 1.2 * p.initial
+            ):
+                self.watch_start[symbol] = self.elapsed
             if order:
                 if p.pending:
                     self.log(
@@ -383,7 +415,15 @@ class Account:
         if self.variant in ("reset", "both") and frame.expanded is not None:
             normal = frame.expanded
         retry = sorted(
-            (s for s in self.watch if frame.quote(s).rebreak),
+            (
+                s
+                for s in self.watch
+                if (
+                    frame.quote(s).recovered
+                    if self.variant == "recover13"
+                    else frame.quote(s).rebreak
+                )
+            ),
             key=lambda s: (-frame.quote(s).relative, s),
         )
         for symbol in frame.cycle if cycle else dict.fromkeys((*retry, *normal)):
@@ -569,7 +609,12 @@ def replay(tape, start):
         for a in accounts + experiments
         for mode in ("fees", "thin", "equal")
     ]
-    ledgers = accounts + experiments + stress
+    comparisons = [
+        Account("A", n, variant)
+        for n in (2, 3)
+        for variant in ("twenty", "half20", "recover13")
+    ]
+    ledgers = accounts + experiments + stress + comparisons
     paired = Paired()
     weeks = 0
     last = None
@@ -603,6 +648,7 @@ def replay(tape, start):
         weeks=weeks,
         accounts=[finish(a) for a in accounts],
         experiments=[finish(a) for a in experiments],
+        comparisons=[a.report(last, start) for a in comparisons],
         paired=paired.report(),
     )
 

@@ -19,6 +19,7 @@ test('工作台十只、关注合并与来源切换，返回后保持排序', as
   await expect(rows).toHaveCount(3)
   await app.locator('[data-wb=followOrder]').selectOption('rps')
   await expect(rows.first()).toContainText('距十周线')
+  await expect(rows.first()).toContainText('二十周线')
   const order = await rows.evaluateAll(nodes => nodes.map(x => x.dataset.a))
   const values = await rows.evaluateAll(nodes => nodes.map(n => parseFloat(n.innerText.match(/强度 ([\d.]+)/)[1])))
   expect(values).toEqual([...values].sort((a, b) => b - a))

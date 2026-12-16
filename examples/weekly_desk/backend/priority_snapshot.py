@@ -435,10 +435,13 @@ def register(internal, view, context):
     ):
         if source_id and source_id != v.source:
             raise HTTPException(409, "周收版本已更改，请重新扫描")
+        from . import lifecycle
+
         frame = read(v)
         if (revision and revision != frame["revision"]) or v.version() != v.stamp:
             raise HTTPException(409, "优先研究版本已更新，请重新扫描")
         return dict(
             **projection(frame, selection, page, size),
+            **(lifecycle.reading(v, frame) if selection == "all" and page == 1 else {}),
             scheduled=scheduled,
         )

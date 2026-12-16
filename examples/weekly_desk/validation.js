@@ -87,7 +87,7 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     }
     const a=rows.find(x=>x.group===group),pair=current.paired
     const pending=head.gaps?.length||0
-    node.innerHTML=header+info+(current.experiments?.length?wdLabHeader(current,state,sub):'')+`<section class="panel pad wv-main">
+    node.innerHTML=header+info+(typeof lifeCompare==='function'?lifeCompare(current):'')+(current.experiments?.length?wdLabHeader(current,state,sub):'')+`<section class="panel pad wv-main">
      <div class="row wrap"><div class="flex wrap"><h2>三组策略对照</h2>${tag(forward?(pending?'含补算':current.weeks>=52?'已达复核周数':'积累中'):'历史回测','blue')}
      <span class="sm">初始 100 万元 · 首仓 20% · 已完成 ${current.weeks} 周</span></div>
      <div class="flex wrap">${sub('slots',[[2,'两只持仓'],[3,'三只持仓']],slots)}${sub('metric',[['net','净值'],['dd','回撤']],metric)}</div></div>

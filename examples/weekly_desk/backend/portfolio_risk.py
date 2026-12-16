@@ -141,6 +141,13 @@ def calculate(data, stocks, plan=None):
         proposed=None,
         **breakdown(values, stocks, assets),
     )
+    from .lifecycle import pressure
+
+    quantities = {p.symbol: p.qty for p in data.positions}
+    for row in result["items"]:
+        key = row["symbol"]
+        row["ma20_stress"] = pressure(stocks[key], quantities[key], assets)
+
     # Independent full-target counterfactual, never consumed as buying power.
     if assets:
         notional = assets * rules.entry

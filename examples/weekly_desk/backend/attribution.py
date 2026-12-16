@@ -33,6 +33,16 @@ class Ledger(StrictInput):
         return self
 
 
+def annotate_cycles(cycles, active):
+    # All records come from this request's reconciled ledger only.
+    later = dict(active)
+    for cycle in reversed(cycles):
+        k = cycle["symbol"]
+        if k in later:
+            cycle.update(next_entry=later[k]["start"], next_exit=later[k].get("exit"))
+        later[k] = cycle
+
+
 def calculate(book):
     """Proportional disposal across outstanding lots, not their original cash weights."""
     cycles = []
@@ -111,6 +121,7 @@ def calculate(book):
             row["first"] = round(row["first"], 2)
             row["extra"] = round(row["net"] - row["first"], 2)
             cycles.append(active.pop(key))
+    annotate_cycles(cycles, active)
     net = round(sum(z["net"] for z in cycles), 2)
     wins = [x["net"] for x in cycles if x["net"] > 0]
     losses = [-x["net"] for x in cycles if x["net"] < 0]

@@ -121,11 +121,12 @@ function wdPortfolioDetail(summary,k,tape,s){
   return `<div data-portfolio-detail>
     <div class="wh-focus ${broken||watch||early||!valid?'warn':''}"><b>${title}</b><p>${note}${pause}</p></div>
     <div class="wh-fact"><b>${esc(s.day)} · 已完成周 · ${label}</b><p>周收 ${num(q.close)} 元，${valid?(broken?'低于':'守住'):'待核对'} ${num(line)} 元，周量比 ${num(q.vol)} 倍。${q.m5&&q.close?'五周线 '+num(q.m5)+' 元。':''}</p></div>
+    ${typeof lifeMA==='function'?'<div class="wh-fact" data-ma20>'+lifeMA(v||x,q.close)+'<p>'+lifePressure(summary,k)+'</p></div>':''}
     <div class="wh-fact">${status}<small class="${tapeLag?'amber':''}">全市场预警 ${esc(tape?.day||'—')}${tapeLag?' · 待更新':''}${alert?'　'+alert:''}</small></div>
     <div class="wh-fact"><b>下一步</b><p>${next}</p></div>
     <details ${watch||broken?'open':''}><summary>利润保护 · ${broken?'退出优先':watch?'触发周线复核':watch===null?'周线证据待核对':'未见周线触高转弱'}</summary>
     <p>${broken?'正式退出优先，不再叠加减半。':watch?'模拟规则仅在持有期满足且未提前减仓时减半一次，实际账户不自动操作。':'结合前势、周收位置和量价复核，单一形态不触发交易。'}</p>${counter.length?'<p>同时留意 '+esc(counter.join('、'))+'，不重复计为退出信号。</p>':''}</details>
-    ${!h.cycle?'<details><summary>减仓后重新走强怎么办？</summary><p>有余仓时按追加复核。'+(summary.rules.allowAdd?'已开启盈利追加。':'当前未开启盈利追加。')+'强市、余仓有浮盈、再次趋势突破并通过涨幅、风险和资金约束，才可能追加。清仓后按新机会重新排队。</p><p>手动登记不能证明曾减仓。往期追踪 → 策略验证 → 回补复核可看模拟减仓后的再突破与限制。</p></details>':''}
+    ${!h.cycle?'<details><summary>减仓后重新走强怎么办？</summary><p>有余仓时按追加复核。'+(summary.rules.allowAdd?'已开启盈利追加。':'当前未开启盈利追加。')+'强市、余仓有浮盈、再次趋势突破并通过涨幅、风险和资金约束，才可能追加。清仓后按新机会重新排队。</p><p>手动登记不能证明曾减仓。投资复盘 → 策略验证 → 回补复核可看模拟减仓后的再突破与限制。</p></details>':''}
     ${summary.reviewFailed?'<small class="amber">动态复核暂不可用，已保留同周行情。请刷新。</small>':''}
   </div>`
 }

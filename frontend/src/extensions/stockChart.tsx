@@ -7,6 +7,7 @@ export type StockChartOptions = {
   asOf: string
   level?: number
   marker?: { date: string; label: string }
+  markers?: readonly { date: string; label: string; above?: boolean }[]
 } & (
   | { mode: 'mini'; rows: (KlineRow | null)[]; compact?: boolean; labelLevel?: boolean }
   | { mode: 'detail'; period?: 'daily' | 'weekly' | 'monthly'; visibleBars?: number; expectedClose?: number }

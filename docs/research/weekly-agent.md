@@ -8,6 +8,8 @@
 
 ## 5.6 的可选证据
 
+5.12 在 `GET /v1/profile` 和 MCP `get_stock_weekly_profile` 支持可选 `include_lifecycle=true`。例如 `get_stock_weekly_profile(symbol="301377.SZ", as_of="2026-04-10", include_history=false, include_lifecycle=true)`。返回 `lifecycle`，最近最多 52 个完整市场周，独立于 risk 的 weeks 参数。检查 day、source_id、archive_weeks、price_basis 后再读 weeks。每周含收盘、十周与二十周均线、相对强度、量比、涨幅、市场、公开综合榜名次和事件。archived=false 时名次未知。alert、trend、eligible、top100、short、lost10、lost20、recover、breakout、excess、reset 分别表示启动、趋势、市场及个股达标、综合前百、原优先十只、失守十周、失守二十周、收复十周、过四周高、涨幅超限和整理再突破。eligible 不包含个人资金许可，重建的入选不表示用户实际看过。不能从公开时间线推断私人成交或持仓。内部 /review-path 不对外开放。参见[复核说明](weekly-desk-512.md)。
+
 `GET /v1/profile` 和 `GET /v1/risk` 增加 `include_evidence=true`。对应 MCP 工具为 `get_stock_weekly_profile` 和 `get_weekly_risk`。省略时沿用原有返回结构。先确认目标部署的 OpenAPI 声明支持该字段。公开接口按服务器默认研究参数生成，页面文件另附当前评分权重和研究阈值，比较时先核对版本与参数。
 
 - `evidence_v2` 提供来源与修订标识、日周阶段、完整月线方向、行业排名与强势周、抗跌周数、原突破线、分歧区、日周量价事件、确认时间、评分分项、市场广度、支持和反证。事件中的 `observed_on` 为发生日，`confirmed_on` 为右侧可确认日。原始局部高低点只在 events 记录。signals 为用于解释的位置和风险标签。
@@ -23,7 +25,7 @@ uv run --project mcp-server --frozen python mcp-server/weekly_smoke.py --evidenc
 
 ## 首次接入
 
-1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.11.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
+1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.12.0.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
 2. 同步全市场前复权和未复权行情、指数与 P0 历史成分、上市和风险警示、市值及交易日历。先在页面确认所选周可用。启动预警需要至少 53 个完整交易周，历史复核还取决于更早的可用数据。概念依赖东财 `dc_index` 与 `dc_member` 同日快照。
 3. 进入「设置 → 开放接口」，为每个 Agent 独立新建 Token。仅研究时只勾选「周线观察台（只读）」。需要仓位计算时增加「周线仓位试算」。保存在客户端密钥管理中，避免粘贴到提示词、仓库和日志。Token 通道默认只接受本机和内网，远端可使用 SSH 隧道。
 4. 采用 [MCP stdio 配置](../../mcp-server/README.md)，启动命令为 `uv --directory /绝对路径/mcp-server run --frozen tsp-mcp-server`。设置 `TSP_BASE` 为后端地址，注入 `TSP_TOKEN`，并设置 `TSP_SCOPES=read:weekly` 或 `TSP_SCOPES=read:weekly,read:advice`。修改后重启 MCP 客户端。变量只控制展示，权限由网关裁决。建议客户端超时至少 200 秒，初次计算可能较慢。

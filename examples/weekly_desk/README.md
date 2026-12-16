@@ -15,11 +15,17 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.11.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.12.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.12.0 双均线、信号时间线与资金路径
+
+[使用说明与验证口径](../../docs/research/weekly-desk-512.md)。导入 `weekly-desk-v5.12.0.zip` 后重启宿主，多日期图表标记需同步本提交的宿主前端。单股研究包增加可选生命周期，MCP 需更新至配套版本。账户成交与公开证据分别读取。
+
+每次检查默认为缺档时补一个历史名单块，完整回放按归档覆盖标明缺项。研究中心重建历史后可查看首破、半仓、二十周和两种卖后再入的资金路径。前瞻从新版启用后重新积累，原账本与旧设置保留。
 
 ## 5.11.0 投资工作台、跟踪与决策复盘
 

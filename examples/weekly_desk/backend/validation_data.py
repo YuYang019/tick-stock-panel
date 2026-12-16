@@ -34,6 +34,8 @@ class Quote:
     gain13: float | None = None
     rebreak: bool = False
     relative: float = 0.0
+    ma20: float | None = None
+    recovered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +139,18 @@ def _signals(weeks, axis):
     from .waves import setup_flags
 
     tight, cross, _ = setup_flags(c, v, h, ma10, ma30)
-    return ma10, ma24, confirm, gate, gate & (c >= ma24), stretched, gain, tight, cross
+    return (
+        ma10,
+        ma24,
+        confirm,
+        gate,
+        gate & (c >= ma24),
+        stretched,
+        gain,
+        tight,
+        cross,
+        risk.aligned_mean(c, 20),
+    )
 
 
 def _table(files, days):
@@ -212,7 +225,7 @@ def _block(
     root, raw, weeks, t0, states, history, assets, axis, calendar, start, eligible
 ):
     ids = {s: i for i, s in enumerate(axis["symbol"])}
-    m10, m24, confirm, can_buy, can_try, stretched, gain, tight, cross = _signals(
+    m10, m24, confirm, can_buy, can_try, stretched, gain, tight, cross, m20 = _signals(
         weeks, axis
     )
     # 22 previous sessions cover the longest daily pattern, independent of
@@ -297,6 +310,12 @@ def _block(
                     float(gain[w, j])
                     if t is not None and np.isfinite(gain[w, j])
                     else 0.0,
+                    _num(m20[w, j]) if t is not None else None,
+                    t is not None
+                    and symbol in eligible[day.strftime("%Y%m%d")]
+                    and bool(can_buy[w, j])
+                    and close[i, j] * scale[i, j] > m10[w, j] * (1 + 1e-12)
+                    and close[i, j] * scale[i, j] >= m20[w, j],
                 )
 
             yield Session(day, t, state, trend, cycles, quote, expanded)

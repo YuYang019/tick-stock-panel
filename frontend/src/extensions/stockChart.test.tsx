@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { installTspExtBridge, packToExtension, type PagePackCtx } from './runtime'
 import type { MountStockChart, StockChartOptions } from './stockChart'
+import type { KlineDailyResponse } from '@/lib/api'
 import type { StockDailyKChart } from '@/components/StockDailyKChart'
 
 const received = vi.hoisted(() => vi.fn())
@@ -100,4 +101,18 @@ it('expands history without moving the cutoff, leaking future bars or resetting 
   expect(daily.mock.lastCall![2]?.end).toBe(stock.asOf)
   act(() => host.querySelector<HTMLButtonElement>('[aria-label="对数坐标"]')!.click())
   await ready(() => expect(received.mock.lastCall?.[0].logarithmic).toBe(true))
+})
+
+it('maps lifecycle events to a single bar without leaking later dates', async () => {
+  const weekly = { ...bar, bar_start_date: '2026-12-07', bar_end_date: stock.asOf }
+  vi.spyOn(api, 'klinePeriod').mockResolvedValue({ symbol: stock.symbol, rows: [weekly, later] } as KlineDailyResponse)
+  await mount({ ...stock, mode: 'detail', markers: [
+    { date: '2026-12-08', label: '达标', above: false },
+    { date: '2026-12-10', label: '前百' },
+    { date: '2026-12-18', label: '未来' },
+  ] })
+  await ready(() => expect(received).toHaveBeenCalled())
+  expect(received.mock.lastCall![0].markers).toEqual([
+    { date: stock.asOf, label: '达标·前百', above: false, kind: 'neutral' },
+  ])
 })

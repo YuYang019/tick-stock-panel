@@ -38,7 +38,7 @@ def _home(root):
 def _ledger(root, kind):
     # Keep old immutable forward sequences readable by the matching release.
     # A new entry universe needs a new live inception, not backdated fills.
-    return _home(root) / ("forward-511" if kind == "forward" else kind)
+    return _home(root) / ("forward-512" if kind == "forward" else kind)
 
 
 def raw_path(root):
@@ -155,7 +155,14 @@ def _check(report):
         != {(v, g, n) for v in ("sold", "reset", "both") for g, n in expected}
     ):
         raise ValueError("incomplete reentry comparison")
-    for a in report["accounts"] + variants:
+    added = report.get("comparisons", [])
+    if added and (
+        len(added) != 6
+        or {(a["variant"], a["slots"], a["group"]) for a in added}
+        != {(v, n, "A") for n in (2, 3) for v in ("twenty", "half20", "recover13")}
+    ):
+        raise ValueError("incomplete exit comparison")
+    for a in report["accounts"] + variants + added:
         if a["cash"] < -0.01 or a["nav"] < a["cash"] - 0.01:
             raise ValueError("cash mismatch")
         curve = a["curve"]
@@ -172,11 +179,17 @@ def _consistent(old, fresh):
     # position path after a provider revision or a change to a rule.
     if bool(old.get("experiments")) != bool(fresh.get("experiments")):
         return False
+    if bool(old.get("comparisons")) != bool(fresh.get("comparisons")):
+        return False
     by = {
         (a.get("variant", "base"), a["group"], a["slots"]): a
-        for a in fresh["accounts"] + fresh.get("experiments", [])
+        for a in fresh["accounts"]
+        + fresh.get("experiments", [])
+        + fresh.get("comparisons", [])
     }
-    for before in old["accounts"] + old.get("experiments", []):
+    for before in (
+        old["accounts"] + old.get("experiments", []) + old.get("comparisons", [])
+    ):
         after = by[before.get("variant", "base"), before["group"], before["slots"]]
         for key in ("events", "curve"):
             prev = before[key]
@@ -393,6 +406,52 @@ def paired_exits(report, slots):
     ]
 
 
+def compare_paths(report, slots):
+    if not report.get("comparisons"):
+        return []
+    base = next(
+        a for a in report["accounts"] if a["group"] == "A" and a["slots"] == slots
+    )
+    branch = [
+        a
+        for a in report["experiments"]
+        if a["variant"] == "sold" and a["group"] == "A" and a["slots"] == slots
+    ]
+
+    def trades(a):
+        return {(t["symbol"], t["signal"]): t["pnl"] for t in a["trades"]}
+
+    old = trades(base)
+    rows = []
+    for a in [base, *report["comparisons"], *branch]:
+        if a["slots"] != slots:
+            continue
+        new = trades(a)
+        same = new.keys() & old.keys()
+        common = sum(new[k] - old[k] for k in same)
+        extra = sum(new[k] for k in new.keys() - old.keys())
+        dropped = sum(old[k] for k in old.keys() - new.keys())
+        if abs(common + extra - dropped - (a["nav"] - base["nav"])) > 0.01:
+            raise ValueError("unbalanced substitution")
+        rows.append(
+            dict(
+                variant=a["variant"],
+                cagr=a["cagr"],
+                dd=a["dd"],
+                closed=a["closed"],
+                losses=sum(r["ret"] < -0.2 for r in a["trades"]),
+                winners=sum(r["ret"] >= 0.5 for r in a["trades"]),
+                shared=len(same),
+                common=common,
+                extra=extra,
+                dropped=dropped,
+                net=a["nav"] - base["nav"],
+                days_full=sum(p["count"] >= slots for p in a["curve"]),
+            )
+        )
+    return rows
+
+
 def summary(root, kind, cut=None, slots=2):
     result, report = _status(root, kind, cut)
     if report is None:
@@ -426,6 +485,7 @@ def summary(root, kind, cut=None, slots=2):
             slim(a) for a in report.get("experiments", []) if a["slots"] == slots
         ],
         comparison=paired_exits(report, slots),
+        paths=compare_paths(report, slots),
         paired=pair,
         weeks=report["weeks"],
         engine=report["version"],

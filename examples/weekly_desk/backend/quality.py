@@ -178,6 +178,8 @@ def project(weeks, pools, axis, arrays):
     for j, key in enumerate(keys):
         item = ranked[key]
         item["candle"] = shapes[j]
+        avg = c[-20:, j].mean()
+        item["ma20"] = float(avg) if np.isfinite(avg) else None
         if len(pools) == 13:
             item["strong_weeks"] = int(strength[idx[j]])
         if item["score"] is not None:

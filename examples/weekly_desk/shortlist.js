@@ -19,7 +19,9 @@ function wdShortCheck(s,v){
   if(rows.size!==v.total||scan.length!==Math.min(100,v.full)||scan.some((r,i)=>r.rank!==i+1)||
     v.selected.some((k,i)=>!rows.has(k)||(i<5?rows.get(k).rank!==i+1:rows.get(k).last_shown!=null)))
     throw Error('缺少完整的当周优先顺序')
-  return {...v,rows,picks:v.selected.map(k=>rows.get(k)),scan,original:scan.slice(0,10),
+  if(v.rotation_ready&&(!Array.isArray(v.rotation?.selected)||v.rotation.selected.length!==v.selected.length||
+    new Set(v.rotation.selected).size!==v.selected.length||v.rotation.selected.some(k=>!rows.has(k))))throw Error('去重名单不完整')
+  return {...v,leaders:new Set(v.watched100||[]),rows,picks:v.selected.map(k=>rows.get(k)),scan,original:scan.slice(0,10),
     extra:v.selected.map(k=>rows.get(k)).filter(r=>r.reason==='alert')}
 }
 
@@ -127,7 +129,7 @@ function wdShortView(ui,s,mini){
     const fresh=r.reason==='alert',fill=r.reason==='fill'
     const via=['trend','quality','near','cycle','leaders','alert'].find(key=>r.ranks[key])
     const w=ui.rounds?wdWaveContext(ui,s,k):{}
-    const mark=w.old?.state||w.label||(w.reported?'市场再突破':w.pub?'首波跟踪':'')
+    const mark=(ui.rounds&&ui.waveFilter==='changes'?lifeChanges(s,k)[0]:'')||w.old?.state||w.label||(w.reported?'市场再突破':w.pub?'首波跟踪':'')
     const why=fresh?wdPickTag('alert','独立启动'):fill?tag('综合递补','blue'):via?wdPickTag(via,wdLabels[via]):tag(esc(r.stage),'blue')
     const prev=!r.rank?'未进原榜':!v.previous_day?'上周未归档':!r.previous?'上周无综合名次':
       '上周 #'+r.previous+(r.previous>100&&r.rank<=100?' · 新进前百':r.previous===r.rank?' · 持平':(r.previous>r.rank?' · 升':' · 降')+Math.abs(r.previous-r.rank))
@@ -250,7 +252,11 @@ function wdShortLoad(ctx,ui,s,current,body,miniCharts){
     const home=body.querySelector('[data-short-home]')
     if(home){
       home.outerHTML=ui.rounds?wdHomeTable(ui,s):wdShortHome(ui,s)
-      if(ui.rounds)miniCharts()
+      if(ui.rounds){
+        const changes=body.querySelector('.wb-changed')
+        if(changes)changes.outerHTML=wdChanged(ui,s)
+        miniCharts()
+      }
       return
     }
     const pane=body.querySelector('[data-short-pane]')

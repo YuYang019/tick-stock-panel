@@ -100,6 +100,11 @@ function mountWeeklyChart(el,ctx,options){
     target.style.cssText='padding:20px 14px'
     target.textContent='请更新主程序以启用内嵌行情图'
   }
+  const stopLife=options.attachEvents?.(markers=>{
+    native.markers=markers
+    if(markers.some(x=>x.date===native.marker?.date))native.marker=undefined
+    chart?.update?.({...native})
+  })
   let release,disposed=false
   function load(){
     if(disposed)return
@@ -131,6 +136,7 @@ function mountWeeklyChart(el,ctx,options){
     if(disposed)return
     disposed=true
     release?.()
+    stopLife?.()
     changes?.disconnect()
     resize?.disconnect()
     el.style.height=previousHeight
