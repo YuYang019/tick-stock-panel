@@ -148,7 +148,7 @@ function drCoverage(s){
   const all=Object.values(s.drCalendar?.coverage||{})
   return !all.length?'财报覆盖待核对':all.every(x=>x==='local')?'按本地财报披露日核对':all.some(x=>x==='local')?'财报只覆盖部分报表':'本地财报资料不足'
 }
-function drCard(ui,s,k){
+function drCard(ui,s,k,compact=false){
   const store=ui.library,{btn,tag}=weeklyUI
   const {r,v,old}=drLookup(store,k,s.day)
   const mode=drScenario(ui,s,k)
@@ -166,7 +166,7 @@ function drCard(ui,s,k){
     <div><span>再看</span><div class="dr-excerpt">${esc(v?.next_check||lens?.checks||(mode==='risk'?'查公告、订单变化和同业是否同步走弱':mode==='profit'?'核查利润兑现、产能扩张与估值预期':'核实收入来源、客户订单与现金回款'))}</div></div>
     ${nrSummary(e.relative_windows,v?.narrative,old?.narrative)}
     ${r?'<small>'+(r.server?'Agent 档案':'本浏览器研究')+' · '+r.task.day+' · '+(v.sources.length?v.sources.length+' 条待核原文':'无可验证来源')+'</small>':''}
-    <div class="flex wrap">${btn('export',r?'更新研究':'发起深研','agent','link')+btn('contrast','对比持仓','list','link')+btn('archive:'+k,r?'对照历次判断':'研究档案','book','link')}</div>
+    ${compact?'':'<div class="flex wrap">'+btn('export',r?'更新研究':'发起深研','agent','link')+btn('contrast','对比持仓','list','link')+btn('archive:'+k,r?'对照历次判断':'研究档案','book','link')+'</div>'}
   </section>`
 }
 

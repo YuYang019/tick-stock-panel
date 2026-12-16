@@ -172,6 +172,8 @@ def test_after_close_recovery_needs_full_windows_and_valid_last_price():
     rows[-1, 2] = np.nan
     rows[-1, 3] = [70, 70, 70, 70, 200]
     result = daily_watch.observations(rows, ["a", "b", "c", "d"])
+    assert result["a"]["recent20"] == c
+    assert result["a"]["recent"] == c[-7:]
     assert result["a"]["state"] == "日线修复"
     assert round(result["a"]["two"] * 100, 2) == 11.81
     assert result["a"]["ratio5"] == 1

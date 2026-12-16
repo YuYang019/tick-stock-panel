@@ -295,21 +295,29 @@ function wdLabHeader(report,state,sub){
   ${report.kind==='historical'&&report.head.day>='2026-12-11'?'<details class="mt"><summary>历史压力测试与反证</summary><p class="sm mt">2018 至 2026-12-11 既有研究，固定原退出。剔除智光电气、五粮液、鼎泰高科、石大胜华后，合并入口两只持仓年化从 17.81% 降至 6.56%，同期基准 8.19%。相邻五名轮换 100 次，两只和三只持仓收益与回撤同时改善 34 次、31 次。没有据此启用真实优先权。</p></details>':''}</section>`
 }
 
+function wdWeekPicks(ui,s){
+  const board=s.shortlist
+  if(!board)return []
+  const source=ui.original?board.picks:[...lifeReading(ui,s).map(k=>board.rows.get(k)),...board.scan]
+  return [...new Map(source.filter(r=>ui.original||!wdOmit(ui.preferences,r.symbol,s.stocks[r.symbol])&&!ui.heldKeys?.includes(r.symbol)).map(r=>[r.symbol,r])).values()].slice(0,10)
+}
+
 function wdHomeTable(ui,s){
   const {btn,tag,pct,ratio,ret,num,ic}=weeklyUI
   const board=s.shortlist
   if(!board)return '<section class="panel pad" data-short-home>'+wdShortPending(s)+'</section>'
-  const source=ui.original?board.picks:[...lifeReading(ui,s).map(k=>board.rows.get(k)),...board.scan]
-  const rows=[...new Map(source.filter(r=>ui.original||!wdOmit(ui.preferences,r.symbol,s.stocks[r.symbol])&&!ui.heldKeys?.includes(r.symbol)).map(r=>[r.symbol,r])).values()].slice(0,10)
+  const rows=wdWeekPicks(ui,s)
+  const moves=typeof wmFresh==='function'&&wmFresh(ui,s)?wmBoard(ui,s).byKey:null
   const row=r=>{
     const k=r.symbol,q=s.stocks[k],x=s.insights.rows[k],d=wdTracking(ui.tape,s,k)
+    const move=moves?.get(k)
     const via=['trend','quality','near','cycle','leaders','alert'].find(key=>r.ranks[key])
     const why=r.reason==='alert'?wdPickTag('alert','启动预警'):via?wdPickTag(via,wdLabels[via]):tag(esc(r.stage),'blue')
     return `<div class="recap-row" data-source="priority" tabindex="0" role="button" data-a="stk:${k}">
      <span class="clip"><b>${esc(q.name||k)}</b><small class="clip">${esc(q.l3_name||k)}</small></span>
      <span><span data-bars="26" class="plot mini" data-mode="mini" data-plot="${k}"></span></span>
      <span class="end wm-quote">${wdObservationQuote(ui,s,k)}</span>
-     <span class="pick-cell">${why}<small>原榜 #${r.rank} · ${num(r.score.total,1)} 分</small></span>
+     <span class="pick-cell">${why}${move?tag(move.kind==='日线'?esc(move.reason):'周中'+move.kind,'blue'):''}<small>原榜 #${r.rank} · ${num(r.score.total,1)} 分</small></span>
      <span>${esc(x.weekly.stage)} · 强度 ${num(q.rps,1)}<small>13 周 ${ret(q.r13)} · 量比 ${num(q.vol)}</small></span>
      <span>${wdNextLevel(s,k)}<small>${d?esc(d.day.slice(5)+' '+(d.stale?'待更新':d.state)):esc(wdConclusion(ui,s,k)[0])}</small></span>
      <div class="wp-miniactions">${btn('watch:'+k,'','star',ui.watches.has(k)?'star on':'star','星标'+esc(q.name))}${ui.original?'':btn('omit:'+k,'−','','link','少看'+esc(q.name))}</div></div>`

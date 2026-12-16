@@ -71,6 +71,7 @@ def observations(bars, symbols):
             ratio=float(v[-1] / v[-2]),
             ratio5=float(v[-1] / v[-6:-1].mean()),
             recent=c[-7:].tolist(),
+            recent20=c.tolist(),
         )
     return rows
 
@@ -102,7 +103,7 @@ def _tracking(root, now):
             raise ValueError("行情日倒退")
         files = [p for _, p in sessions] + index
         stamp = extension._stamp(files)
-        rev = hashlib.sha256(repr(("prices-1", stamp)).encode()).hexdigest()[:24]
+        rev = hashlib.sha256(repr(("prices-2", stamp)).encode()).hexdigest()[:24]
         if rev == old.get("revision") and old.get("rows"):
             return
         market._daily(root, [sessions])

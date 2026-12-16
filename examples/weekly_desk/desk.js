@@ -16,6 +16,9 @@ function mountDesk(el,ctx){
     preferences:wdReadPreferences(),rules:wdLoadRules(),industry:'',keyword:'',filter:'all',ord:'rank',page:0,watches:new Set(),dynamic:false,
     category:'first',size:typeof wdRankSize==='function'?wdRankSize():10,plans:[],planNote:'',preset:'',allow:null,canPreview:!!ctx.ui?.openStockPreview}
   const workbench=typeof wdWatchState==='function'
+  const viewer=workbench&&typeof vwDetail==='function'
+  const portal={}
+  if(viewer)Object.assign(ui,{obsPref:wmMode(),midScope:'pick',midKind:'',midPage:0,midSort:'',midDir:-1,midSearch:'',pane:0})
   if(typeof drStore==='function')ui.library=drStore(doc.defaultView)
   let researchDirty=false
   if(workbench)ui.rounds=wdWatchState()
@@ -33,7 +36,16 @@ function mountDesk(el,ctx){
   target.slot='native-chart'
   target.style.height='640px'
   box.append(target)
-  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}</style><div class="wd5">
+  // The host replaces the focused period button after changing chart period.
+  // Restore shortcuts without capturing arrows in menus or editable controls.
+  target.addEventListener('click',event=>{
+    if(!ui.stock||ui.replay||!event.target.closest('[aria-label="图表周期"] button'))return
+    queueMicrotask(()=>{
+      if(!disposed&&ui.stock&&!ui.replay&&!$('.sheet')&&
+        (doc.activeElement===doc.body||target.contains(doc.activeElement)))main.focus({preventScroll:true})
+    })
+  },true)
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}</style><div class="wd5">
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
@@ -288,10 +300,14 @@ function mountDesk(el,ctx){
     }
     return ()=>{stop();stopWatch?.();nested.remove()}
   }
-  function clearPage(){
+  function clearPage(keepChart=false){
     releaseCharts?.()
     releasePage?.()
     releaseCharts=releasePage=null
+    if(!keepChart&&portal.chart){
+      portal.chart.unmount()
+      portal.host=portal.chart=portal.period=null
+    }
     target.replaceChildren()
   }
   function miniCharts(){
@@ -307,8 +323,12 @@ function mountDesk(el,ctx){
   function bigChart(){
     const k=ui.stock,r=data.stocks[k]
     const original=data.model.tracks.get(k)?.entry
+    const move=ui.moveGroup?.get(k)
     const entry=weeklyAlert(data,r)?{day:data.day,h4:r.h4,label:'预警'}:r.trend_rank||r.reversal_rank?{day:data.day,h4:r.trend_rank?r.phase_v1?.h4:null,label:'触发'}:r.lead?null:original
+    const relativeHost=$('[data-vw-rs]')
     return mountWeeklyChart(target,ctx,{symbol:k,stock:r,day:data.day,market:data.market,
+      relativeHost,session:relativeHost?portal:null,live:ui.live,
+      breakoutLevel:ui.live&&move?.kind==='突破'?move.level:null,
       attachEvents:workbench&&data.insights&&$('[data-life]')?update=>lifeMount($('[data-life]'),ctx,data,k,update,ui):undefined,
       revision:data.model.revision,series,entry,period:ui.period,lead:r.lead,latest:ui.live?wdTracking(ui.tape,data,k):null})
   }
@@ -328,7 +348,8 @@ function mountDesk(el,ctx){
     ui.activeRounds=new Map(wdRounds(ui,data).filter(a=>!a.archived&&data.stocks[a.symbol]).reverse().map(a=>[a.symbol,a]))
   }
   function render(y=0){
-    clearPage()
+    clearPage(!!(viewer&&ui.stock&&data?.insights&&!ui.replay))
+    main.classList.toggle('vw-active',!!(viewer&&ui.stock&&data?.insights&&!ui.replay))
     controlsForWeek()
     const account=recapAccount()
     ui.summary=currentWeek()?session.summary:null
@@ -349,7 +370,9 @@ function mountDesk(el,ctx){
       releasePage=(ui.weeklyReplay?lifeReplay:wdTimeline)($('#wp-replay'),target,ctx,data,ui.replay,ui.replayAt)
     }else if(ui.stock&&data){
       body.innerHTML=screens.detail()
-      releasePage=bigChart()
+      const unmount=bigChart()
+      const unfit=viewer?vwFit(box,root):null
+      releasePage=()=>{unfit?.();unmount()}
       paintNote()
       syncFollow()
       if(ui.canFollow&&!longTerm.known)longTerm.refresh().then(syncFollow,()=>{})
@@ -417,6 +440,9 @@ function mountDesk(el,ctx){
       wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts)
     }
     box.scrollTop=y
+    if($('#wm-find'))$('#wm-find').value=ui.midSearch
+    const selected=$('.vw-codes [aria-pressed=true]')
+    if(selected)selected.parentNode.scrollTop=Math.max(0,selected.getBoundingClientRect().top-selected.parentNode.getBoundingClientRect().top-selected.parentNode.clientHeight/2)
   }
   function basicList(){
     const rows=snapshot.stocks.filter(r=>r.trend||r.reclaim&&!r.repeated)
@@ -427,7 +453,7 @@ function mountDesk(el,ctx){
   function reset(view,mode=0,sub=0){
     close()
     ++planToken
-    Object.assign(ui,{view,mode,sub,weeklyReplay:false,historyList:false,waveFilter:'',sortBy:'',proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
+    Object.assign(ui,{view,mode,sub,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,waveFilter:'',sortBy:'',proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
       recap:workbench?'ten':'focus',showPicks:false,filter:mode===6?'intact':'all',qSector:false,group:0,wick:'',qWatch:false,clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
   }
   function syncFollow(){
@@ -475,6 +501,7 @@ function mountDesk(el,ctx){
       returnY=parent.y
     }
     const replace=!!ui.stock
+    ui.moveGroup=null;ui.pane=ui.inspectGap?2:0
     ui.replay=''
     ui.stock=k
     ui.source=keys||[k]
@@ -486,7 +513,7 @@ function mountDesk(el,ctx){
       if(record){
         if(keys)record.page.longScroll=scroll
         ui.origin=record.page.longScroll!=null?'长期观察':record.origin
-        Object.assign(record,{stock:k,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period})
+        Object.assign(record,{stock:k,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period,moveGroup:null,pane:ui.pane})
       }
     }else pushDetail()
     render()
@@ -496,6 +523,7 @@ function mountDesk(el,ctx){
     if(!data?.stocks[k])return toast('当周没有该股票的可用资料')
     returnY=box.scrollTop
     ui.lastRead=k
+    ui.moveGroup=null;ui.pane=ui.inspectGap?2:0
     if(parent)tabState.set(ui.view,parent)
     else remember()
     ui.origin=ui.view===1&&ui.mode===7?wdLabels[ui.category]+(ui.sector?' · '+ui.sector:'')+' · 第 '+(ui.page+1)+' 页':
@@ -512,11 +540,13 @@ function mountDesk(el,ctx){
     ui.source=group?.includes(k)?[...new Set(group.filter(x=>data.stocks[x]))]:[k]
     if(midweek){
       ui.origin='本周观察 · 周中异动'
-      if(midweek.includes(k))ui.source=midweek
+      ui.moveGroup=midweek.byKey
+      ui.source=wmRows(ui,data,midweek).map(r=>r.k)
+      if(!ui.source.includes(k))ui.source=[k]
     }
     ui.openedShort=null
     ui.stock=k
-    ui.live=!!currentWeek()&&(ui.view===2||ui.view===0&&!!(ui.tape?.tracking?.day>data.day||ui.watches.has(k)||held.includes(k)))
+    ui.live=!!currentWeek()&&(!!midweek||ui.view===2||ui.view===0&&!!(ui.tape?.tracking?.day>data.day||ui.watches.has(k)||held.includes(k)))
     ui.period=data.stocks[k].lead?26:52
     pushDetail()
     render()
@@ -552,7 +582,7 @@ function mountDesk(el,ctx){
   // Keep private filters and symbols in memory. Only an opaque index goes into
   // the host router's history. A new week invalidates the entire stack.
   const win=doc.defaultView,history=win.history,tabState=new Map(),pages=new Map()
-  const fields='view sub historyList waveFilter sortBy proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
+  const fields='midScope midPage midSearch midKind midSort midDir view sub historyList waveFilter sortBy proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
   let serial=0,active=0
   function remember(){
     const page={asOf,state:Object.fromEntries(fields.map(key=>[key,ui[key]])),y:box.scrollTop,
@@ -583,7 +613,7 @@ function mountDesk(el,ctx){
   function pushDetail(){
     if(!history||!win.location.protocol.startsWith('http'))return
     const id=++serial
-    pages.set(id,{page:tabState.get(ui.view),stock:ui.stock,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period})
+    pages.set(id,{page:tabState.get(ui.view),moveGroup:ui.moveGroup,pane:ui.pane,stock:ui.stock,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period})
     history.replaceState({...history.state,desk:-id},'')
     history.pushState({...history.state,desk:id,idx:(history.state?.idx??0)+1},'')
     active=id
@@ -594,7 +624,7 @@ function mountDesk(el,ctx){
     active=id>0?id:0
     if(id<0)return restorePage(record.page)
     reset(record.page.state.view)
-    Object.assign(ui,record.page.state,{stock:record.stock,source:record.source,origin:record.origin,live:record.live,period:record.period})
+    Object.assign(ui,record.page.state,{moveGroup:record.moveGroup,pane:record.pane,stock:record.stock,source:record.source,origin:record.origin,live:record.live,period:record.period})
     render()
   }
   win.addEventListener('popstate',pop)
@@ -618,6 +648,35 @@ function mountDesk(el,ctx){
     const [a,v]=action.split(':')
     let y=0
     const sectorY=$('.wp-sectors')?.scrollTop
+    if(viewer&&ui.stock&&a==='vwPane'){
+      ui.pane=Number(v)
+      for(const pane of body.querySelectorAll('[data-vw-pane]'))pane.hidden=pane.dataset.vwPane!==v
+      for(const b of body.querySelectorAll('.vw-tabs button'))b.setAttribute('aria-pressed',String(b.dataset.a===action))
+      if(pages.has(active))pages.get(active).pane=ui.pane
+      return
+    }
+    if(viewer&&ui.stock&&a==='vwRail'){
+      ui.hideRail=!ui.hideRail
+      $('.vw-shell').classList.toggle('vw-wide',ui.hideRail)
+      $('.vw-fold').innerHTML=ic('list')+(ui.hideRail?'展开名单':'收起名单')
+      return
+    }
+    if(viewer&&data&&a.startsWith('wm')){
+      if(a==='wmHelp')return drawer('周中异动',wmExplain())
+      if(a==='wmView'){
+        ui.obsPref=v
+        ui.original=false
+        ui.recap='ten'
+        try{win.localStorage.setItem(wmPref,v)}catch{toast('切换已生效，本次未能记住偏好')}
+      }else if(a==='wmScope'){
+        ui.midScope=v;ui.midSearch=ui.midKind=ui.midSort=''
+      }else if(a==='wmSort'){
+        if(ui.midSort===v&&ui.midDir===1)ui.midSort=''
+        else{ui.midDir=ui.midSort===v?1:-1;ui.midSort=v}
+      }
+      ui.midPage=a==='wmPage'?+v:0
+      return render(box.scrollTop)
+    }
     if(a==='longList')return showLong()
     if(ui.library&&data){
       if(a==='drCost'){
@@ -705,8 +764,7 @@ function mountDesk(el,ctx){
     else if(a==='wpLedger'){ui.historyList=true;ui.validation=false;ui.ledger=v==='1'}
     else if(a==='wpStudy')return drawer('研究依据与反证',wdStudies())
     else if(a==='midStock'&&currentWeek()&&data.stocks[v]){
-      const group=wdMidSignals(ui,data).map(x=>x.k)
-      return openStock(v,null,group)
+      return openStock(v,null,wmBoard(ui,data))
     }
     else if(a==='midRefresh'&&currentWeek()){
       const ticket=generation,b=body.querySelector('[data-a=midRefresh]')
@@ -880,10 +938,17 @@ function mountDesk(el,ctx){
     else if(a==='pg'){ui.page=+v;y=box.scrollTop}
     else if(a==='track'){ui.live=!ui.live;y=box.scrollTop}
     else if(a==='period'){ui.period=+v;y=box.scrollTop}
-    else if(a==='switch'){
+    else if(a==='switch'||a==='vwPick'){
       if(ui.source.length<2)return
       const {source,stock}=ui
-      ui.stock=source[(source.indexOf(stock)+source.length+Number(v))%source.length]
+      const index=a==='vwPick'?source.indexOf(v):(source.indexOf(stock)+source.length+Number(v))%source.length
+      if(index<0)return
+      ui.stock=source[index]
+      if(ui.moveGroup){
+        const page=tabState.get(ui.view)
+        if(page){page.state.midPage=Math.floor(index/10);page.state.lastRead=ui.stock}
+      }
+      if(pages.has(active))pages.get(active).stock=ui.stock
       y=box.scrollTop
     }
     else if(a==='back'){
@@ -894,7 +959,7 @@ function mountDesk(el,ctx){
     else return
     render(y)
     // Replay and switching replace the focused control. Keep keyboard events in this shadow root.
-    if(a==='endReplay'||a==='switch')main.focus({preventScroll:true})
+    if(a==='endReplay'||a==='switch'||a==='vwPick')main.focus({preventScroll:true})
     if(sectorY&&$('.wp-sectors'))$('.wp-sectors').scrollTop=sectorY
   }
   const request=(key,date)=>ctx.api.extensionRequest('research.weekly-desk',key+'?as_of='+date+(key==='swing'?'&include_context=true':''),{timeoutMs:120000})
@@ -1094,6 +1159,11 @@ function mountDesk(el,ctx){
       render()
     }
   }
+  root.addEventListener('input',e=>{
+    if(e.target.id!=='wm-find'||!data||!$('#wm-results'))return
+    ui.midSearch=e.target.value;ui.midPage=0
+    $('#wm-results').innerHTML=wmTable(ui,data,wmBoard(ui,data),weeklyScreens(ui,data).spark)
+  })
   root.addEventListener('click',e=>{
     if(e.target.classList.contains('overlay'))return go('close')
     const el=e.target.closest('[data-a]')
@@ -1113,6 +1183,10 @@ function mountDesk(el,ctx){
     e.stopPropagation()
   })
   root.addEventListener('change',e=>{
+    if(e.target.id==='wm-kind'){
+      ui.midKind=e.target.value;ui.midPage=0
+      return render(box.scrollTop)
+    }
     if(e.target===input){
       if(input.value&&input.value!==asOf)return load(input.value)
       return controls()

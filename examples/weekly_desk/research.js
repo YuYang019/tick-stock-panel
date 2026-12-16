@@ -723,6 +723,10 @@ function weeklyScreens(ui, s) {
         facts('下周复核', test, 'date')
       )
     }
+    if(ui.rounds&&s.insights&&typeof vwDetail==='function'){
+      return vwDetail(ui,s,k,{tags:(alert?tag(routes[5],inks[5]):'')+rts(k,true),
+        concepts:topics(k,true),notes:notes(),evidence:evidence(k)})
+    }
     return (
       '<div class="row intro wrap"><div class="flex">' +
       btn('back', '返回' + esc(ui.origin||nav[view]), 'back') +
@@ -810,5 +814,5 @@ function weeklyScreens(ui, s) {
       evidence(k)
     )
   }
-  return { home, find, detail, results, listed, groupDetail:quality.groupDetail }
+  return { home, find, detail, results, listed, spark, groupDetail:quality.groupDetail }
 }

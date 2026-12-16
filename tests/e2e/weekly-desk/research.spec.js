@@ -7,6 +7,7 @@ test('研究任务、无来源拦截、跨浏览器回传、复核与删除', as
   const field = app.locator('#dx-input')
   await field.fill('600001')
   await field.press('Enter')
+  await click('vwPane:3')
   await expect(app.locator('.dr-block')).toBeVisible()
   await expect(app.locator('.life-trace')).not.toContainText('模拟')
   await click('export')

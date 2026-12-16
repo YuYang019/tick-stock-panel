@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.16.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.17.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.17.0 周中异动与三栏详情
+
+同步安装 `weekly-desk-v5.17.0.zip` 并重启。复用 5.16 宿主原生图表和既有金融 Agent 能力，入口和试排口径见[使用说明](../../docs/research/weekly-desk-517.md)。
 
 ## 5.16.0 周中使用与深研
 

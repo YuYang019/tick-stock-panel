@@ -31,6 +31,7 @@ test('双均线与公开节点同源，历史回放截断、导出隔离、回�
   expect(life.weeks.every(x=>x.day<=day)).toBeTruthy()
   expect(life.ma20).toBeCloseTo(life.weeks.slice(-20).reduce((a,r)=>a+r.close,0)/20,4)
   expect(JSON.stringify(life)).not.toMatch(/cash|positions|quantity|holdings|decision_id|fills|private/i)
+  await click('vwPane:2')
   await app.locator('.life-trace summary').click()
   await expect(app.locator('.life-reasons')).toBeVisible()
   await click('lifeAt:'+day)

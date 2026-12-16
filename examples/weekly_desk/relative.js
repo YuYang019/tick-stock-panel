@@ -73,29 +73,46 @@ function weeklyRelativePlot(points){
 
 function mountWeeklyChart(el,ctx,options){
   const {day,symbol,stock,lead,entry,period,market,revision}=options
-  const target=el.ownerDocument.createElement('div')
+  const session=options.session
+  const target=session?.host||el.ownerDocument.createElement('div')
   const panel=el.ownerDocument.createElement('div')
-  target.style.cssText='width:100%;height:510px'
+  target.style.cssText=session?'width:100%;height:100%':'width:100%;height:510px'
   // Host indicator notices and toolbar rows can grow independently of the
   // chart height. Keep the RS plot below the actual content of the portal.
   const previousHeight=el.style.height
-  el.style.height='auto'
+  el.style.height=session?'100%':'auto'
   const win=el.ownerDocument.defaultView
   const align=()=>{panel.style.marginTop=Math.max(0,target.scrollHeight-target.clientHeight)+'px'}
-  const resize=win.ResizeObserver&&new win.ResizeObserver(align)
-  const changes=win.MutationObserver&&new win.MutationObserver(align)
+  const resize=session?null:win.ResizeObserver&&new win.ResizeObserver(align)
+  const changes=session?null:win.MutationObserver&&new win.MutationObserver(align)
   resize?.observe(target)
   changes?.observe(target,{childList:true,subtree:true})
   panel.style.cssText='padding:8px 10px;border-top:1px solid var(--bd,#818da533);font-size:12px;line-height:1.5'
   panel.setAttribute('role','status')
-  el.replaceChildren(target,panel)
+  if(session){
+    el.replaceChildren(target)
+    options.relativeHost.replaceChildren(panel)
+  }else el.replaceChildren(target,panel)
   const marked=swingValidDay(entry?.day)&&entry.day<=day
   const marker=marked?{date:entry.day,label:['触发','预警'].includes(entry.label)?entry.label:'入选'}:undefined
   const native={
     mode:'detail',symbol,asOf:options.latest?.day||day,period:options.latest?'daily':'weekly',visibleBars:period===26?26:52,
     expectedClose:options.latest?.close??stock?.close,level:marked?entry.h4:undefined,marker
   }
-  const chart=ctx.ui?.mountStockChart?.(target,native)
+  // Reuse the host portal when the list selection changes. React keeps its
+  // period, full-history and log controls, while symbol-bound data is replaced.
+  if(session){
+    if(session.period&&session.live===options.live)native.period=session.period
+    session.period=native.period
+    session.live=options.live
+    if(options.breakoutLevel>0&&options.latest)native.level=options.breakoutLevel
+  }
+  const chart=session?.chart||ctx.ui?.mountStockChart?.(target,native)
+  if(session){
+    if(session.chart)chart.update(native)
+    session.host=target
+    session.chart=chart
+  }
   if(!chart){
     target.style.cssText='padding:20px 14px'
     target.textContent='请更新主程序以启用内嵌行情图'
@@ -140,7 +157,7 @@ function mountWeeklyChart(el,ctx,options){
     changes?.disconnect()
     resize?.disconnect()
     el.style.height=previousHeight
-    chart?.unmount()
+    if(!session)chart?.unmount()
     target.remove()
     panel.remove()
   }

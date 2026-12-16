@@ -1,7 +1,7 @@
 const { test, expect } = require('./desk')
 const { fit, nativeChart } = require('./visual')
 
-test('深研接口版本不匹配仍可复制当前页面问题，材料移至主图下方', async ({ desk, page }) => {
+test('深研接口版本不匹配仍可复制当前页面问题，三栏切股保持证据与图表周期', async ({ desk, page }) => {
   const { app, click, tab, capture, day } = desk
   await page.context().grantPermissions(['clipboard-read','clipboard-write'])
   await page.route('**/research.weekly-desk/research-task?*', route => route.fulfill({
@@ -10,10 +10,30 @@ test('深研接口版本不匹配仍可复制当前页面问题，材料移至�
   await tab(1)
   await app.locator('.ws-row[data-a^="stk:"]').first().click()
   await nativeChart(page)
-  const pos = async sel => (await app.locator(sel).first().boundingBox()).y
-  expect(await pos('.wq-detail')).toBeGreaterThan(await pos('.chartwrap'))
-  expect(await pos('.life-box')).toBeGreaterThan(await pos('.chartwrap'))
-  await expect(app.locator('.dx-side .life-box,.dx-side .wq-detail')).toHaveCount(0)
+  const chart = page.locator('[slot=native-chart]')
+  await expect(app.locator('.vw-rail')).toBeVisible()
+  await click('vwPane:1')
+  await expect(app.locator('.wq-detail')).toBeVisible()
+  await expect(app.locator('.vw-pane [data-vw-rs]')).toBeVisible()
+  await chart.getByRole('button', {name:'月K',exact:true}).click()
+  const firstName = await app.locator('.pageTitle').innerText()
+  await page.keyboard.press('ArrowDown')
+  await expect(app.locator('.pageTitle')).not.toHaveText(firstName)
+  await expect(app.locator('.vw-codes button').nth(1)).toHaveAttribute('aria-pressed','true')
+  await app.locator('.vw-codes button').first().click()
+  await app.locator('.vw-codes button').nth(1).click()
+  await expect(chart.getByRole('button', {name:'月K',exact:true})).toHaveAttribute('aria-pressed','true')
+  await expect(app.locator('.vw-codes button').nth(1)).toHaveAttribute('aria-pressed','true')
+  await expect(app.locator('.wq-detail')).toBeVisible()
+  await nativeChart(page)
+  await click('vwRail')
+  await expect(app.locator('.vw-rail')).toBeHidden()
+  await click('vwRail')
+  await click('vwPane:2')
+  await expect(app.locator('.life-box')).toBeVisible()
+  await expect(app.locator('.wq-detail')).toBeHidden()
+  await expect(app.locator('.chartwrap')).toBeVisible()
+  await capture('viewer')
   await fit(app)
   await click('export')
   await expect(app.locator('[data-dr-status]')).toContainText('已用当前页面行情')
@@ -31,10 +51,11 @@ test('深研接口版本不匹配仍可复制当前页面问题，材料移至�
 })
 
 test('周中收盘变化、持仓默认日线、手动切周与历史隔离', async ({ desk, page }) => {
-  const { app, tab, day, capture } = desk
+  const { app, tab, day, capture, click } = desk
   const monday=new Date(Date.parse(day)+3*86400000).toISOString().slice(0,10)
   await page.clock.setFixedTime(new Date(monday+'T18:00:00+08:00'))
   await page.request.post('/api/lots',{data:{symbol:'600000.SH',qty:100,cost_price:100,buy_date:day,registration_only:true}})
+  await page.evaluate(()=>sessionStorage.setItem('weekly-desk.show-lots','1'))
   await page.route('**/research.weekly-desk/after-close',route=>route.fulfill({json:{
     day:monday,stale:false,events:[{symbol:'600000.SH',confirmed_on:monday,type:'break'}],
     tracking:{day:monday,days:[day,monday],stale:false,rows:{
@@ -44,7 +65,16 @@ test('周中收盘变化、持仓默认日线、手动切周与历史隔离', as
   await page.reload({waitUntil:'domcontentloaded'})
   await expect(app.locator('.wm-asof')).toContainText(monday,{timeout:60000})
   await expect(app.locator('.wm-asof')).toContainText(day)
-  await expect(app.locator('[data-a="midStock:600000.SH"]')).toContainText('5.0%')
+  await expect(app.locator('[data-a="wmView:mid"]')).toHaveClass(/on/)
+  await click('wmScope:all')
+  await expect(app.locator('.wm-row[data-a="midStock:600000.SH"]')).toContainText('5.00%')
+  await expect(app.locator('.wm-row[data-a="midStock:600000.SH"]')).toContainText('持仓')
+  await click('wmView:week')
+  await expect(app.locator('[data-source=priority]')).toHaveCount(10)
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expect(app.locator('[data-a="wmView:week"]')).toHaveClass(/on/,{timeout:60000})
+  await click('wmView:auto')
+  await expect(app.locator('[data-a="wmView:mid"]')).toHaveClass(/on/)
   await capture('weekday')
   await tab(2)
   await expect(app.locator('[data-cutoff=day]')).toHaveAttribute('aria-pressed','true')
@@ -57,4 +87,45 @@ test('周中收盘变化、持仓默认日线、手动切周与历史隔离', as
   await expect(app.locator('.wp-reason').first()).toBeVisible()
   await expect(app.locator('.wm-asof')).toContainText('历史回看')
   await expect(app.locator('.wm-asof')).not.toContainText(monday)
+})
+
+test('异动全表翻页看图，切股后保留排序，查找和星标互不污染', async ({desk,page})=>{
+  const {app,day,click,capture}=desk
+  const monday=new Date(Date.parse(day)+3*86400000).toISOString().slice(0,10)
+  const raw=await (await page.request.get('/api/extensions/research.weekly-desk/discover?as_of='+day)).json()
+  const rows={},events=[]
+  raw.rows.forEach((row,i)=>{
+    const symbol=row[raw.columns.indexOf('symbol')]
+    const base=row[raw.columns.indexOf('close')]
+    const close=base*(1+(i+1)/1000)
+    rows[symbol]={state:'连续走强',close,change:close/base-1,ratio5:1.8,ma:[base,base,base],recent:[base,close]}
+    events.push({symbol,type:'break',confirmed_on:monday})
+  })
+  await page.clock.setFixedTime(new Date(monday+'T18:00:00+08:00'))
+  await page.route('**/research.weekly-desk/after-close',route=>route.fulfill({json:{
+    day:monday,stale:false,events,tracking:{day:monday,days:[day,monday],stale:false,rows},
+  }}))
+  await page.reload({waitUntil:'domcontentloaded'})
+  const results=app.locator('.wm-row[role=button]')
+  const order=()=>results.evaluateAll(nodes=>nodes.map(n=>n.dataset.a))
+  await expect(results).toHaveCount(10,{timeout:60000})
+  await click('wmScope:all')
+  await click('wmSort:change')
+  await click('wmPage:1')
+  const first=await order()
+  await results.first().click()
+  await expect(app.locator('.vw-shell')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await expect(app.locator('.vw-codes button').nth(1)).toHaveAttribute('aria-pressed','true')
+  await page.keyboard.press('Escape')
+  await expect(results).toHaveCount(10)
+  expect(await order()).toEqual(first)
+  await expect(results.nth(1)).toHaveClass(/wp-read/)
+  const k=first[1].split(':')[1]
+  await app.locator('#wm-find').fill(k)
+  await expect(results).toHaveCount(1)
+  await results.first().locator('.star').click()
+  await click('wmScope:star')
+  expect(await order()).toEqual([first[1]])
+  await capture('midweek-star')
 })

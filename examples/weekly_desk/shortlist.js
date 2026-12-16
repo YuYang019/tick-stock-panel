@@ -251,7 +251,8 @@ function wdShortLoad(ctx,ui,s,current,body,miniCharts){
     if(!current()||ui.view>1||ui.stock||ui.replay)return
     const home=body.querySelector('[data-short-home]')
     if(home){
-      home.outerHTML=ui.rounds?wdHomeTable(ui,s):wdShortHome(ui,s)
+      home.outerHTML=typeof wmShowing==='function'&&wmShowing(ui,s)?wmSection(ui,s,weeklyScreens(ui,s).spark):
+        ui.rounds?wdHomeTable(ui,s):wdShortHome(ui,s)
       if(ui.rounds){
         const changes=body.querySelector('.wb-changed')
         if(changes)changes.outerHTML=wdChanged(ui,s)
