@@ -74,6 +74,7 @@ def build(dest):
             "backend/research_archive.py",
             "backend/waves.py",
             "backend/strength.py",
+            "backend/shift.py",
             "backend/lifecycle.py",
             "backend/priority_snapshot.py",
             "backend/review_decision.py",

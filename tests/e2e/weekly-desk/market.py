@@ -15,6 +15,9 @@ def _close(i, week):
         return 120 if week == 0 else 98 - week * 0.6
     if i == 1:
         return 32 - week * 0.15
+    if i == 98:
+        # Flat before the final four weeks, then a volume-backed 26-week high.
+        return {-3: 107, -2: 115, -1: 124, 0: 135}.get(week, 100)
     if i < 10:
         return (50 + i) * (1.009**week) * (0.98 if week == 0 else 1)
     if i < 22:
@@ -87,7 +90,7 @@ def seed(root, friday):
                 for i in range(len(symbols))
             ]
             volume = [
-                200000.0 * (2 if week == 0 and i in (0, 22, 23) else 1)
+                200000.0 * (2 if week == 0 and i in (0, 22, 23, 98) else 1)
                 for i in range(len(symbols))
             ]
             index = 3000.0 - 10 * week

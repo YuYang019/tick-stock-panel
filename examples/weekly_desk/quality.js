@@ -60,10 +60,14 @@ function wdQualityDetail(q,r) {
   return `<section class="wq-detail">
     ${risk?'<div class="hint amber"><b>失守十周线 · 查看持仓退出条件</b><div>周收 '+num(r.close)+'，低于十周线 '+num(r.m10)+'。不同仓位类型使用各自的退出线。</div></div>':''}
     <div class="row"><h3>趋势质量 <small>近 26 周</small></h3>${btn('qhelp','怎么看','help','link')}</div>
+    ${q.gain26!=null?`<div data-gain-path class="mt">${kv('完整半年涨跌',pct(q.gain26,2))}${kv('最近四周涨跌',pct(r.r4,2))}
+      ${q.best_weeks?.length?`<details><summary>涨幅最强的几周</summary>
+       ${q.best_weeks.map(w=>kv(esc(w.day),pct(w.gain,2))).join('')}
+       <small>只有持续性分项把这几周按零涨幅计算。完整涨幅、强度和转强信号均保留。</small></details>`:''}</div>`:''}
     ${q.rank?`<div class="row mt"><div><strong class="${risk?'quiet':'teal'}">${num(q.score,1)}</strong> / 100</div>
     <div class="end"><small>质量榜原始名次</small><div><b>${q.rank}</b> / ${q.total.toLocaleString()}</div></div></div>
     <div class="flex wrap mt6">${tag(state,risk?'amber':'teal')}${!risk&&!r.trend_rank?'本周无新突破':''}</div>
-    ${q.residual<0?'<p class="amber mt">上涨集中在少数几周。去掉最强三周后，其余周合计下跌 '+pct(-q.residual,2,false)+'。</p>':''}
+    ${q.residual<0?'<p class="amber mt">涨幅集中。仅作对照，其余周合计下跌 '+pct(-q.residual,2,false)+'。</p>':''}
     <div class="mt" data-quality-path>
       ${kv('拟合周涨幅',pct(q.weekly_rate,2))}
       ${kv('连续守住十周线',q.consecutive!=null?q.consecutive+' 周':'—')}
@@ -71,7 +75,7 @@ function wdQualityDetail(q,r) {
     </div>
     ${parts}
     ${(r.strong_weeks??q.strong_weeks)!=null?kv('13 周持续强度',(r.strong_weeks??q.strong_weeks)+' / 13 周'):''}`:
-    `<div class="hint mt">暂不评分 · ${missing[q.reason] || '资料不足'}。单独保留本周启动及突破信号。</div>`}
+    `<div class="hint mt">暂不评分 · ${q.reason==='direction'&&q.gain26>0&&q.weekly_rate!=null?'半年收涨，但拟合周涨幅为 '+pct(q.weekly_rate,2)+'，近期走强单独跟踪':missing[q.reason] || '资料不足'}。单独保留本周启动及突破信号。</div>`}
     ${wdQualityNote(q,r)}
     ${btn('qtrail:'+r.symbol,'查看往期走势与排名','history','link mt')}
     </section>`

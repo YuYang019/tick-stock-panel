@@ -641,6 +641,9 @@ function mountDesk(el,ctx){
     const key=e.target.dataset?.wb
     if(!['followScope','followOrder','waveFilter','sortBy'].includes(key))return
     ui[key]=e.target.value
+    if(key==='waveFilter'&&ui.waveFilter==='shift'){
+      ui.shortView='market';ui.sortBy='';ui.shortKeyword=''
+    }
     ui.followPage=ui.shortPage=0
     render(box.scrollTop)
   })
@@ -1122,6 +1125,8 @@ function mountDesk(el,ctx){
             return
           }
           if(ui.stock){
+            const shift=body.querySelector('[data-shift-for]')
+            if(shift?.dataset.shiftFor===ui.stock)shift.innerHTML=wdShiftDetail(data,ui.stock)
             const node=body.querySelector('.wb-proof')
             if(node){
               const section=doc.createElement('div')

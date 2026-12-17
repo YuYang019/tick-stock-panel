@@ -19,10 +19,11 @@ def test_equal_rank_slope_gaps_and_drawdown():
     assert q["hold"] == 26 and q["fit"] == pytest.approx(1)
     assert q["score"] == pytest.approx(75)
     assert q["consecutive"] == 26
-    assert q["weekly_rate"] == pytest.approx(.02)
+    assert q["weekly_rate"] == pytest.approx(0.02)
     assert q["residual"] == pytest.approx(1.02**23 - 1)
     assert q["drawdown"] == 0
     assert rows["D"]["reason"] == "direction"
+    assert rows["D"]["weekly_rate"] < 0
     assert rows["E"]["reason"] == "history"
     assert rows["F"]["reason"] == "invalid"
     a[-1, 0] *= 0.8
@@ -74,6 +75,9 @@ def test_prior_constituents_for_quality_and_industry():
     assert q["rows"]["A"]["new"] and "Z" not in q["rows"]
     assert q["industries"][0]["counts"] == [1] * 5
     assert q["industries"][0]["valid"] == 10
+    assert len(q["rows"]["A"]["best_weeks"]) == 3
+    assert q["rows"]["A"]["gain26"] == pytest.approx(1.01**26 - 1)
+    assert all(w["day"] <= q["day"] for w in q["rows"]["A"]["best_weeks"])
     assert not quality.sectors(group(names[:4]), q["rows"])
 
 

@@ -204,7 +204,16 @@ def reading(view, frame):
 def milestones(rows):
     """Within the published window only. Never count an archive gap as a rank."""
     result = {}
-    for key in ("trend", "top100", "short", "breakout", "sustained", "lifting"):
+    for key in (
+        "trend",
+        "top100",
+        "short",
+        "breakout",
+        "sustained",
+        "lifting",
+        "shift",
+        "shift_held",
+    ):
         dates = [r["day"] for r in rows if key in r["events"]]
         if dates:
             result[key] = dict(first=dates[0], latest=dates[-1], weeks=len(dates))
@@ -265,6 +274,7 @@ def profile(view, symbol):
         price_basis="qfq",
         weeks=rows,
         leadership=entry.get("leadership"),
+        shift=entry.get("shift"),
         companions=entry.get("companions"),
         milestones=milestones(rows),
         ma20=entry["ma20"],

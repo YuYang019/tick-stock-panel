@@ -64,3 +64,15 @@ test('background notifications cap the list, skip weekly picks and retire weak o
   assert.deepEqual(changes(ui,s,new Set(['first','selected'])),['second'])
   assert(ui.watches.has(symbol))
 })
+
+test('股性跟踪按位置分层，保留失败案例，排除研究偏好里的公司',()=>{
+  const pick=Function('wdOmit',source+';return wdOpportunity')((p,k)=>p.includes(k))
+  const sorted=['hot','lost','held','new','skip','other']
+  const rows=new Map(sorted.map((symbol,i)=>[symbol,{symbol,rank:i+1}]))
+  const ui={shortView:'market',waveFilter:'shift',preferences:['skip'],rounds:{strong:50}}
+  const stocks=Object.fromEntries(sorted.map(k=>[k,{}]))
+  const info=Object.fromEntries(sorted.map(k=>[k,{shift:k==='other'?null:{state:k==='hot'?'new':k,gap:k==='hot'?.5:.1}}]))
+  const data={stocks,shortlist:{rows},waves:{rows:info,ends:['2025-04-18']},insights:{rows:{}}}
+  assert.deepEqual(pick(ui,data).map(x=>x.symbol),['held','new','hot','lost'])
+  assert.deepEqual([...rows.keys()],sorted)
+})

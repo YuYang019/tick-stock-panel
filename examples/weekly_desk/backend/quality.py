@@ -37,6 +37,10 @@ def score(close, symbols, only=None):
     time = np.arange(-13.0, 14.0)
     slope = time @ centered
     up = (y[-1] > y[0]) & (slope > 0)
+    for col in np.flatnonzero(~up):
+        item = results.get(symbols[indexes[col]])
+        if item is not None:
+            item["weekly_rate"] = float(np.expm1(slope[col] / (time @ time)))
     indexes = indexes[up]
     if not len(indexes):
         return results
@@ -180,8 +184,19 @@ def project(weeks, pools, axis, arrays):
         ratio,
         high[-27:-1, idx].max(0),
     )
+    with np.errstate(divide="ignore", invalid="ignore"):
+        moves = c[-26:] / c[-27:-1] - 1
     for j, key in enumerate(keys):
         item = ranked[key]
+        if item.get("reason") == "direction" or item["score"] is not None:
+            move = moves[:, j]
+            item["gain26"] = float(c[-1, j] / c[-27, j] - 1)
+            item["best_weeks"] = [
+                dict(day=weeks[int(i) - 26][-1][0].isoformat(), gain=float(move[i]))
+                for i in np.argsort(-move, kind="stable")[:3]
+                if move[i] > 0
+            ]
+
         item["candle"] = shapes[j]
         avg = c[-20:, j].mean()
         item["ma20"] = float(avg) if np.isfinite(avg) else None

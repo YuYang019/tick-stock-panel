@@ -188,6 +188,7 @@ function drPrompt(task){
     ...(x.companions?.peers?.length?['跨行业同伴（此前13周扣除行业中位数后的相关系数） '+x.companions.peers.map(p=>(p.name||p.symbol)+' '+p.symbol+' '+(p.industry||'')+' '+num(p.correlation,2)).join('、')+'。联动原因待查。']:[]),
     ...(x.breadth_fill?['行业样本不足五家，计分广度 '+pct(x.industry_breadth,1,false)+'，其中 '+pct(x.breadth_fill.weight,0,false)+' 参考'+({l2:'二级行业其他股票',l1:'一级行业其他股票',neutral:'中性基准'}[x.breadth_source]||'补充数据')+'。']:[]),
     ...(x.quality_path?.residual!=null?['半年去掉最强三周后涨跌 '+pct(x.quality_path.residual,2)+'，最大周收回撤 '+pct(x.quality_path.drawdown,2)+'。']:[]),
+    ...(x.shift?[esc(x.shift.signal)+' 周收突破前半年高点 '+num(x.shift.platform)+'，此前四周上涨 '+pct(x.shift.gain4)+'，强度 '+num(x.shift.rps_before,1)+' → '+num(x.shift.rps,1)+'，最高周量比 '+num(x.shift.volume_peak)+' 倍。'+wdShiftLabel(x.shift)+'。核实预期、订单或产业链地位是否变化，寻找反证。']:[]),
     nrLine(x.relative_windows),
     '同业站上十周线 '+x.industry_above+' / '+x.industry_total+'。首次趋势信号 '+(x.first_trend||'未核实')+'。'
   ].join('\n')).join('\n\n')
@@ -215,7 +216,7 @@ function drSnapshotTask(s,codes,mode){
     const methods=(e.lenses||[]).map(id=>s.insights.methods?.[id]).filter(Boolean)
     return {symbol,name:r.name||symbol,industry:r.l3_name,concepts:Array.isArray(r.concepts)?r.concepts.slice(0,8):[],
       close:r.close,ma10:r.m10,ma20:e.ma20,prior_high:e.h4,gain13:r.r13,rps:r.rps,volume_ratio:r.vol,
-      weekly_position:e.position,relative_windows:e.relative_windows,weekly:e.weekly?.stage||'待核实',daily_at_week_close:e.daily?.stage||'待核实',
+      shift:s.waves?.rows[symbol]?.shift,weekly_position:e.position,relative_windows:e.relative_windows,weekly:e.weekly?.stage||'待核实',daily_at_week_close:e.daily?.stage||'待核实',
       methods,support:e.support||[],counter:e.counter||[],restrictions:[],industry_breadth:e.industry_breadth,breadth_fill:e.breadth_fill,breadth_source:e.breadth_source,industry_above:e.above??'—',industry_total:e.peers??'—'}
   })
   const title=drTitles[mode==='auto'?subjects.length>1?'compare':s.insights?.rows?.[codes[0]]?.research_mode||'discover':mode]||drTitles.discover

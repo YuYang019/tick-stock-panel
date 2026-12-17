@@ -56,7 +56,7 @@ function wdRankStory(s,k){
   const stage=row.previous_stage&&row.previous_stage!==row.stage?row.previous_stage+' → '+row.stage:row.stage
   const driver=main?main.name+' '+signed(main.diff)+' 分':prev&&!comparable?'可用分项变化':prev?'总分持平':'主要得分来自'+leader.name
   const reason=driver+' · '+stage
-  const risk=q?.residual<0?'去掉最强三周后，半年仍跌 '+pct(-q.residual,2,false):''
+  const risk=q?.residual<0?'涨幅集中，其余周合计跌 '+pct(-q.residual,2,false):''
   return `<section class="ws-story" data-rank-story>
     <details><summary><b>综合 #${row.rank} / ${board.full.toLocaleString()}</b>　${num(score.total,1)} 分　${change}</summary>
       <div class="row"><small>默认研究分</small><small>上周　→　本周　　变化</small></div>
@@ -176,8 +176,8 @@ function wdShortView(ui,s,mini){
     const why=fresh?wdPickTag('alert','独立启动'):fill?tag('综合递补','blue'):via?wdPickTag(via,wdLabels[via]):tag(esc(r.stage),'blue')
     const prev=!r.rank?'未进原榜':!v.previous_day?'上周未归档':!r.previous?'上周无综合名次':
       '上周 #'+r.previous+(r.previous>100&&r.rank<=100?' · 新进前百':r.previous===r.rank?' · 持平':(r.previous>r.rank?' · 升':' · 降')+Math.abs(r.previous-r.rank))
-    const hint=ui.rounds?wdNextLevel(s,k):r.h4>0&&st.close>r.h4?'回踩关注 '+num(r.h4):st.m10>0?'观察十周线 '+num(st.m10):'十周线待补'
-    const conf=ui.rounds?'13 周 '+pct(st.r13)+' · '+wdConclusion(ui,s,k)[0]:st.r13>ui.rules.maxGain?'涨幅超限 · 不追高':fresh?'等周线进一步确认':st.m10>0?'距十周线 '+pct(st.close/st.m10-1):'等待完整数据'
+    const hint=w.shift?'观察线 '+num(w.shift.floor):ui.rounds?wdNextLevel(s,k):r.h4>0&&st.close>r.h4?'回踩关注 '+num(r.h4):st.m10>0?'观察十周线 '+num(st.m10):'十周线待补'
+    const conf=w.shift?'四周 '+pct(w.shift.gain4)+' · '+wdConclusion(ui,s,k)[0]:ui.rounds?'13 周 '+pct(st.r13)+' · '+wdConclusion(ui,s,k)[0]:st.r13>ui.rules.maxGain?'涨幅超限 · 不追高':fresh?'等周线进一步确认':st.m10>0?'距十周线 '+pct(st.close/st.m10-1):'等待完整数据'
     const parts=wdDefaultParts(r.score)
     return '<article class="ws-row ws-grid'+(ui.lastRead===k?' wp-read':'')+'" role="button" tabindex="0" data-a="stk:'+k+'">'+
       '<button class="ws-score" data-a="shortScore:'+k+'" aria-expanded="'+open+'" aria-label="'+esc(st.name)+'评分明细"><span>'+(r.rank?'#'+r.rank:'榜外')+'</span><b>'+num(r.score.total,1)+'</b>'+(open?'⌃':'⌄')+'</button>'+

@@ -1,5 +1,6 @@
 // The timeline is a public projection. Local reading and fill notes are merged only in the UI.
 const lifeNames={
+  shift:'股性转强',shift_held:'三周守稳',shift_lost:'跌回平台下',shift_shaken:'承接有波动',
   sustained:'持续强势',lifting:'强度提速',pair:'连续大阳',rush:'四周急涨',upper_volume:'放量长上影',
   excess:'涨幅超限',alert:'启动预警',trend:'趋势突破',eligible:'个股达标',top100:'综合前百',short:'优先十只',
   lost10:'失守十周',lost20:'失守二十周',recover:'收复十周',breakout:'过四周高',reset:'整理再突破'
@@ -13,11 +14,13 @@ function lifeEvents(rows){
   const start=key('eligible'),recent=key('eligible','last')
   return [key('alert'),key('trend'),start, start?.day!==recent?.day&&recent,key('top100'),key('short'),
     key('lost10','last'),key('lost20','last'),key('recover','last'),key('breakout','last'),key('reset','last'),
-    key('sustained'),key('lifting'),key('pair','last'),key('rush','last'),key('upper_volume','last')]
+    key('sustained'),key('lifting'),key('pair','last'),key('rush','last'),key('upper_volume','last'),
+    ...rows.flatMap(r=>r.events.filter(t=>['shift','shift_held','shift_lost','shift_shaken'].includes(t))
+      .map(type=>({day:r.day,type,label:lifeNames[type],rank:r.rank})))]
     .filter(Boolean).sort((a,b)=>a.day.localeCompare(b.day))
 }
 function lifeMarkers(rows,through){
-  const labels={sustained:'强势',lifting:'提速',pair:'连阳',rush:'急涨',upper_volume:'上影',lost10:'破十',lost20:'破二十',top100:'前百',eligible:'达标',recover:'收复',short:'十只',reset:'再破',alert:'预警'}
+  const labels={shift:'转强',shift_held:'守稳',shift_lost:'跌回',shift_shaken:'波动',sustained:'强势',lifting:'提速',pair:'连阳',rush:'急涨',upper_volume:'上影',lost10:'破十',lost20:'破二十',top100:'前百',eligible:'达标',recover:'收复',short:'十只',reset:'再破',alert:'预警'}
   const list=lifeEvents(rows.filter(r=>r.day<=through)).filter(r=>labels[r.type])
   const markers=[]
   for(const x of list){
@@ -26,6 +29,7 @@ function lifeMarkers(rows,through){
     const above=x.type.startsWith('lost')||x.type==='alert'
     if(distance===0){
       if(x.type==='lost20'&&last.label==='破十')last.label='破双线'
+      if(x.type.startsWith('shift')&&!last.label.startsWith('破'))last.label=labels[x.type]
       if(x.type==='upper_volume'&&!last.label.startsWith('破'))last.label='上影'
       continue
     }
@@ -168,8 +172,8 @@ function lifeReplay(node,target,ctx,s,k,start){
 function lifeChanges(s,k){
   const ev=s.waves?.rows[k]?.events||{},now=(s.waves?.ends.length||0)-1
   const result=[]
-  for(const key of ['lost10','lost20','upper_volume','recover','eligible','alert','reset','sustained','lifting','pair','rush']){
-    if(ev[key]?.includes(now)&&(['lost10','lost20','recover'].includes(key)||!ev[key].some(t=>t>=now-4&&t<now)))result.push(lifeNames[key])
+  for(const key of ['lost10','lost20','shift_lost','shift_held','shift_shaken','shift','upper_volume','recover','eligible','alert','reset','sustained','lifting','pair','rush']){
+    if(ev[key]?.includes(now)&&(key.startsWith('shift')||['lost10','lost20','recover'].includes(key)||!ev[key].some(t=>t>=now-4&&t<now)))result.push(lifeNames[key])
   }
   if(s.shortlist?.entered100?.includes(k))result.push('新进前百')
   return result

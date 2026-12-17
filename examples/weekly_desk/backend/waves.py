@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from . import extension, history, risk, market, lifecycle, strength
+from . import extension, history, risk, market, lifecycle, strength, shift
 
 
 def setup_flags(close, volume, high, ma10, ma30):
@@ -146,6 +146,17 @@ def projection(view):
         _, patterns = strength.position(opening, full_high, low, c, volume_ratio, ten)
         for name, mask in (pace | patterns).items():
             tags[name] = mask & valid
+        observations, shifts = shift.detect(
+            [str(w[-1][0]) for w in weeks],
+            c,
+            full_high,
+            v,
+            volume_ratio,
+            rs,
+            ten,
+            valid,
+        )
+        tags.update(shifts)
         current, previous = lifecycle.structure(c)
         weak = (c < thirty) & (thirty < np.roll(thirty, 4, 0)) & (rs < 50) & valid
         broken = (c < ten) & np.roll(c >= ten, 1, 0) & valid
@@ -203,6 +214,7 @@ def projection(view):
             rows[k] = dict(
                 active=bool(valid[-1, j]),
                 leadership=leaders[j],
+                shift=observations.get(j),
                 companions=peers.get(k),
                 ma20=lifecycle.number(current[j]),
                 ma20_prior=lifecycle.number(previous[j]),
@@ -231,7 +243,7 @@ def projection(view):
         )
 
     signature = sha256(repr((view.source, before)).encode()).hexdigest()
-    path = view.root / "research" / "weekly-waves" / "v5" / (view.day + ".json.gz")
+    path = view.root / "research" / "weekly-waves" / "v6" / (view.day + ".json.gz")
 
     def compute():
         if path.is_file():

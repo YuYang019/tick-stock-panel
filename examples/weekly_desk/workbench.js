@@ -51,9 +51,9 @@ function wdWaveContext(ui,s,k){
   const strong=r.active&&q.r13>options.strong/100
   const safe=r.active&&q.close>=q.m10&&q.m10>0&&q.m30>0&&q.close>q.m30&&!q.danger&&!q.twice
   const reset=strong&&r.tight&&q.trend_rank&&safe
-  const label=reset?'整理再突破':r.leadership?.sustained?'持续强势':r.leadership?.rising?'强度提速':strong?r.tight?'强势整理':q.r4>=.25?'高位加速':'高涨幅':null
+  const label=wdShiftLabel(r.shift)||(reset?'整理再突破':r.leadership?.sustained?'持续强势':r.leadership?.rising?'强度提速':strong?r.tight?'强势整理':q.r4>=.25?'高位加速':'高涨幅':null)
   const retry=!!(old&&old.origin==='成交复核'&&s.market.state==='up'&&r.cross&&safe&&q.r13!=null&&q.r13<=.50)
-  return {pub,age,old,reset,strong,label,retry,reported:pub?.reported===s.day,second:r.cross&&!!(old||pub)}
+  return {pub,age,old,reset,strong,label,retry,shift:r.shift,reported:pub?.reported===s.day,second:r.cross&&!!(old||pub)}
 }
 
 function wdFollowKeys(ui,s){
@@ -103,10 +103,34 @@ function wdWatchGrid(ui,s){
   <div class="flex">${pg?btn('followPg:'+(pg-1),'上一页'):''}${pg+1} / ${Math.max(1,Math.ceil(rows.length/20))}${(pg+1)*20<rows.length?btn('followPg:'+(pg+1),'下一页'):''}${link('short:picks','寻找机会')}</div></div>
   </section>`
 }
+function wdShiftLabel(z){
+  if(!z)return ''
+  return {new:'股性转强',watch:'观察第 '+z.weeks+' 周',held:'三周守稳',lost:'跌回平台下',shaken:'承接有波动',incomplete:'转强后缺数'}[z.state]||''
+}
+function wdShiftDetail(s,k){
+  const z=s.waves?.rows[k]?.shift
+  if(!z||z.as_of!==s.day)return ''
+  const {num,pct,tag}=weeklyUI
+  const hot=z.gap!=null&&z.gap>=.3
+  const tone=hot||['lost','shaken','incomplete'].includes(z.state)?'amber':'blue'
+  const action={new:'观察随后三个周收盘',watch:'还需观察 '+(3-z.weeks)+' 周',held:'连续三周守住观察线',lost:'周收跌回旧高下方',shaken:'曾跌破观察线，现已回到平台上方',incomplete:'有缺周，暂不判断承接'}[z.state]
+  return `<section class="ws-story" data-shift-proof>
+    <div class="flex wrap">${tag(wdShiftLabel(z),tone)}<b>${esc(z.signal)} 突破 · ${action}</b></div>
+    <div>四周 ${pct(z.gain4)} · 强度 ${num(z.rps_before,1)} → ${num(z.rps,1)} · 最高周量比 ${num(z.volume_peak)} 倍</div>
+    <div>原半年高点 ${num(z.platform)} · 观察线 ${num(z.floor)} 元</div>
+    ${hot?'<small class="amber">距十周线 '+pct(z.gap)+'，追高风险较高。</small>':''}
+    <details><summary>转强前后有什么变化？</summary>
+     <small>${z.quiet==null?'此前资料不足':(z.quiet?'此前窄幅整理。':'')+'截至 '+esc(z.prior_day)+' 的 13 周，最高周收比最低高 '+pct(z.prior_range,1,false)+'，强度前 20% 共 '+z.prior_strong+' 周。'}</small>
+     <small>突破周收 ${num(z.signal_close)} 元。观察线取原半年高点和突破周收九成中的较高值。${z.min_close!=null?'随后最低周收 '+num(z.min_close)+' 元。':''}${z.volume_after!=null?'随后各周日均量平均为突破周的 '+num(z.volume_after)+' 倍。':''}</small>
+     <small>近四周涨幅至少 20%，强度由 80 以下提升至少 20 点至 90 以上，至少一周量比达到 1.5 倍，周收突破此前 26 周最高价。只作观察。</small>
+    </details>
+  </section>`
+}
 function wdStrengthStage(s,k){
   const lead=s.waves?.rows[k]?.leadership
   const stage=s.insights.rows[k].weekly.stage
-  return stage+(lead?.sustained?' · 持续强势':lead?.rising?' · 强度提速':'')
+  const shift=wdShiftLabel(s.waves?.rows[k]?.shift)
+  return stage+(shift?' · '+shift:lead?.sustained?' · 持续强势':lead?.rising?' · 强度提速':'')
 }
 function wdPosition(x,detail=false){
   const p=x?.position
@@ -133,7 +157,7 @@ function wdWaveDetail(ui,s,k){
    ${wdStrengthProof(s,k)}
    ${old?`<span>旧仓　${esc(old.sale)} 清仓 → 第 ${old.age} / ${ui.rounds.mine} 周 → ${old.state}　${old.delayed?'提醒冷却中':retry?'旧仓再入试验通过，正式条件单独核对':'继续跟踪'}　${btn('rounds','管理跟踪','','link')}</span>`:''}
    ${pub?`<span>公共首波　${esc(pub.crest)} 峰值 ${num(pub.peak)} · 首波 ${pct(pub.gain)}　${esc(pub.sale)} 建档 · 第 ${age} / ${ui.rounds.market} 周　${r.cross?'重新突破':'等待修复'}</span>`:''}
-   ${strong?`<span>${tag(label,'amber')} 13 周 ${pct(q.r13,2)} · 前四周${r.stood?'守住':'未持续守住'}十周线 · 收盘跨度 ${pct(r.span,2,false)} · 缩量回落 ${r.dips} 周　研究标签不放宽交易限制</span>`:''}
+   ${strong?`<span>${tag(r.shift?'高涨幅':label,'amber')} 13 周 ${pct(q.r13,2)} · 前四周${r.stood?'守住':'未持续守住'}十周线 · 收盘跨度 ${pct(r.span,2,false)} · 缩量回落 ${r.dips} 周　研究标签不放宽交易限制</span>`:''}
   </div>`
 }
 
@@ -202,7 +226,7 @@ function wdLeaderChanges(ui,s,skip){
   return Object.keys(s.waves.rows).filter(k=>{
     const w=s.waves.rows[k],ev=w.events||{},stock=s.stocks[k]
     if(!stock||!w.active||w.weak||skip.has(k)||wdOmit(ui.preferences,k,stock))return false
-    const past=s.shortlist.leaders?.has(k)||['trend','lifting','sustained'].some(t=>ev[t]?.some(i=>i>recent-52))
+    const past=w.shift||s.shortlist.leaders?.has(k)||['trend','lifting','sustained'].some(t=>ev[t]?.some(i=>i>recent-52))
     return past&&lifeChanges(s,k).some(t=>t!=='新进前百')
   }).sort((a,b)=>(s.shortlist.rows.get(a)?.rank??Infinity)-(s.shortlist.rows.get(b)?.rank??Infinity)||
     (s.stocks[b].rps??-1)-(s.stocks[a].rps??-1)).slice(0,ui.rounds.take)
@@ -246,6 +270,16 @@ function wdOpportunity(ui,s){
     keys=[...new Set([...old,...fresh,...wdPublicPicks(ui,s),...resets.filter(k=>!wdOmit(ui.preferences,k,s.stocks[k]))])].filter(k=>!ui.heldKeys?.includes(k))
   }else return board[tab]||[]
   const field=ui.waveFilter
+  if(field==='shift'&&tab==='market'){
+    const level=k=>{
+      const z=s.waves?.rows[k]?.shift
+      if(!z||z.state==='incomplete')return 3
+      if(['lost','shaken'].includes(z.state))return 2
+      return z.gap!=null&&z.gap>=0&&z.gap<.3?0:1
+    }
+    keys=keys.filter(k=>s.waves?.rows[k]?.shift&&!wdOmit(ui.preferences,k,s.stocks[k]))
+      .sort((a,b)=>level(a)-level(b))
+  }
   if(tab==='market'&&field==='changes'){
     const extra=wdPublicPicks(ui,s)
     const mine=wdFollowKeys(ui,s)
@@ -306,11 +340,11 @@ function wdReviewSummary(node,ctx,s,cut){
 
 function wdQuickOptions(ui,s){
   const pick=(field,title,options)=>`<select class="select" data-wb="${field}" aria-label="${title}">${Object.entries(options).map(([id,n])=>`<option value="${id}" ${ui[field]===id?'selected':''}>${n}</option>`).join('')}</select>`
-  const options={'':'全部结构',changes:'只看本周变化',pastLeaders:'曾进前百或趋势榜',hundred:'原榜前百',leaders:'强度领先',strong:'超级强势',reset:'整理再突破',second:'二波候选',pub:'首波跟踪',old:'曾持有'}
+  const options={'':'全部结构',shift:'股性转强 · 跟踪三周',changes:'只看本周变化',pastLeaders:'曾进前百或趋势榜',hundred:'原榜前百',leaders:'强度领先',strong:'超级强势',reset:'整理再突破',second:'二波候选',pub:'首波跟踪',old:'曾持有'}
   return `<div class="row wrap wb-filter"><div class="flex wrap">${pick('waveFilter','机会条件',options)}
   ${pick('sortBy','排序方式',{'':'默认顺序',score:'研究分 ↓',rps:'相对强度 ↓',r13:'13 周涨幅 ↓',vol:'周量比 ↓'})}
   ${ui.shortView==='picks'?lifeRotation(ui,s):''}<small>当前范围 <b data-wb-total>${wdShortRows(ui,s).length}</b> 只</small></div>
-  <small>${s.waveError?'结构跟踪不可用，请重新扫描':!s.waves?'正在核对再突破与整理数据…':ui.shortView==='picks'?'先看旧仓异动，再看原十只、市场首报和整理再突破。重复信号不加分。':'同一股票只显示一次，研究排序不改变交易资格。'}</small></div>`
+  <small>${s.waveError?'结构跟踪不可用，请重新扫描':!s.waves?'正在核对再突破与整理数据…':ui.waveFilter==='shift'?'含本周转强及此后三周。默认先看守住平台且距十周线不足三成的股票，组内按原榜排序。':ui.shortView==='picks'?'先看旧仓异动，再看原十只、市场首报和整理再突破。重复信号不加分。':'同一股票只显示一次，研究排序不改变交易资格。'}</small></div>`
 }
 
 function wdLabHeader(report,state,sub){

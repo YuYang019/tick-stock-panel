@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.19.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.20.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.20.0 股性转强与三周观察
+
+安装 `weekly-desk-v5.20.0.zip` 后重启。`backend/shift.py` 复用周线截面、历史强度和量比，输出信号日期、跟踪进度和已确认节点。使用 `research/weekly-waves/v6` 独立缓存，旧版文件保留。无需重配账户，原综合榜权重和交易条件不变。[规则与研究依据](../../docs/research/weekly-desk.md)
 
 ## 5.19.0 行业广度与分数变化
 
