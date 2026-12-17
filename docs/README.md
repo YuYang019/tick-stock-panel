@@ -4,7 +4,7 @@
 
 [Stock 新会话与技能自检](./product/agent-workflow.md) · [产品设计原则](./product/principles.md) · [领域词表](./product/glossary.md) · [决策记录](./product/decision-records/README.md)
 
-[Stock 演进计划 · 从个股转强到产业主线](./product/stock-roadmap.md)
+[Stock 演进计划 · 从个股转强到产业主线](./product/stock-roadmap.md) · [P0 主线研究与反例](./research/stock-p0-mainline.md) · [逐周行业对照](./research/stock-p0-weeks.csv)
 
 ## 使用工作台
 
