@@ -2,6 +2,8 @@
 
 [根规范](../../AGENTS.md)保存长期约束和任务路由。[stock-mode](../../.agents/skills/stock-mode/SKILL.md)按阶段选择技能。跨文件约束由[专项检查](../../scripts/lint_weekly_desk.py)核对，行为由回归测试验证。设计取舍和模型行为仍需评审。
 
+接手已有需求时，先看[协作复盘与版本演进](collaboration-retrospective.md)，再按问题查[决策记录](decision-records/README.md)。当前行为用已安装版本和对应代码核实。
+
 ## 新项目或重新初始化
 
 把 Git 仓库作为工作目录打开。若终端在仓库父目录，可运行 `codex --cd ./tick-stock-panel`。进入项目后也可用 `$stock-mode` 显式选择。技能正文按需读取。不要在父目录的会话中假设子仓库已被扫描。已开会话发现指令过期时，在目标目录新建会话。不能更改启动目录的客户端，先让它读仓库中的 AGENTS.md 并按链接加载所需内容。
