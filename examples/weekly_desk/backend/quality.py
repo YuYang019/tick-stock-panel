@@ -46,6 +46,9 @@ def score(close, symbols, only=None):
     p, ma, y = prices[-27:, up], means[:, up], y[:, up]
     holds = (p[1:] > ma[1:] * (1 + EPS)) & (ma[1:] > ma[:-1] * (1 + EPS))
     hold = holds.sum(0)
+    above = p[1:] > ma[1:] * (1 + EPS)
+    streak = np.cumprod(above[::-1], axis=0).sum(0)
+    weekly_rate = np.expm1(slope[up] / (time @ time))
     gains = np.maximum(np.diff(y, axis=0), 0)
     residual = y[-1] - y[0] - np.sort(gains, axis=0)[-3:].sum(0)
     drawdown = (p / np.maximum.accumulate(p, axis=0) - 1).min(0)
@@ -62,6 +65,8 @@ def score(close, symbols, only=None):
             score=float(values[j]),
             fit=float(fit[j]),
             hold=int(hold[j]),
+            consecutive=int(streak[j]),
+            weekly_rate=float(weekly_rate[j]),
             residual=float(np.expm1(residual[j])),
             percentiles=parts[:, j].tolist(),
             drawdown=float(drawdown[j]),

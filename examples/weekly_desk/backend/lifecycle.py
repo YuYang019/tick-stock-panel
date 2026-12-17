@@ -111,11 +111,12 @@ def rotate(rows, selected, recent):
 
 
 @lru_cache(maxsize=110)
-def compact(path, revision, stamp, day):
-    frame = priority.load(Path(path), revision)
+def compact(path, revision, stamp, day, version=priority.VERSION):
+    frame = priority.load(Path(path), revision, version)
     if not frame or frame["day"] != day:
         return None
     return dict(
+        version=version,
         ranks={r["symbol"]: r["rank"] for r in frame["rows"]},
         selected=tuple(frame["selected"]),
         alerts=tuple(r["symbol"] for r in frame["rows"] if r["alert"]),
@@ -130,17 +131,25 @@ def archive(view, span=52):
     except (HTTPException, OSError, ValueError):
         return {}
     result = {}
+    legacy = None
     for day in list(versions)[-span:]:
         if day > view.day:
             continue
         path = priority._folder(view.root) / (day + ".json")
+        version, revision = priority.VERSION, versions[day]
+        if day < view.day and not path.exists():
+            # Keep the original archive visible, never use legacy scores for comparisons.
+            path = path.parent.parent / path.name
+            if legacy is None:
+                legacy = priority._revisions(inputs, priority.LEGACY)
+            version, revision = priority.LEGACY, legacy[day]
         try:
             st = path.stat()
         except FileNotFoundError:
             result[day] = None
             continue
         result[day] = compact(
-            str(path), versions[day], (st.st_mtime_ns, st.st_size), day
+            str(path), revision, (st.st_mtime_ns, st.st_size), day, version
         )
     return result
 
@@ -234,6 +243,7 @@ def profile(view, symbol):
                 rank=rank,
                 market=wave["regimes"][i],
                 archived=bool(frame),
+                rank_version=frame.get("version") if frame else None,
                 **(
                     dict(
                         zip(

@@ -15,7 +15,7 @@ function fixture(){
       score:{total:99.9,coverage:100,parts:[25,25,20,15,14.9]},stage:'突破启动',previous:rank+2,h4:19}
   })
   const s={day,stocks,insights:{source_id,labels:{}},market:{state:'up'},priority:{}}
-  const raw={version:'priority-1',day,source_id,selected,items,full:3010,total:104,revision:'abc',previous_day:'2026-12-04',dropped:[],history_complete:true}
+  const raw={version:'priority-2',day,source_id,selected,items,full:3010,total:104,revision:'abc',previous_day:'2026-12-04',dropped:[],history_complete:true}
   const ui={watches:new Set(),canFollow:true,rules:{maxGain:.5},preferences:{exclude:[key(2)]}}
   return {s,raw,ui}
 }
@@ -78,4 +78,38 @@ test('bookmark only updates the observation group on the latest week',async()=>{
   act('shortFollow',key(3),{...ctx,currentWeek:()=>false})
   assert.deepEqual(changes,[[[key(1)],true],[[key(2)],false]])
   assert.equal(ui.watches.size,0)
+})
+
+test('诊断按本周默认榜解释变化，补足行业数据，未入榜和缺周不编造升降',()=>{
+  const story=Function('esc',source+';return wdRankStory')(s=>s??'')
+  const {s,raw}=fixture(),k=key(1)
+  const row=raw.items[0]
+  row.previous=81
+  row.previous_stage='区间整理'
+  row.stage='主升推进'
+  row.score={total:85,coverage:100,parts:[24.4,21.7,20,12.1,6.8]}
+  row.previous_score={total:68.6,coverage:100,parts:[24,20.7,8,12.9,3]}
+  s.stocks[k].l3_name='洗护用品'
+  s.stocks[k].l2_name='个护用品'
+  s.quality={rows:{[k]:{residual:-.04587}}}
+  s.insights.rows={[k]:{above:2,peers:4,breadth_source:'l2',industry_breadth:.45,
+    breadth_fill:{weight:.2,above:2,peers:8}}}
+  s.shortlist=check(s,raw)
+  const html=story(s,k)
+  for(const phrase of ['上升80 名','当前结构 +12.0 分','区间整理 → 主升推进','洗护用品 2/4','个护用品其余 2/8','45.0%','4.59%'])assert.ok(html.includes(phrase),phrase)
+  assert.match(story(s,key(201)),/未进入本周综合榜/)
+  row.previous=null
+  row.previous_score=null
+  row.previous_stage=null
+  s.shortlist.previous_day=null
+  const none=story(s,k)
+  assert.match(none,/暂无上周排名/)
+  assert.doesNotMatch(none,/上升|下降|NaN|undefined/)
+  row.previous_score={total:82,coverage:85,parts:[25,25,22,10,null]}
+  assert.match(story(s,k),/可用分项变化/)
+})
+
+test('旧周榜不可作为新评分版本载入',()=>{
+  const {s,raw}=fixture()
+  assert.throws(()=>check(s,{...raw,version:'priority-1'}),/不一致/)
 })

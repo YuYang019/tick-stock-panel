@@ -23,6 +23,7 @@ function wdQualityRules() {
     <p>当周上市且非 ST，连续 36 周收盘有效，26 周涨幅与对数价格斜率均为正，才参与排名。三项在同一周取百分位，再等权平均。</p>
     <p>上涨流畅度取 27 个对数周收盘价与时间的回归拟合度。支撑周数要求周收高于十周线，且十周线向上。去掉最强三周指将涨幅最大的三个正收益周按零收益复合计算。</p>
     <p>并列取平均名次，原分相同按代码升序。结构完好指本周守住上行十周线。前 10% 按全榜原名次划分，默认同时要求结构完好。新进指上周不在前 10%。</p>
+    <p>拟合周涨幅将对数价格回归斜率换算为每周涨幅。连续守线从本周向前数，统计近 26 周收盘连续高于十周线的周数，均线本身不必上行。这两项仅供观察。</p>
     <h3 class="gap">量价复核</h3><p>周内日均量达到此前十周日均量均值的 1.5 倍称为放量。周内高低差达到周开盘价的 5%，且影线至少占高低差一半，标为长影线。前高取此前 26 周最高价。</p>
     <p>长上影要看能否重新收复前高，长下影要看支撑是否延续。缺少开盘或高低价时不判断影线。量价只作辅助观察，不覆盖原退出规则。</p>`
 }
@@ -62,7 +63,13 @@ function wdQualityDetail(q,r) {
     ${q.rank?`<div class="row mt"><div><strong class="${risk?'quiet':'teal'}">${num(q.score,1)}</strong> / 100</div>
     <div class="end"><small>质量榜原始名次</small><div><b>${q.rank}</b> / ${q.total.toLocaleString()}</div></div></div>
     <div class="flex wrap mt6">${tag(state,risk?'amber':'teal')}${!risk&&!r.trend_rank?'本周无新突破':''}</div>
-    ${parts}${kv('最大周收回撤',pct(q.drawdown))}
+    ${q.residual<0?'<p class="amber mt">上涨集中在少数几周。去掉最强三周后，其余周合计下跌 '+pct(-q.residual,2,false)+'。</p>':''}
+    <div class="mt" data-quality-path>
+      ${kv('拟合周涨幅',pct(q.weekly_rate,2))}
+      ${kv('连续守住十周线',q.consecutive!=null?q.consecutive+' 周':'—')}
+      ${kv('最大周收回撤',pct(q.drawdown,2))}
+    </div>
+    ${parts}
     ${(r.strong_weeks??q.strong_weeks)!=null?kv('13 周持续强度',(r.strong_weeks??q.strong_weeks)+' / 13 周'):''}`:
     `<div class="hint mt">暂不评分 · ${missing[q.reason] || '资料不足'}。单独保留本周启动及突破信号。</div>`}
     ${wdQualityNote(q,r)}

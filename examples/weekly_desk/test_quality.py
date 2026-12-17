@@ -18,6 +18,8 @@ def test_equal_rank_slope_gaps_and_drawdown():
     assert (q["rank"], q["total"], rows["B"]["rank"]) == (1, 2, 2)
     assert q["hold"] == 26 and q["fit"] == pytest.approx(1)
     assert q["score"] == pytest.approx(75)
+    assert q["consecutive"] == 26
+    assert q["weekly_rate"] == pytest.approx(.02)
     assert q["residual"] == pytest.approx(1.02**23 - 1)
     assert q["drawdown"] == 0
     assert rows["D"]["reason"] == "direction"
@@ -26,6 +28,7 @@ def test_equal_rank_slope_gaps_and_drawdown():
     a[-1, 0] *= 0.8
     b = quality.score(a[:, :1], ["B"])["B"]
     assert b["drawdown"] == pytest.approx(-0.184)
+    assert b["consecutive"] == 0
     assert b["broken"] and not b["intact"] and b["rank"] == 1
     json.dumps(rows, allow_nan=False)
 

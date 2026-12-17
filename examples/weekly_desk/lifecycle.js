@@ -81,6 +81,7 @@ function lifeSummary(info){
     else groups.set(e.day,e)
   }
   const events=[...groups.values()]
+  const legacy=info.weeks.filter(r=>r.rank_version==='priority-1').length
   const missing=info.weeks.length-info.archive_weeks
   const status=events.some(r=>r.type==='short')?'曾入优先十只':missing?'已归档周未入选，缺 '+missing+' 周':'未入优先十只'
   const history=info.milestones
@@ -93,7 +94,7 @@ function lifeSummary(info){
     <div class="row wrap sm mt"><span>${visits} 次趋势突破　·　${status}</span><label><input type="checkbox" data-life-markers> 显示行情标记</label></div>
     ${dates?`<details class="mt" data-strength-history><summary>首次与最近出现 · ${history.best_rank?'最高 #'+history.best_rank:'暂无名次'}</summary>${dates}<small>只统计窗口内可核对的周，缺档不代表没上榜。</small></details>`:''}
     <div class="life-events">${events.map(x=>`<button data-a="lifeAt:${x.day}" class="${x.type.startsWith('lost')?'life-warn':''}"><span>${x.day}</span><b>${x.label}</b><small>${num(info.weeks.find(w=>w.day===x.day)?.close)}　${x.rank?'#'+x.rank:'—'}</small></button>`).join('')||'<small>暂无满足条件的节点</small>'}</div>
-    <small>行情重建 · 名次有归档 ${info.archive_weeks}/${info.weeks.length} 周。达标只核对市场与价格，未计名额和现金。点日期查看当时信息。</small>`
+    <small>行情重建 · 名次有归档 ${info.archive_weeks}/${info.weeks.length} 周。${legacy?legacy+' 周为旧版排名，行业分算法不同。':''}达标只核对市场与价格，未计名额和现金。点日期查看当时信息。</small>`
 }
 function lifeMount(node,ctx,s,k,update,ui){
   let closed=false
@@ -150,7 +151,7 @@ function lifeReplay(node,target,ctx,s,k,start){
       const verdict=!(p>0&&line>0)?'本周缺少价格或均线':p<line?'十周失守，查看趋势仓退出条件':r.events.includes('eligible')?'个股达标，仍需名额和现金':r.events.includes('reset')?'仅整理再突破试验':'观察'
       const foot=node.closest('main')?.querySelector('footer.foot')
       if(foot)foot.innerHTML='<span>'+r.day+' · 回放截止周 · 前复权</span>'
-      node.querySelector('[data-life-facts]').innerHTML=`<div class="life-band"><b>${r.day} 周收　${num(p)}</b><span>十周线 ${num(line)}　${ret(ratio(p,line))}</span>${lifeMA(w,p)}${tag(esc(m))}<b>${verdict}</b></div><div class="sm mt">${r.archived?(r.rank?'综合 #'+r.rank:'当周榜外')+' · '+(r.events.includes('short')?'入选':'未入')+'优先十只':'该周缺榜单归档'}　${notes.join(' · ')||'本周无新信号'}　13 周 ${ret(r.gain13)}　相对强度 ${num(r.rps,1)}　量比 ${num(r.volume_ratio)} ×</div>`
+      node.querySelector('[data-life-facts]').innerHTML=`<div class="life-band"><b>${r.day} 周收　${num(p)}</b><span>十周线 ${num(line)}　${ret(ratio(p,line))}</span>${lifeMA(w,p)}${tag(esc(m))}<b>${verdict}</b></div><div class="sm mt">${r.archived?(r.rank?(r.rank_version==='priority-1'?'旧版综合 #':'综合 #')+r.rank:'当周榜外')+' · '+(r.events.includes('short')?'入选':'未入')+'优先十只':'该周缺榜单归档'}　${notes.join(' · ')||'本周无新信号'}　13 周 ${ret(r.gain13)}　相对强度 ${num(r.rps,1)}　量比 ${num(r.volume_ratio)} ×</div>`
       for(const b of node.querySelectorAll('[data-step]'))b.disabled=+b.dataset.step>0?index===rows.length-1:index===0
       const options={mode:'detail',period:'weekly',symbol:k,asOf:r.day,expectedClose:p,visibleBars:52,markers:lifeMarkers(rows,r.day)}
       if(chart)chart.update(options)

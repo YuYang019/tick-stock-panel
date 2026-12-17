@@ -435,7 +435,7 @@ function mountDesk(el,ctx){
         }
       }
     }
-    if(ui.view<=1&&data?.priority&&!ui.stock&&!ui.replay&&typeof wdShortLoad==='function'){
+    if(data?.priority&&!ui.replay&&typeof wdShortLoad==='function'&&((ui.view<=1&&!ui.stock)||(ui.stock&&!data.shortlist&&body.querySelector('[data-rank-for]')))){
       const captured=data
       wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts)
     }

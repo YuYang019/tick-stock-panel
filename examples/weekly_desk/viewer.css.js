@@ -97,6 +97,11 @@ main.vw-active .foot{display:none}
 .vw-pane .wd-topics,.vw-more{margin:10px 13px;padding:8px 0;cursor:pointer;font-size:12px;color:var(--blue)}
 .vw-more[open]{color:var(--ink)}
 .vw-more .pad,.vw-more .insight{padding:10px 3px}
+.ws-story{padding:10px 14px;border-bottom:var(--sep);line-height:1.65;font-size:12px}
+.ws-story summary{color:var(--blue);cursor:pointer;font-size:13px}
+.ws-story details[open]{padding-bottom:6px}
+.ws-story .row>span:last-child{font-variant-numeric:tabular-nums}
+.ws-story small{display:block;margin-top:3px;line-height:1.55}
 .vw-grade{padding:12px 14px 7px;border-bottom:var(--sep)}
 .vw-factor{margin-top:7px;display:grid;grid-template-columns:68px 1fr 70px;gap:6px;align-items:center;font-size:12px}
 .vw-factor small{text-align:right;font:11px var(--mono)}

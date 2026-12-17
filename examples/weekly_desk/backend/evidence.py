@@ -394,7 +394,14 @@ def analysis(view, settings=None):
         raise HTTPException(409, "周线质量或行情时间不一致")
     paths = [p for wk in weeks for _, p in wk]
     signature = ext._stamp(paths)
-    key = (VERSION, view.source, view.stamp, signature, settings.model_dump_json())
+    key = (
+        VERSION,
+        "breadth-2",
+        view.source,
+        view.stamp,
+        signature,
+        settings.model_dump_json(),
+    )
 
     def generate():
         ext.check_dates(

@@ -71,6 +71,9 @@ def test_change_history_shortage_and_paging():
     newest = ps.compose(rows[1:], "2025-01-10", "next", [first])
     assert newest["dropped"] == ["000001.SZ"]
     assert newest["rows"][0]["previous"] == 2
+    assert newest["rows"][0]["previous_score"] == first["rows"][1]["score"]
+    assert newest["rows"][0]["previous_stage"] == "主升推进"
+    assert first["rows"][0]["previous_score"] is None
     assert newest["rows"][99]["previous"] == 101
     view = ps.projection(newest, "scan", 2, 10)
     assert view["items"][0]["rank"] == 11 and view["total"] == 100
@@ -199,3 +202,36 @@ def test_concurrent_read_defers_job_and_unblocks_after_exception(tmp_path, monke
         ps.read(v)
     monkeypatch.setattr(ps, "_read", lambda current, scheduled: current.root)
     assert ps.read(v, scheduled=True) == tmp_path
+
+
+def test_previous_archive_is_read_only_and_never_supplies_current_scores(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    from examples.weekly_desk.backend import lifecycle
+
+    dates = ["2026-12-04", "2026-12-11"]
+
+    def revisions(inputs, version=ps.VERSION):
+        return {day: day + version for day in dates}
+
+    monkeypatch.setattr(ps, "_inputs", lambda *_: ())
+    monkeypatch.setattr(ps, "_revisions", revisions)
+    for day in dates:
+        old = ps.compose(ps.order(*sample(8), ([], [], [])), day, day + ps.LEGACY, [])
+        old["version"] = ps.LEGACY
+        path = ps._folder(tmp_path).parent / (day + ".json")
+        ps.publish(path, old)
+        assert ps.load(path, day + ps.LEGACY) is None
+    v = SimpleNamespace(root=tmp_path, day=dates[1], cut=None)
+    history = lifecycle.archive(v)
+    assert history[dates[0]]["version"] == ps.LEGACY
+    assert history[dates[1]] is None
+    ps.publish(
+        ps._folder(tmp_path) / (dates[0] + ".json"),
+        ps.compose(
+            ps.order(*sample(8), ([], [], [])), dates[0], dates[0] + ps.VERSION, []
+        ),
+    )
+    assert lifecycle.archive(v)[dates[0]]["version"] == ps.VERSION
+    assert ps.load(path, day + ps.LEGACY, ps.LEGACY) == old

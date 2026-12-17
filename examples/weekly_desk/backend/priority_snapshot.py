@@ -13,7 +13,8 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Query
 from . import advice, evidence, extension, scores, swing
 
-VERSION = "priority-1"
+VERSION = "priority-2"
+LEGACY = "priority-1"
 _lock = Lock()
 _pending = {}
 scheduled = False
@@ -156,7 +157,7 @@ def compose(rows, day, revision, history):
     selected = choose(rows, history)
     seen = {k: v["day"] for v in history[-4:] for k in v["selected"]}
     prev = history[-1]["rows"] if history else []
-    prior = {r["symbol"]: r["rank"] for r in prev}
+    prior = {r["symbol"]: r for r in prev}
     current = {r["symbol"] for r in rows[:100]}
     dropped = [r["symbol"] for r in prev[:100] if r["symbol"] not in current]
     ranked = [
@@ -164,7 +165,13 @@ def compose(rows, day, revision, history):
             r,
             rank=i,
             reason=selected.get(r["symbol"]),
-            previous=prior.get(r["symbol"]),
+            previous=prior[r["symbol"]]["rank"] if r["symbol"] in prior else None,
+            previous_score=prior[r["symbol"]]["score"]
+            if r["symbol"] in prior
+            else None,
+            previous_stage=prior[r["symbol"]].get("stage")
+            if r["symbol"] in prior
+            else None,
             last_shown=seen.get(r["symbol"]),
         )
         for i, r in enumerate(rows, 1)
@@ -225,13 +232,13 @@ def _encode(value):
     ).encode()
 
 
-def load(target, revision):
+def load(target, revision, version=VERSION):
     try:
         obj = json.loads(target.read_bytes())
         frame = obj["frame"]
         if sha256(_encode(frame)).hexdigest() != obj["sha256"]:
             return None
-        if frame["revision"] == revision and frame["version"] == VERSION:
+        if frame["revision"] == revision and frame["version"] == version:
             return frame
     except (OSError, ValueError, TypeError, KeyError):
         return None
@@ -250,7 +257,7 @@ def publish(target, frame):
 
 
 def _folder(root):
-    return root / "research/weekly-priority"
+    return root / "research/weekly-priority" / VERSION
 
 
 def _inputs(root, cut):
@@ -263,7 +270,7 @@ def _inputs(root, cut):
     return weeks, objects, stamp, paths
 
 
-def _revisions(inputs):
+def _revisions(inputs, version=VERSION):
     # A sector or a valuation corrected upstream may change the original tie order.
     # Include only the trading days and monthly files available to each week.
     weeks, objects, stamp, paths = inputs
@@ -271,7 +278,7 @@ def _revisions(inputs):
     sig = sha256(
         repr(
             (
-                VERSION,
+                version,
                 swing.VERSION,
                 evidence.VERSION,
                 scores.WEIGHTS,

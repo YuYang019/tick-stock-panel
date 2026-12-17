@@ -66,15 +66,62 @@ def aggregate(values, weights):
     return dict(total=total, coverage=coverage, parts=parts)
 
 
+MIN_INDUSTRY = 5
+
+
+def _path(s):
+    return tuple(s.get(f"l{i}_name") or None for i in (1, 2, 3))
+
+
+def _breadth(s, totals):
+    """Keep real leaf counts. Borrow only the missing weight from other companies."""
+    path = _path(s)
+    above, count = totals.get(path, (0, 0))
+    if count >= MIN_INDUSTRY:
+        return dict(
+            above=above,
+            peers=count,
+            industry_breadth=above / count,
+            breadth_source="l3",
+        )
+    needed = MIN_INDUSTRY - count
+    level, rate, n, hits = "neutral", 0.5, 0, 0
+    for depth in (2, 1):
+        parent = path[:depth]
+        if not parent[-1]:
+            continue
+        up, total = totals.get(parent, (0, 0))
+        if total >= MIN_INDUSTRY and total > count:
+            n, hits = total - count, up - above
+            rate, level = hits / n, f"l{depth}"
+            break
+    return dict(
+        above=above,
+        peers=count,
+        industry_breadth=(above + needed * rate) / MIN_INDUSTRY,
+        breadth_source=level,
+        breadth_fill=dict(
+            weight=needed / MIN_INDUSTRY, reference=rate, peers=n, above=hits
+        ),
+    )
+
+
 def sectors(stocks):
     # Use the complete time-specific universe before category, industry or search filters.
     large = defaultdict(list)
-    small = defaultdict(list)
+    totals = defaultdict(lambda: [0, 0])
     for k, s in stocks.items():
         if s["l1_name"] and s["r13"] is not None:
             large[s["l1_name"]].append(k)
-        if s["l3_name"] and s["close"] and s["m10"]:
-            small[s["l3_name"]].append(int(s["close"] > s["m10"]))
+        if all(
+            v is not None and np.isfinite(v) and v > 0 for v in (s["close"], s["m10"])
+        ):
+            path = _path(s)
+            for depth, name in enumerate(path, 1):
+                if name:
+                    counts = totals[path[:depth]]
+                    counts[0] += int(s["close"] > s["m10"])
+                    counts[1] += 1
     ranks = {}
     for group in large.values():
         if len(group) < 10:
@@ -88,10 +135,7 @@ def sectors(stocks):
     short = percentile(np.array([s["r4"] for s in stocks.values()], dtype=float))
     result = {}
     for (k, s), r4 in zip(stocks.items(), short, strict=True):
-        peers = small[s["l3_name"]]
-        result[k] = dict(
-            peer=ranks.get(k), above=sum(peers), peers=len(peers), rps4=number(r4)
-        )
+        result[k] = dict(peer=ranks.get(k), **_breadth(s, totals), rps4=number(r4))
     return result
 
 
@@ -133,7 +177,7 @@ def calculate(s, q, x, weights):
         if quality is not None and power is not None
         else None
     )
-    broad = x["above"] / x["peers"] if x["peers"] >= 5 else None
+    broad = x["industry_breadth"]
     m, m24 = s["m10"], s["m24"]
     v = s["vol"]
     loc = x["location"]

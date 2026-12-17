@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.18.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.19.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.19.0 行业广度与分数变化
+
+从 5.18.0 升级时导入 `weekly-desk-v5.19.0.zip` 并重启宿主。首次访问按新算法重建近期周榜，评分与排名保存在 `research/weekly-priority/priority-2/`。旧文件保留供回看或回滚。诊断中的综合排名可展开比较分项，趋势质量补充连续守线和拟合周涨幅。[算法、复算与边界](../../docs/research/weekly-desk.md)
 
 ## 5.18.0 强势跟踪与高位风险
 

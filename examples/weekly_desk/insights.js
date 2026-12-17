@@ -13,7 +13,7 @@ function wdCheckInsights(x,s){
 }
 function wdExportEvidence(s,k){
   const x=s.insights,v=x.rows[k]
-  const keep=pickFacts(v,'daily weekly ma20 ma20_prior month monthly ma_month anchors h4 peer above peers power defensive declining location from_high complete scores signals events')
+  const keep=pickFacts(v,'daily weekly ma20 ma20_prior month monthly ma_month anchors h4 peer above peers industry_breadth breadth_source breadth_fill power defensive declining location from_high complete scores signals events')
   return {...keep,version:x.version,revision:x.revision,day:x.day,price_basis:x.price_basis,
     thresholds:x.thresholds,weights:x.weights,breadth:x.breadth,role:'research_only',
     labels:Object.fromEntries(v.signals.map(id=>[id,x.labels[id]])),
@@ -96,7 +96,7 @@ function wdEvidenceDetail(ui,s,k){
   return '<div class="pad cut"><div class="hint">'+esc(wdLines(x))+'</div>'+
     kv('截至 '+s.day+' · 日线 / 周线',esc(d.stage+' / '+x.weekly.stage))+kv('月线背景',esc(x.month||'—')+' · '+esc(x.monthly)+' · 十月线 '+num(x.ma_month))+
     kv('相对领先',x.peer==null?'同行样本不足':'一级行业前 '+pct(x.peer,1,false)+' · 强势 '+(x.power??'—')+'/13 周')+
-    kv('近十三周抗跌',x.declining?('指数下跌 '+x.declining+' 周，其中 '+x.defensive+' 周跑赢'):'缺少可比较的下跌周')+kv('行业广度',x.above+'/'+x.peers+' 守住十周线')+kv('距 26 周高',pct(x.from_high))+
+    kv('近十三周抗跌',x.declining?('指数下跌 '+x.declining+' 周，其中 '+x.defensive+' 周跑赢'):'缺少可比较的下跌周')+kv('行业广度',esc(wdBreadthText(r,x)))+kv('距 26 周高',pct(x.from_high))+
     kv('近五日阳 / 阴', (d.positive??'—')+' / '+(d.negative??'—')+' · 平均实体 '+pct(d.red,2,false)+' / '+pct(d.green,2,false))+
     '<div class="flex wrap mt">'+flags+'</div>'+
     '<p class="sm mt">'+(r.close<r.m10?'周收低于十周线，不能用局部反弹确认反转。':d.lower?'收破下沿复核风险，收复上沿看延续。':'价格领先还需核实订单、盈利和产业地位。')+'</p>'+

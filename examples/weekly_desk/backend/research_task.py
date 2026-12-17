@@ -161,6 +161,13 @@ def subject(v, k, study, plan, ranked):
         weekly_position=row.get("position"),
         industry_above=row.get("above"),
         industry_total=row.get("peers"),
+        industry_breadth=row.get("industry_breadth"),
+        breadth_source=row.get("breadth_source"),
+        breadth_fill=row.get("breadth_fill"),
+        quality_path={
+            name: quality.get(name)
+            for name in ("residual", "consecutive", "drawdown", "weekly_rate")
+        },
         peer=row.get("peer"),
         weekly=row["weekly"]["stage"],
         daily_at_week_close=row["daily"]["stage"],
@@ -295,7 +302,7 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
             "严格区分事实、推断与待核实事项。找不到可信来源时返回证据不足，不编造数字或引用。不可用事后涨跌证明当初判断。",
             "只给研究优先级，不下单、不改变正式规则。按返回模板仅输出一个 JSON 对象，覆盖全部标的。",
         ],
-        definitions="relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
+        definitions="industry_breadth 为用于评分的行业广度，少于五家时按 breadth_fill 的比例补入上级行业其余股票或中性值。quality_path 含去掉最强三周后的涨幅、连续守线周数、最大周收回撤与拟合周涨幅。relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
     )
     if any(item.get("companions") for item in members):
         content["questions"] = [

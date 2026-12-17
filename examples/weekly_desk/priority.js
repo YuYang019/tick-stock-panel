@@ -97,6 +97,15 @@ function wdRankSize(){
   try{const n=Number(localStorage.getItem('weekly-desk.rank-size'));if(Number.isSafeInteger(n)&&n>=1)return n}catch{}
   return 10
 }
+function wdBreadthText(r,x){
+  const {pct}=weeklyUI
+  const base=(r.l3_name||'细分行业')+' '+x.above+'/'+x.peers+' 家站上十周线'
+  const fill=x.breadth_fill
+  if(!fill)return base
+  const scope=x.breadth_source==='l2'?r.l2_name||'二级行业':r.l1_name||'一级行业'
+  const prior=fill.peers?scope+'其余 '+fill.above+'/'+fill.peers+' 家':'中性值 50%'
+  return (x.peers?base:'细分行业无有效样本')+'，缺口 '+pct(fill.weight,0,false)+' 参考'+prior+'，计分广度 '+pct(x.industry_breadth,1,false)
+}
 function wdRankFacts(s,k,m){
   const {num,pct}=weeklyUI
   const x=s.insights.rows[k],r=s.stocks[k],q=s.quality.rows[k],d=x.daily,risk=m==='risk'
@@ -111,7 +120,7 @@ function wdRankFacts(s,k,m){
     (q.reason==='direction'?'半年趋势未向上':'质量 '+num(q.score,1))+' · 强势 '+(x.power??'—')+'/13 周',
     m==='pull'?'距十周线 '+pct(q.gap,2):m==='repair'?'十周 '+num(r.m10)+' · 二十四周 '+num(r.m24):d.stage+' · 四周前高 '+num(x.h4),
     '量比 '+num(r.vol)+' · 周收位置 '+pct(x.location,0,false),
-    (r.l3_name||'行业')+' '+x.above+'/'+x.peers+' 只守线']
+    wdBreadthText(r,x)]
 }
 function wdRankDetails(s,k,m){
   const x=s.insights?.rows[k]
