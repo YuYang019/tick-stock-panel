@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.20.0"
+VERSION = "5.21.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -92,6 +92,8 @@ class View:
         self.include_context = False
         self.root = root
         self.cut = extension.complete_friday(as_of)
+        limit = daily_watch.latest_day()
+        self.request_day = min(as_of or limit, limit)
         self.manifest = root / "research/p0/current.json"
         self.stamp = self.version()
         self.snap = json.loads(extension.snapshot(root, self.cut))
@@ -354,7 +356,7 @@ def register(parent, context):
     @internal.post("/after-close", include_in_schema=False)
     def rerun():
         root = Path(context().data_dir)
-        daily_watch.run(root)
+        daily_watch.run(root, manual=True)
         return daily_watch.status(root)
 
     @internal.get("/waves", include_in_schema=False)
@@ -636,6 +638,17 @@ def register(parent, context):
             }
         return v.reply(
             stock=stock,
+            **(
+                {
+                    "sustained_strength": daily_watch.momentum.public(
+                        getattr(v, "root", None),
+                        symbol,
+                        getattr(v, "request_day", None) or v.day,
+                    )
+                }
+                if include_evidence
+                else {}
+            ),
             lead=v.leads.get(symbol),
             **(
                 {"research_task": research_task.build(v, symbol, mode, compare)}

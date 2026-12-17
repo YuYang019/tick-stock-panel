@@ -186,7 +186,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
           const risk=['退出','减仓','待核对'].includes(i.action),k=i.symbol
           return `<button class="recap-position" data-a="stk:${k}">
             <span><b>${name(k)}</b><small>${account?(i.cycle?'周期':'趋势')+'仓 · '+pct(i.weight,1,false):i.qty.toLocaleString('zh-CN')+' 股 · 成本 '+num(i.cost)}</small>${s.insights?'<small>'+esc(s.insights.rows[k]?.daily.stage)+' · 周收 '+num(st(k).close)+' · '+(i.weeks||10)+' 周线 '+num(i.line)+'</small>':''}</span>
-            <span>${tag(i.label||(i.action==='持有'?'继续持有':i.action+'提醒'),risk||i.weak?'amber':'blue')}<small>${esc(i.reason)}</small>${wdDailyText(ui.tape,s,k)}</span>
+            <span>${tag(i.label||(i.action==='持有'?'继续持有':i.action+'提醒'),risk||i.weak?'amber':'blue')}<small>${esc(i.reason)}</small>${typeof wmRisk==='function'&&!wdTracking(ui.tape,s,k)?wmRisk(ui.tape,k):''}${wdDailyText(ui.tape,s,k)}</span>
             <span>${path(k,risk?'amber':'teal',13)}</span>${ic('next',14)}</button>`
         }).join('')}
       ${ui.summary&&held.length?'<div class="recap-caption">'+(ui.summary.partial?'可估值部分 · ':'')+'市值 '+ui.summary.value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})+' 元　浮动盈亏 <b class="'+(ui.summary.gain>0?'red':ui.summary.gain<0?'green':'')+'">'+num(ui.summary.gain)+' 元</b></div>':''}
@@ -236,6 +236,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
     ${!ui.rounds&&s.priority&&typeof wdShortHome==='function'?wdShortHome(ui,s):''}
     <section class="panel wm-card"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
       ${interactive?wmControls(ui,s):''}
+      ${interactive&&!mid&&typeof wmTrackLink==='function'?wmTrackLink(ui,s):''}
       ${wdMidweek(ui,s,latest)}
       <div class="flex wrap wm-actions">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
       ${mid?wmSection(ui,s,spark):`
@@ -256,7 +257,7 @@ function wdRecapHelp(){
     <h3 class="gap">四类观察</h3>
     <p class="mt">刚刚启动并列展示趋势突破与启动预警，预警本身不能开仓。优质趋势要求守住上行十周线。周期反转展示放量收复，行业周期仍需另行验证。</p>
     <p class="mt">回踩观察为试用筛选。在结构完好的质量前 10% 中，取周收回落、未触发正式趋势突破、距上行十周线不超过 3% 的标的。按距离由近到远展示，接近均线不代表支撑已经确认，不触发买入或追加。</p>
-    <h3 class="gap">周中异动</h3><p>仅在日线更新到位后展示。选取相对周收上涨且触发日线突破、推进、修复、放量新高、反弹，或越过周线前高、站回上周十周线的公司。按周中涨幅排列，可包含原榜以外的标的。</p>
+    <h3 class="gap">周中异动</h3><p>仅在日线更新到位后展示。选取相对周收上涨且触发日线突破、推进、修复、放量新高、反弹，或越过周线前高、站回上周十周线的公司。优先十只保留综合、修复与异动机会，持续走强时最多替换一只近期重复股。</p>
     <h3 class="gap">本周方向</h3>
     <p class="mt">依次查看近四周入围家数净增、当周入围家数、行业入围占比，每项取尚未展示的领先行业。至少五家有完整资料，缺乏可比数据不计算净增。同业走强不能证明资金流向。</p>`
 }

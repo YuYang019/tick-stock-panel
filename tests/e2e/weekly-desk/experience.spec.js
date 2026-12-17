@@ -144,3 +144,55 @@ test('异动全表翻页看图，切股后保留排序，查找和星标互不�
   expect(await order()).toEqual([first[1]])
   await capture('midweek-star')
 })
+
+test('持续走强与原十只共表，切榜和跨日核对保留首次记录', async ({desk,page})=>{
+  const {app,day,click,tab,capture}=desk
+  const raw=await (await page.request.get('/api/extensions/research.weekly-desk/discover?as_of='+day)).json()
+  const rows={},events=[]
+  const session=n=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10)
+  const monday=session(3),tuesday=session(4)
+  raw.rows.forEach((r,i)=>{
+    const symbol=r[raw.columns.indexOf('symbol')],base=r[raw.columns.indexOf('close')]
+    const close=base*(1+(i+1)/1000)
+    rows[symbol]={state:'连续走强',close,change:close/base-1,ratio5:1.8,ma:[base,base,base],recent:[base,close]}
+    events.push({symbol,type:'break',confirmed_on:monday})
+  })
+  const frame={day:monday,week:day,source:raw.swing.source_id,previous:[day],leaders:[],hot:[],stamp:'test'}
+  const tape={day:monday,events,tracking:{day:monday,days:[day,monday],rows},momentum:[frame]}
+  await page.route('**/research.weekly-desk/after-close',route=>route.fulfill({json:tape}))
+  await page.clock.setFixedTime(new Date(monday+'T18:00:00+08:00'))
+  await page.reload()
+  const items=app.locator('.wm-row[role=button]')
+  await expect(items).toHaveCount(10,{timeout:60000})
+  const first=(await items.first().getAttribute('data-a')).split(':')[1]
+  frame.leaders.push({symbol:first,close:rows[first].close,percentile:.89,gain:.25,spread:.19,market:.06,amount:5e8,changes:Array(5).fill(.045),medians:Array(5).fill(.01)})
+  await page.reload()
+  await expect(items).toHaveCount(10,{timeout:60000})
+  await expect(items.first()).toContainText('持续走强')
+  await click('wmOriginal')
+  await expect(items.first()).not.toContainText('持续走强')
+  await click('wmOriginal')
+  await items.first().click()
+  await expect(app.locator('[data-wm-evidence]:visible')).toContainText(monday)
+  await click('back')
+  await click('wmView:week')
+  await click('wmFollow')
+  await expect(app.locator('#sheet-content')).toContainText(monday)
+  await click('close')
+  await click('wmView:auto')
+  await page.clock.setFixedTime(new Date(tuesday+'T18:00:00+08:00'))
+  tape.day=tape.tracking.day=tuesday
+  tape.tracking.days.push(tuesday)
+  for(const row of Object.values(rows))row.recent.push(row.close)
+  tape.momentum.push({...frame,day:tuesday,previous:[day,monday],leaders:[],hot:[first]})
+  await page.reload()
+  await expect(app.locator('[data-a=wmFollow]')).toBeVisible({timeout:60000})
+  await click('wmFollow')
+  await expect(app.locator('#sheet-content')).toContainText('高位波动风险')
+  await expect(app.locator('#sheet-content')).toContainText(monday)
+  await capture('momentum-follow')
+  await click('close')
+  await tab(3)
+  await click('wmLog')
+  await expect(app.locator('#sheet-content')).toContainText('本机名单')
+})

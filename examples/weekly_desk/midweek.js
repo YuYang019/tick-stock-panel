@@ -21,11 +21,14 @@ function wmScore(ui,s,item){
   const kind=breakout?'突破':recovery?'收复':'日线'
   const steady=!!(level&&ui.tape.tracking.days.at(-2)>s.day&&d.recent.at(-2)>level&&d.close>level)
   const grade=x.scores.general,valid=grade.coverage>=80&&Number.isFinite(grade.total)&&Number.isFinite(d.ratio5)&&d.ratio5>0
+  return {...item,d,level,kind,steady,industry:r.l3_name||r.l2_name||r.l1_name||'未分类',
+    ...wmPoints(valid?grade.total:null,steady,5*d.ma.filter(m=>d.close>m).length,d.ratio5)}
+}
+function wmPoints(total,steady,position,ratio){
   const round=n=>Math.round(n*10)/10
-  const parts=[valid?round(grade.total*.45):null,steady?25:12,
-    5*d.ma.filter(m=>d.close>m).length,valid?round(Math.min(15,d.ratio5*10)):null]
-  return {...item,d,level,kind,steady,parts,industry:r.l3_name||r.l2_name||r.l1_name||'未分类',
-    score:valid?round(parts.reduce((a,b)=>a+b,0)):null}
+  const valid=Number.isFinite(total)&&Number.isFinite(ratio)&&ratio>0
+  const parts=[valid?round(total*.45):null,steady?25:12,position,valid?round(Math.min(15,ratio*10)):null]
+  return {parts,score:valid?round(parts.reduce((a,b)=>a+b,0)):null}
 }
 function wmSelect(rows,week,held,byScore=false){
   const sorted=[...rows].sort((a,b)=>(b.score??-1)-(a.score??-1)||a.k.localeCompare(b.k))
@@ -55,12 +58,17 @@ function wmBoard(ui,s){
   if(!wmFresh(ui,s))return wmSelect([],new Set(),new Set())
   const week=new Set(wdWeekPicks(ui,s).map(r=>r.symbol))
   const held=new Set([...(ui.heldKeys||[]),...(ui.recapHeld||ui.summary?.held||[]).map(x=>x.symbol)])
-  return wmSelect(wdMidSignals(ui,s).map(item=>wmScore(ui,s,item)),week,held,ui.midByScore)
+  const rows=wdMidSignals(ui,s).map(item=>wmScore(ui,s,item))
+  const board=wmSelect(rows,week,held)
+  if(typeof wmFuse==='function'&&!ui.original)wmFuse(ui,s,board,week,held)
+  if(ui.midByScore)return wmSelect(rows,week,held,true)
+  if(ui.midOriginal)return {...wmSelect(rows,week,held),original:board.original}
+  return board
 }
 function wmRows(ui,s,board){
   const needle=(ui.midSearch||'').trim().toLowerCase()
   const pool=ui.midScope==='pick'?board.picks:board.all
-  const rows=pool.filter(r=>(ui.midScope!=='star'||ui.watches.has(r.k))&&(!ui.midKind||r.kind===ui.midKind)&&
+  const rows=pool.filter(r=>(ui.midScope!=='star'||ui.watches.has(r.k))&&(!ui.midKind||(ui.midKind==='持续'?r.leader:r.kind===ui.midKind))&&
     (!needle||[r.k,r.industry,s.stocks[r.k].name].some(v=>v?.toLowerCase().includes(needle))))
   if(ui.midSort)rows.sort((a,b)=>{
     const x=a[ui.midSort],y=b[ui.midSort]
@@ -77,6 +85,9 @@ function wmControls(ui,s){
 function wmExplain(){
   return `<h2>周中先看哪十只？</h2>
   <p class="mt">沿用研究偏好，在周中上涨并触发日线异动、越过前高或收复十周线的公司中排序。已持仓与周线精选保留在全表，不重复占位。</p>
+  <h3 class="gap">持续走强 · 每天最多换一只</h3>
+  <p>五天前的 65 日涨幅处于市场前 20%，五天逐日上涨且跑赢市场中位数，累计至少涨 10% 并领先至少 10 个百分点，没有开盘涨停。按日均成交额取前二，先看高于 50 日线不足三成的，再优先昨日未在前二的。</p>
+  <p>先排原十只。满额只换近四个交易日已展示的股票，保留前两名、修复位和至少一个异动位。没有合适位置就保留原榜。高偏离不主动换入。原分与周线规则不变。</p>
   <h3 class="gap">按分数选十只 · 对照</h3><p>不预留名额，按异动分依次选择。同一细分行业最多两只。两种排序都保留周选、持仓和资料不足的排除规则。</p>
   <h3 class="gap">综合六只 · 修复两只 · 异动两只</h3>
   <p class="mt">先按分数选六只。从剩余收复十周线的公司补两只。再从量比至少 1.5 倍且站上三条日均线的公司按周中涨幅选两只。同一细分行业最多两只，缺额按分数补，仍不足就留空。</p>
@@ -89,12 +100,15 @@ function wmSection(ui,s,spark){
   if(!s.shortlist)return '<section data-short-home class="pad">'+wdShortPending(s)+'</section>'
   const board=wmBoard(ui,s)
   const link=(key,text)=>btn('wmScope:'+key,text,'',key===ui.midScope?'on':'')
-  const options=['','突破','收复','日线'].map(n=>'<option value="'+n+'" '+(ui.midKind===n?'selected':'')+'>'+(n||'全部类型')+'</option>').join('')
+  const options=['','突破','收复','日线','持续'].map(n=>'<option value="'+n+'" '+(ui.midKind===n?'selected':'')+'>'+(n||'全部类型')+'</option>').join('')
   return `<section data-short-home class="wm-board">
     <div class="row wrap wm-head"><div class="flex wrap"><div class="recap-tabs">${link('pick','优先 '+board.picks.length)+link('all','全部 '+board.all.length)+link('star','已星标')}</div>
-    <button class="link" data-a="wmCompare" aria-pressed="${!!ui.midByScore}">${ui.midByScore?'按分数选十只 · 恢复原榜':'对照分数前十'}</button>
+    ${typeof wmTrackLink==='function'?wmTrackLink(ui,s):''}
+    ${board.original?btn('wmOriginal',ui.midOriginal?'恢复动态十只':'对照原十只'+(board.add?' · 换 1 只':''),'','link'):''}
+    <button class="link" data-a="wmCompare"  aria-pressed="${!!ui.midByScore}">${ui.midByScore?'按分数选十只 · 恢复原榜':'对照分数前十'}</button>
     ${btn('wmHelp','怎么选的？','help','link')}</div>
     <div class="flex wrap"><select class="select" aria-label="异动类型" id="wm-kind">${options}</select><input class="select" type="search" id="wm-find" aria-label="搜索异动" placeholder="代码、名称或行业" maxlength="50"></div></div>
+    ${board.unsaved?'<p class="amber">本机名单未保存</p>':ui.tape?.momentum_ready===false?'<small class="wm-head">连续行情或限价资料待更新，沿用原十只</small>':''}
     <div id="wm-results">${wmTable(ui,s,board,spark)}</div></section>`
 }
 function wmTable(ui,s,board,spark){
@@ -105,17 +119,17 @@ function wmTable(ui,s,board,spark){
   const list=rows.slice(start,start+10).map((item,i)=>{
     const {k,d,level,kind,rank,score,reason,slot,change,steady}=item
     const r=s.stocks[k],x=s.insights.rows[k],path=d.recent20||d.recent
-    const warning=x.position?.gap>=.3?'上周追高风险高':change>.15?'短期涨幅较大':x.counter?.[0]|| (d.ratio5<1?'量能偏弱':'留意能否守住')
+    const warning=ui.tape?.momentum?.at(-1)?.hot?.includes(k)?'高于50日线至少30%':x.position?.gap>=.3?'上周追高风险高':change>.15?'短期涨幅较大':x.counter?.[0]|| (d.ratio5<1?'量能偏弱':'留意能否守住')
     const origin=item.held?'持仓':item.weekly?'周榜':slot||kind
     const trigger=kind==='突破'?'越过前高':kind==='收复'?'站回十周线':reason
-    return `<article tabindex="0" role="button" class="wm-row ${ui.lastRead===k?'wp-read':''}" data-a="midStock:${k}">
+    return `<article tabindex="0" role="button" class="wm-row ${item===board.add?'wm-promoted':''} ${ui.lastRead===k?'wp-read':''}" data-a="midStock:${k}">
      <span class="quiet">${i+1+start}</span>
      <span class="clip"><b>${esc(r.name)}</b><small class="clip">${k.slice(0,6)} · ${esc(item.industry)}</small></span>
      <span>${spark(path,path.at(-1)>=path[0]?'var(--red)':'var(--green)',115,35)}</span>
-     <span class="end"><b class="blue">${num(score,1)}</b><small>${rank?'全池 #'+rank:'资料不足'}</small></span>
+     <span class="end"><b class="blue">${num(score,1)}</b><small>${rank?'全池 #'+rank:item.leader&&score!=null?'持续入池':'资料不足'}</small></span>
      <span class="end"><b>${num(d.close)}</b><small>${ret(d.change,2)}</small></span>
      <span class="end"><b>${ret(change,2)}</b><small>量比 ${num(d.ratio5)}×</small></span>
-     <span>${tag(origin,slot==='异动'?'amber':slot==='修复'?'violet':'blue')} ${esc(trigger)}<small>${steady?'连续两日守住 · ':''}${esc(d.state)}</small></span>
+     <span>${item.leader?tag('持续走强','blue')+' 五日 '+ret(item.leader.gain,2)+'<small>领先市场 '+num(item.leader.spread*100,2)+' 个百分点</small>':tag(origin,slot==='异动'?'amber':slot==='修复'?'violet':'blue')+' '+esc(trigger)+'<small>'+(steady?'连续两日守住 · ':'')+esc(d.state)+'</small>'}</span>
      <span>${esc(x.weekly.stage)}<small>相对强度 ${num(r.rps,1)}</small></span>
      <span>${level?(kind==='突破'?'前高 ':'十周线 ')+num(level):'看量价'}<small>${esc(warning)}</small></span>
      ${btn('watch:'+k,'','star',ui.watches.has(k)?'star on':'star','星标'+esc(r.name))}</article>`

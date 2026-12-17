@@ -358,6 +358,16 @@ function mountDesk(el,ctx){
     ui.accountBlock=account?.blocked||(account?.held.length>=ui.rules.slots?'持仓名额已满':'')
     ui.tape=currentWeek()&&tape
     ui.canFollow=!!currentWeek()
+    if(viewer&&typeof wmFuse==='function'){
+      if(ui.midTape!==ui.tape){ui.midHistory=ui.midRecords=ui.midActive=null;ui.midTape=ui.tape}
+      if(data)data.sessionStrength=null
+      if(data&&ui.canFollow&&ui.tape?.momentum?.length){
+        const frames=wmFrames(ui,data)
+        if(frames.length)data.sessionStrength=wmPublicFacts(frames)
+        if(data.shortlist&&wmFresh(ui,data))wmBoard(ui,data)
+        else wmFuse(ui,data,null)
+      }
+    }
     ui.observed=ui.canFollow?longTerm.members:new Set()
     syncFollow()
     if(workbench&&data){
@@ -380,7 +390,7 @@ function mountDesk(el,ctx){
       let dest=body
       if(data?.insights){
         const overview=workbench&&!ui.historyList&&!ui.ledger&&!ui.validation&&!ui.trendSymbol&&!ui.dynamic
-        body.innerHTML='<div class="row wrap mb"><div class="flex wrap">'+(workbench?btn('reviewHome','决策复核','list',overview?'btn primary':'btn')+btn('lifeLookup','查筛选依据','search','btn'):'')+btn('wpLedger:0','往期名单','history',overview||ui.ledger||ui.validation?'btn':'btn primary')+btn('wpValidation','策略验证','trend',ui.validation?'btn primary':'btn')+btn('wpLedger:1','交易归因','wallet',ui.ledger?'btn primary':'btn')+'</div>'+btn('wpReplay','主升回放','trend','link')+'</div><section id="wp-history" class="'+(ui.ledger?'panel pad':'')+'"></section>'
+        body.innerHTML='<div class="row wrap mb"><div class="flex wrap">'+(workbench?btn('reviewHome','决策复核','list',overview?'btn primary':'btn')+(ui.canFollow&&typeof wmLog==='function'?btn('wmLog','周中名单','history','btn'):'')+btn('lifeLookup','查筛选依据','search','btn'):'')+btn('wpLedger:0','往期名单','history',overview||ui.ledger||ui.validation?'btn':'btn primary')+btn('wpValidation','策略验证','trend',ui.validation?'btn primary':'btn')+btn('wpLedger:1','交易归因','wallet',ui.ledger?'btn primary':'btn')+'</div>'+btn('wpReplay','主升回放','trend','link')+'</div><section id="wp-history" class="'+(ui.ledger?'panel pad':'')+'"></section>'
         dest=$('#wp-history')
         if(overview){
           if(ui.library)dest.innerHTML=drReview(ui.library,data,ui.canFollow?ui.fills:[])
@@ -665,13 +675,20 @@ function mountDesk(el,ctx){
       return
     }
     if(viewer&&data&&a.startsWith('wm')){
+      if(a==='wmFollow')return drawer('近期跟踪',wmFollow(ui,data))
+      if(a==='wmLog')return drawer('周中名单',wmLog(ui,data))
+      if(a==='wmOpen'&&data.stocks[v]){close();return openStock(v)}
       if(a==='wmHelp')return drawer('周中异动',wmExplain())
       if(a==='wmView'){
         ui.obsPref=v
         ui.original=false
         ui.recap='ten'
         try{win.localStorage.setItem(wmPref,v)}catch{toast('切换已生效，本次未能记住偏好')}
+      }else if(a==='wmOriginal'){
+        ui.midOriginal=!ui.midOriginal;ui.midByScore=false
+        ui.midScope='pick';ui.midSort=ui.midKind=ui.midSearch=''
       }else if(a==='wmCompare'){
+        ui.midOriginal=false
         ui.midByScore=!ui.midByScore
         ui.midScope='pick';ui.midSort=ui.midKind=ui.midSearch=''
       }else if(a==='wmScope'){

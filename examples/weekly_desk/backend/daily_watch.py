@@ -5,6 +5,7 @@ from threading import Lock
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import hashlib
+import logging
 import json
 import os
 import re
@@ -12,7 +13,7 @@ import re
 import numpy as np
 import polars as pl
 
-from . import changes, evidence, extension, market, scores
+from . import changes, evidence, extension, market, scores, momentum
 
 _lock = Lock()
 scheduled = False
@@ -21,6 +22,11 @@ _ZONE = timezone(timedelta(hours=8))
 
 def _folder(root):
     return Path(root) / "research/weekly-daily"
+
+
+def latest_day():
+    now = datetime.now(_ZONE)
+    return now.date() - timedelta(days=int(now.hour < 16))
 
 
 def _state(root):
@@ -150,6 +156,9 @@ def status(root):
             state["error"] = "上期文件不可用，请重新计算"
     return dict(
         **state,
+        momentum=momentum.recent(root, day)
+        if state.get("momentum_ready") and not state.get("error")
+        else [],
         scheduled=scheduled,
         busy=_lock.locked(),
         events=tape,
@@ -241,7 +250,7 @@ def _tick(root, now, old):
     return meta
 
 
-def run(root, now=None):
+def run(root, now=None, *, manual=False):
     if not _lock.acquire(blocking=False):
         return
     try:
@@ -255,6 +264,18 @@ def run(root, now=None):
                 old, error="盘后更新失败，请核对日线、指数、P0 和存储空间", stale=True
             )
             new["checked_at"] = now.isoformat(timespec="seconds")
+        if not new.get("error") and not new.get("stale"):
+            try:
+                if old.get("revision") != new["revision"]:
+                    # Keep the original after-close tape available during a cold replay.
+                    _publish(root, dict(new, momentum_ready=False))
+                momentum.update(root, new["day"], new["revision"], manual=manual)
+                new["momentum_ready"] = True
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "持续走强档案未更新，沿用原周中名单", exc_info=True
+                )
+                new["momentum_ready"] = False
         _publish(root, new)
     finally:
         _lock.release()

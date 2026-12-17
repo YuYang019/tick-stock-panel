@@ -8,6 +8,9 @@ const vwCss=`
 .wm-head{padding:10px 16px;gap:10px}
 .wm-head .select,.wm-head .btn{font-size:12px}
 .wm-row{display:grid;grid-template-columns:23px minmax(118px,1.1fr) 1fr .83fr .8fr .9fr 1.64fr 1.16fr 1.28fr 27px;align-items:center;gap:10px;min-height:64px;padding:7px 16px;border-top:var(--sep);font-size:13px}
+.wm-row.wm-promoted{background:var(--tint);box-shadow:inset 3px 0 var(--blue)}
+.wm-board .recap-tabs{flex-wrap:wrap}
+.wm-head [data-a="wmFollow"]{font-weight:600}
 .wm-row[role=button]{cursor:pointer}
 .wm-row[role=button]:hover{background:var(--lift)}
 .wm-row>*{min-width:0}

@@ -125,7 +125,7 @@ function wdPortfolioDetail(summary,k,tape,s){
   const counter=(v?.counter||events.filter(t=>['dowrisk','weak5','cSell','blade','high','lowerhigh'].includes(t))).map(t=>s.insights?.labels?.[t]).filter(Boolean)
   const status=daily?'<b>'+esc(daily.day)+' · '+esc(daily.stale?'上次日收 · 待更新':daily.state)+'</b><p>'+num(daily.close)+' 元　两日 '+ret(daily.two,2)+'。5 / 10 / 20 日线 '+daily.ma.map(a=>num(a)).join(' / ')+'。量为前一日 '+num(daily.ratio)+' 倍、前五日均量 '+num(daily.ratio5)+' 倍。'+
     (valid&&daily.close<line?'仍低于上周参考线。':broken?'已回到上周参考线之上，等待周收确认。':'')+'</p>':'<b>盘后跟踪</b><p>'+esc(v?.issue||'暂无可比日线，等待更新')+' · 最近价格 '+esc(tape?.tracking?.day||'—')+'</p>'
-  return `<div data-portfolio-detail>
+  return `<div data-portfolio-detail>${typeof wmRisk==='function'?wmRisk(tape,k):''}
     <div class="wh-focus ${broken||protect||early||!valid?'warn':''}"><b>${title}</b><p>${note}${pause}</p></div>
     <div class="wh-fact"><b>${esc(s.day)} · 已完成周 · ${label}</b><p>周收 ${num(q.close)} 元，${valid?(broken?'低于':'守住'):'待核对'} ${num(line)} 元，周量比 ${num(q.vol)} 倍。${q.m5&&q.close?'五周线 '+num(q.m5)+' 元。':''}</p></div>
     ${typeof lifeMA==='function'?'<div class="wh-fact" data-ma20>'+lifeMA(v||x,q.close)+'<p>'+lifePressure(summary,k)+'</p></div>':''}

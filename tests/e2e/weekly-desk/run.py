@@ -131,6 +131,7 @@ def main():
             del os.environ[key]
         os.environ.update(
             DATA_DIR=str(root),
+            TMPDIR=str(root),
             TICKFLOW_ENV_FILE=str(root / ".env"),
             STATIC_DIR=str(REPO / "frontend/dist"),
             BACKTEST_MATRIX_CACHE_PREWARM="false",

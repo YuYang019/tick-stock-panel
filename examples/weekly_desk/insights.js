@@ -138,7 +138,7 @@ function wdDailyText(tape,s,k,full=false){
   if(!q)return tape?.tracking&&(tape.tracking.stale||tape.tracking.day>s.day)?
     '<small class="amber">日线待更新或价格不匹配 · 周收 '+esc(s.day)+'</small>':''
   const rising=q.close>Math.max(...q.ma),color=q.stale?'quiet':rising?'teal':'amber'
-  const line='<b class="'+color+'">'+esc(q.day.slice(5))+' '+(q.stale?'上次记录 · 待更新':esc(q.state))+'　'+num(q.close)+'　'+weeklyUI.ret(q.change,2)+'</b>'
+  const line=(typeof wmRisk==='function'?wmRisk(tape,k):'')+'<b class="'+color+'">'+esc(q.day.slice(5))+' '+(q.stale?'上次记录 · 待更新':esc(q.state))+'　'+num(q.close)+'　'+weeklyUI.ret(q.change,2)+'</b>'
   if(!full)return '<small class="wp-daily">'+line+'</small>'
   const r=s.stocks[k]
   return '<div class="wp-daily hint mt">'+line+'<div class="sm mt6">两日 '+pct(q.two,2)+'，'+

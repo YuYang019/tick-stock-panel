@@ -18,7 +18,7 @@ function vwScore(item){
   const {num}=weeklyUI
   if(item.score===null)return '<p class="pad quiet">资料不全，未计异动分。</p>'
   return `<section class="vw-grade">
-    <div class="row"><h3>异动分 · 全池 #${item.rank}</h3><b class="blue">${num(item.score,1)} / 100</b></div>
+    <div class="row"><h3>异动分 · ${item.rank?'全池 #'+item.rank:'持续入池'}</h3><b class="blue">${num(item.score,1)} / 100</b></div>
     ${['周线基础','站稳观察位','日线强度','量能确认'].map((label,i)=>{
       const max=[45,25,15,15][i]
       return `<div class="vw-factor"><span>${label}</span><i><i style="width:${item.parts[i]*100/max}%"></i></i><small>${num(item.parts[i],1)} / ${max}</small></div>`
@@ -53,11 +53,11 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
   if(alert)basics.push([s.settings.alert_weeks+' 周涨幅',ret(r.alert_return)],[s.settings.alert_weeks+' 周 RPS',num(r.alert_rps,1)])
   const context='<div class="vw-basics">'+basics.map(([n,v])=>'<span>'+n+'　<b>'+v+'</b></span>').join('')+'</div>'
   const panes=[
-    ['诊断',vwScore(item)+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div><div data-rank-for="${k}">${wdRankStory(s,k)}</div>`+wdDiagnosis(ui,s,k)+'<div data-dx-note></div>'+wdWaveDetail(ui,s,k)+
+    ['诊断',(typeof wmProof==='function'?wmProof(ui,s,k):'')+vwScore(item)+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div><div data-rank-for="${k}">${wdRankStory(s,k)}</div>`+wdDiagnosis(ui,s,k)+'<div data-dx-note></div>'+wdWaveDetail(ui,s,k)+
       '<details class="vw-more"><summary>本周证据 · 名单与风险</summary>'+notes+evidence+'</details>'],
     ['趋势质量','<div data-vw-rs></div>'+context+wdQualityDetail(s.quality?.rows[k],r)+
       '<details class="vw-more"><summary>评分、月线与量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>'],
-    ['节点','<section data-life class="life-box"></section>'+btn('past:'+k,'查往期趋势','history','link pad')+
+    ['节点',(typeof wmProof==='function'?wmProof(ui,s,k):'')+'<section data-life class="life-box"></section>'+btn('past:'+k,'查往期趋势','history','link pad')+
       '<div class="pad">'+(ui.watches.has(k)?link('v:2','查看买卖与仓位建议'):'加入星标后，在我的投资查看仓位建议。')+'</div>'],
     ['投资逻辑',drCard(ui,s,k,true)+concepts]
   ]

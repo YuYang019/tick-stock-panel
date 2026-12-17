@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.20.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.21.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.21.0 持续走强与周中动态十只
+
+导入 `weekly-desk-v5.21.0.zip`，重启后核对日线、P0 和验证输入，首次补齐前可看原版名单。后端 momentum.py 归档公开量价与选位输入，momentum.js 复用原排序并应用研究偏好。对照与复盘使用独立的本机记录。见[配置和研究说明](../../docs/research/weekly-midweek-521.md)。
 
 ## 5.20.0 股性转强与三周观察
 

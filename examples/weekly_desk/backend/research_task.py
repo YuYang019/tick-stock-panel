@@ -191,6 +191,11 @@ def subject(v, k, study, plan, ranked):
         restrictions=risks,
         heavy_upper=bool(candle.get("heavy") and candle.get("long_upper")),
     )
+    from . import momentum
+
+    signal = momentum.public(getattr(v, "root", None), k, v.day)
+    if signal:
+        facts["sustained_strength"] = signal
     return facts
 
 
@@ -313,6 +318,13 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
         ],
         definitions="industry_breadth 为用于评分的行业广度，少于五家时按 breadth_fill 的比例补入上级行业其余股票或中性值。quality_path 含去掉最强三周后的涨幅、连续守线周数、最大周收回撤与拟合周涨幅。relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
     )
+    if any(item.get("sustained_strength") for item in members):
+        content["definitions"] += (
+            " sustained_strength 为周收前最近一次连续五日走强且日均成交额居筛选前二的公开记录，日期见 day，涨幅与分位为小数，不代表交易许可。"
+        )
+        content["questions"].append(
+            "逐日跑赢市场的原因有哪些？核实订单、业务环节及同行变化，检验市场风格和高位波动等反证。"
+        )
     if any(item.get("shift") for item in members):
         content["definitions"] += (
             " shift 为周收突破此前26周高点、强度跃升且近四周放量上涨的观察。platform 是旧高，floor 是旧高和突破周收九成中的较高值。三周内以周收验证，volume_after 为后续各周日均量均值相对突破周的倍数。"

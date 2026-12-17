@@ -188,6 +188,7 @@ function drPrompt(task){
     ...(x.companions?.peers?.length?['跨行业同伴（此前13周扣除行业中位数后的相关系数） '+x.companions.peers.map(p=>(p.name||p.symbol)+' '+p.symbol+' '+(p.industry||'')+' '+num(p.correlation,2)).join('、')+'。联动原因待查。']:[]),
     ...(x.breadth_fill?['行业样本不足五家，计分广度 '+pct(x.industry_breadth,1,false)+'，其中 '+pct(x.breadth_fill.weight,0,false)+' 参考'+({l2:'二级行业其他股票',l1:'一级行业其他股票',neutral:'中性基准'}[x.breadth_source]||'补充数据')+'。']:[]),
     ...(x.quality_path?.residual!=null?['半年去掉最强三周后涨跌 '+pct(x.quality_path.residual,2)+'，最大周收回撤 '+pct(x.quality_path.drawdown,2)+'。']:[]),
+    ...(x.sustained_strength?['连续走强 '+x.sustained_strength.day+' · 近五日 '+pct(x.sustained_strength.gain,2)+'，同期市场中位数 '+pct(x.sustained_strength.market,2)+'，当时距 50 日线 '+pct(x.sustained_strength.gap,2)+'。核实业务兑现与市场共振两种解释。']:[]),
     ...(x.shift?[esc(x.shift.signal)+' 周收突破前半年高点 '+num(x.shift.platform)+'，此前四周上涨 '+pct(x.shift.gain4)+'，强度 '+num(x.shift.rps_before,1)+' → '+num(x.shift.rps,1)+'，最高周量比 '+num(x.shift.volume_peak)+' 倍。'+wdShiftLabel(x.shift)+'。核实预期、订单或产业链地位是否变化，寻找反证。']:[]),
     nrLine(x.relative_windows),
     '同业站上十周线 '+x.industry_above+' / '+x.industry_total+'。首次趋势信号 '+(x.first_trend||'未核实')+'。'

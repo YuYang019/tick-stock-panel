@@ -172,7 +172,7 @@ function wdShortView(ui,s,mini){
     const fresh=r.reason==='alert',fill=r.reason==='fill'
     const via=['trend','quality','near','cycle','leaders','alert'].find(key=>r.ranks[key])
     const w=ui.rounds?wdWaveContext(ui,s,k):{}
-    const mark=(ui.rounds&&ui.waveFilter==='changes'?lifeChanges(s,k)[0]:'')||w.old?.state||w.label||(w.reported?'市场再突破':w.pub?'首波跟踪':'')
+    const mark=(ui.canFollow&&ui.midActive?.has(k)?'持续跟踪':'')||(ui.rounds&&ui.waveFilter==='changes'?lifeChanges(s,k)[0]:'')||w.old?.state||w.label||(w.reported?'市场再突破':w.pub?'首波跟踪':'')
     const why=fresh?wdPickTag('alert','独立启动'):fill?tag('综合递补','blue'):via?wdPickTag(via,wdLabels[via]):tag(esc(r.stage),'blue')
     const prev=!r.rank?'未进原榜':!v.previous_day?'上周未归档':!r.previous?'上周无综合名次':
       '上周 #'+r.previous+(r.previous>100&&r.rank<=100?' · 新进前百':r.previous===r.rank?' · 持平':(r.previous>r.rank?' · 升':' · 降')+Math.abs(r.previous-r.rank))
