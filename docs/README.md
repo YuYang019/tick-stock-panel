@@ -4,6 +4,8 @@
 
 [Stock 新会话与技能自检](./product/agent-workflow.md) · [产品设计原则](./product/principles.md) · [领域词表](./product/glossary.md) · [决策记录](./product/decision-records/README.md)
 
+[Stock 演进计划 · 从个股转强到产业主线](./product/stock-roadmap.md)
+
 ## 使用工作台
 
 | 要完成的任务 | 文档 |
