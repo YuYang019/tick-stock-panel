@@ -81,7 +81,15 @@ cp .env.example .env       # 按需填 TICKFLOW_API_KEY(留空 = None 模式)
 `dev.sh` 检查依赖、释放所用端口并启动前后端，Ctrl-C 一并关闭。有其他开发实例时，可显式使用另一组端口。默认地址如下。
 
 - 后端 → <http://localhost:3018> · 前端 → <http://localhost:3011>
-- 源码启动会从 `examples/weekly_desk` 首次安装周线观察台，入口 `/weekly-desk`。已有安装不会被升级、启用或覆盖；卸载后重启不会重装。要跳过首次安装，请在 `.env` 设置 `AUTO_INSTALL_WEEKLY_DESK=false`。历史研究数据仍需[单独恢复 P0](research/market-p0.md)。
+- 源码启动会从 `examples/weekly_desk` 首次安装周线观察台，入口 `/weekly-desk`。已有安装不会被升级、启用或覆盖；卸载后重启不会重装。要跳过首次安装，请在 `.env` 设置 `AUTO_INSTALL_WEEKLY_DESK=false`。可从「设置 → 云端同步」恢复 P0，也可以[离线恢复](research/market-p0.md)。
+
+### 多设备换机
+
+每台设备各用独立数据目录，首次在「设置 → 云端同步」填写 OSS 桶和地域、测试连接并保存。Windows 使用系统凭据库，服务器可注入 `ALI_OSS_AK` 和 `ALI_OSS_SK`。不要复制 `.cloud-sync` 到其他设备。读写需分别授权 `market-data/v2/`、`market-data/catalog/`、`sync-system/` 和可选的 `private-ledger/`；恢复 P0 还需读取 `market-data/p0/` 和引用的 `market-data/v1/` 对象。桶须支持禁止覆盖。同步时面板需保持运行。
+
+后台每分钟检查发布版本与同步任务，失败按 5、15、30、60 分钟重试。行情基于上次版本逐文件比较，同一分区两端独立修改则中止，保留本机副本。`market-data/catalog/market/` 记录各版本的分类文件容量；这里是还原后的字节数，并非 OSS 账单。P0 独立恢复，不替代 Tushare 采集。每周按不可覆盖的维护记录协调清理，仅处理过期的非最新设备心跳及有取消凭据的临时分块；不会删除行情历史、研究清单、账本或策略包。
+
+个人同步单独开启。未加密原件与快照仅供本人私有实例使用；只自动导入可确定的成交，待核对原件可在云端同步页下载并交给实盘复盘预览。自选及部分偏好逐项合并，周线记录按浏览器存储键同步。策略、信号、因子源码备份需单独勾选，下载后通过「导入与备份」预览确认，切勿在策略源码内放置凭据。不同设备不会用数据库文件互相覆盖。
 - 自定义端口:`BACKEND_PORT=8000 FRONTEND_PORT=5173 ./dev.sh`
 
 ### Python 版本和已有环境
