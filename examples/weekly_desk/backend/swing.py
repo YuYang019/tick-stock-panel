@@ -486,8 +486,8 @@ def _build(root, cut, paths, context, snapshot, *, include_context=False):
     weeks, objects, stamp = context
     base = snapshot["swing"]
     failed = dict(
-        **base,
-        reason="历史股票池或市值不完整，精选暂停。请查看全市场榜单。",
+        base,
+        reason=base.get("reason") or "历史股票池或市值不完整，精选暂停。请查看全市场榜单。",
         candidates=[],
         picks=[],
         focus_picks=[],

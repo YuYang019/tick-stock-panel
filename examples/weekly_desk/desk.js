@@ -427,7 +427,9 @@ function mountDesk(el,ctx){
         }})
     }else if(!data){
       const market=snapshot?.swing?.market
-      const hint=weekError?esc(weekError)+' '+btn('refresh','重试','','link'):'正在核对'+(snapshot?'全部候选与历史名次':'本周行情')+'…'
+      const prior=snapshot?.swing?.available_week
+      const jump=prior&&swingValidDay(prior)&&prior<asOf?btn('coveredWeek','查看 '+prior+' 周榜','','link'):''
+      const hint=weekError?esc(weekError)+' '+jump+' '+btn('refresh','重试','','link'):'正在核对'+(snapshot?'全部候选与历史名次':'本周行情')+'…'
       body.innerHTML=(market?swingMarket(market):'')+`<div class="hint gap" role="status">${hint}</div>`
       if(snapshot&&ui.view<2)basicList()
     }else if(ui.view===2){
@@ -771,6 +773,7 @@ function mountDesk(el,ctx){
     if(data&&typeof wdShortAction==='function'&&wdShortAction(a,v,{ui,s:data,go,render,box,body,changeLong,currentWeek,toast,remember,reset}))return
     else if(a==='prev'||a==='next')return load(reviewFriday(asOf,a==='prev'?-1:1))
     else if(a==='latest')return load(latest())
+    else if(a==='coveredWeek'&&snapshot?.swing?.available_week)return load(snapshot.swing.available_week)
     else if(a==='retry'&&data?.planReady&&ui.reportError)return fetchReport(generation)
     else if(a==='retry'||a==='refresh')return load(asOf)
     else if(a==='close'){const dirty=!!$('#drawer [data-add]')||researchDirty;researchDirty=false;close();if(dirty)render(box.scrollTop);return}

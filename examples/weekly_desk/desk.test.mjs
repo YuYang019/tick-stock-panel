@@ -77,6 +77,24 @@ function fixture(t){
   return {window,api,mount}
 }
 
+test('an older research cutoff offers explicit replay and keeps the current index',async t=>{
+  const {api,mount}=fixture(t)
+  const request=api.extensionRequest
+  api.extensionRequest=async(id,path)=>{
+    const result=await request(id,path)
+    if(path==='discover?as_of='+end) result.swing={...result.swing,ready:false,reason:'市值缺失',available_week:dateAt(-1),market:{day:end,state:'up',close:4567.89,return4:.02,volume_ratio:1.1}}
+    return result
+  }
+  const {root,click}=mount()
+  await tick()
+  assert.match(root.textContent,/市值缺失/)
+  assert.match(root.textContent,/4567\.89/)
+  assert.ok(!api.calls.some(k=>k.startsWith('swing?')))
+  click('[data-a="coveredWeek"]')
+  await tick()
+  assert.ok(api.calls.some(k=>k.startsWith('swing?as_of='+dateAt(-1))))
+})
+
 test('one navigation entry, one workspace and no changes to side panel',()=>{
   assert.deepEqual(pack.routes.map(r=>r.path),['/weekly-desk','/weekly-desk-classic'])
   const redirects=[]

@@ -21,6 +21,10 @@ PY=backend/.venv/bin/python
 node --test examples/weekly_desk/*.test.mjs
 ```
 
+## 5.21.1 Windows 指数读取与研究数据日期
+
+已有实例导入 `weekly-desk-v5.21.1.zip` 并重启。修复 Windows 下中证全指路径匹配。研究归档落后时，当前周保留指数和基础形态，可切换至归档覆盖的历史周查看精选。
+
 ## 5.21.0 持续走强与周中动态十只
 
 导入 `weekly-desk-v5.21.0.zip`，重启后核对日线、P0 和验证输入，首次补齐前可看原版名单。后端 momentum.py 归档公开量价与选位输入，momentum.js 复用原排序并应用研究偏好。对照与复盘使用独立的本机记录。见[配置和研究说明](../../docs/research/weekly-midweek-521.md)。

@@ -82,7 +82,10 @@ class CloudSync:
     def config(self):
         if self.dir.resolve() != self.dir:
             raise ValueError("云同步目录异常")
-        return read(self.dir / "config.json", {})
+        config = read(self.dir / "config.json", {})
+        if config:
+            config.setdefault("resources", True)
+        return config
 
     def status(self):
         cfg = self.config()

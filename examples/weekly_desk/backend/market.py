@@ -17,7 +17,8 @@ def index_paths(root, weeks):
 
 def _daily(root, weeks):
     files = index_paths(root, weeks)
-    expected = dict(zip(map(str, files), (d for week in weeks for d, _ in week)))
+    # Polars returns forward slashes even when Windows supplied backslashes.
+    expected = dict(zip(files, (d for week in weeks[-24:] for d, _ in week), strict=True))
     rows = (
         pl.scan_parquet(
             files, include_file_paths="_source", glob=False, hive_partitioning=False
@@ -29,7 +30,7 @@ def _daily(root, weeks):
     # Both aliases can occur in a partition. Match the replay's CSI-first choice.
     by_day = {}
     for source, day, symbol, close, amount in rows.iter_rows():
-        if day != expected[source]:
+        if day != expected[Path(source)]:
             continue
         aliases = by_day.setdefault(day, {})
         if symbol in aliases:

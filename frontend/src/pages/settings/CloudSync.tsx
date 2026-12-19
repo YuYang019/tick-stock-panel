@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Cloud, Save as CloudCheck, Database, History, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
 import { api, type CloudConfig, type CloudStatus } from '@/lib/api'
 
-const blank: CloudConfig = { bucket:'', region:'cn-shenzhen', enabled:true, personal:false, research:true }
+const blank: CloudConfig = { bucket:'', region:'cn-shenzhen', enabled:true, personal:false, research:true, resources:true }
 const date = (n?:number) => n ? new Date(n*1000).toLocaleString('zh-CN',{hour12:false}) : '暂无记录'
 const input = 'w-full min-w-0 rounded-input border border-border bg-surface px-3 py-2 text-foreground'
 const button = 'inline-flex items-center justify-center gap-2 rounded-input border border-border px-3 py-2 text-sm hover:bg-muted/10 disabled:opacity-50'

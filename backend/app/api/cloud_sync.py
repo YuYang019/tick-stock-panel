@@ -16,7 +16,7 @@ class Connection(BaseModel):
     region: str = Field(pattern=r'^[a-z]{2}-[a-z0-9-]{2,32}$')
     enabled: bool = True
     personal: bool = False
-    resources: bool = False
+    resources: bool = True
     research: bool = True
     ak: SecretStr = SecretStr('')
     sk: SecretStr = SecretStr('')

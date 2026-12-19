@@ -901,6 +901,21 @@ def snapshot(data, as_of=None):
             days=[w[-1][0].isoformat() for w in weeks] if enabled else None,
         )
         result["swing"] = swing.context(data, cut, weeks, paths, result)
+        if not paths:
+            end = json.loads(manifest.read_bytes())["end"] if manifest_stamp else None
+            if end and end < day:
+                covered = date.fromisoformat(end)
+                result["swing"]["reason"] = (
+                    f"行情已到 {last}，历史股票池和市值仅更新至 {covered}。本周精选暂停。"
+                )
+                for week in reversed(weeks[:-1]):
+                    prior = week[-1][0]
+                    friday = prior + timedelta(days=4 - prior.weekday())
+                    if friday <= covered and archive_paths(data, prior.strftime("%Y%m%d")):
+                        result["swing"]["available_week"] = friday.isoformat()
+                        break
+            else:
+                result["swing"]["reason"] = f"{last} 缺少历史股票池或行业成分，请同步周线研究数据。"
         if paths:
             result["quality_v1"] = quality.project(weeks, pools, axis, arrays)
         result["concepts"] = concept_snapshot(data, day) if paths else None
