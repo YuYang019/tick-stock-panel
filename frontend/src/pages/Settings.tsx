@@ -18,7 +18,9 @@ const SettingsTimeoutPanel = lazy(() => import('./settings/Timeout').then(m => (
 const SettingsSystemPanel = lazy(() => import('./settings/System').then(m => ({ default: m.SettingsSystemPanel })))
 const SettingsAboutPanel = lazy(() => import('./settings/About').then(m => ({ default: m.SettingsAboutPanel })))
 const SettingsDataSourcesPanel = lazy(() => import('./settings/DataSources').then(m => ({ default: m.SettingsDataSourcesPanel })))
+import { Cloud } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
+const CloudSync = lazy(() => import('./settings/CloudSync'))
 import { cn } from '@/lib/cn'
 import { setUiPref } from '@/lib/uiPrefs'
 
@@ -34,6 +36,7 @@ type TabDef = {
 
 const TABS: readonly TabDef[] = [
   { key: 'data-sources', label: '数据源',     icon: Database,  panel: SettingsDataSourcesPanel },
+  { key: 'cloud-sync', label: '云端同步', icon: Cloud, panel: CloudSync },
   { key: 'ai',         label: 'AI 设置',    icon: Sparkles,  panel: SettingsAIPanel },
   { key: 'monitoring', label: '实时监控',   icon: Radio,      panel: SettingsMonitoringPanel },
   { key: 'pages',      label: '页面管理',   icon: LayoutGrid, panel: SettingsPageAdminPanel },

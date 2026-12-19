@@ -10,6 +10,7 @@ from app.api import (
     analysis,
     backtest,
     chart_indicators,
+    cloud_sync,
     config_backup,
     core_data,
     data,
@@ -59,6 +60,7 @@ CORE_ROUTERS = (
     core_router,
     core_data.router,
     auth_api.router,
+    cloud_sync.router,
     # 行情、图表与自选
     kline.router,
     chart_indicators.router,

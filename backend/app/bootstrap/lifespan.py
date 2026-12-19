@@ -190,6 +190,11 @@ def _bootstrap_providers_and_extensions(
     # 发布完整冻结快照后再启动行情与监控线程，避免首批事件使用未完成的注册表。
     from app.extensions.packages import start_managed_extensions
 
+    if settings.auto_install_weekly_desk:
+        from app.bootstrap.weekly_desk import seed_weekly_desk
+
+        seed_weekly_desk(store.data_dir)
+
     start_managed_extensions(
         app,
         current_extension_context(data_dir=store.data_dir, repository=repo),
@@ -244,6 +249,12 @@ async def _bootstrap_market_and_schedulers(
     except Exception as e:  # noqa: BLE001
         log.warning("scheduler not started: %s", e)
         app.state.scheduler = None
+
+    from app.services.cloud_sync import CloudSync
+
+    app.state.cloud_sync = CloudSync(repo)
+    if app.state.scheduler:
+        app.state.cloud_sync.schedule(app.state.scheduler)
 
     from app.extensions.packages import schedule_managed_extensions
 

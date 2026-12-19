@@ -98,6 +98,7 @@ RUN if [ "$USE_CN_MIRROR" = "1" ]; then \
 # (<root>/backend/app/) 推导的, 容器内会错算到 /。这里用环境变量显式指定
 # 三个关键路径；TSP_DOCKER 也确保 env_file 中的相对 DATA_DIR 按 /app 解析。
 COPY backend/app ./app
+COPY scripts/market.py scripts/market_oss.py /app/cloud_scripts/
 COPY tiers.yaml /app/tiers.yaml
 # 版本号运行时兜底 (issue #513): 非冻结路径 _load_version() 读
 # /app/frontend/package.json, 缺文件会静默回退 _FALLBACK_VERSION 显示旧版本。

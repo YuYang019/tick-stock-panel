@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS import_receipt (
     batch_id TEXT NOT NULL REFERENCES batch(id), line INTEGER NOT NULL,
     PRIMARY KEY(batch_id, line)
 );
+CREATE TABLE IF NOT EXISTS statement_original (
+    file_hash TEXT PRIMARY KEY, content BLOB NOT NULL
+);
 CREATE INDEX IF NOT EXISTS entry_account_day ON entry(account_id, day);
 CREATE INDEX IF NOT EXISTS entry_account_fingerprint ON entry(account_id, fingerprint);
 """
@@ -245,6 +248,7 @@ class Ledger:
                           start=first, end=last, warnings=warnings, uncertain_lines=pending,
                           confirmable_lines=sorted(set(candidates) - confirmed_lines), preview_token=token, **metadata)
             if commit and (accepted or prior):
+                db.execute('INSERT OR IGNORE INTO statement_original VALUES (?, ?)', (file_hash, content))
                 bid = prior['id'] if prior else uuid4().hex
                 result['batch_id'] = bid
                 if accepted:

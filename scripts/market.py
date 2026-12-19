@@ -18,7 +18,10 @@ from pathlib import Path
 
 import polars as pl
 
-from market_oss import ObjectStore, digest
+if __package__:
+    from .market_oss import ObjectStore, digest
+else:
+    from market_oss import ObjectStore, digest
 
 PREFIX = "market-data/v2/"
 LOCAL = timezone(timedelta(hours=8))
@@ -287,12 +290,16 @@ def objects(name, group):
         yield query_key(name, sha), sha
 
 
-def publish(store, root, workers=6):
+def publish(store, root, workers=6, *, base_version=None, source_hashes=None):
     root = Path(os.path.abspath(root))
     now = datetime.now(LOCAL)
     seq = versions(store)
+    if base_version is not None and (seq[-1] if seq else 0) != base_version:
+        raise ValueError("发布基线已变化")
     previous = load(store, seq[-1]) if seq else {"version": 0, "groups": {}}
     hashes = inventory(root)
+    if source_hashes is not None and hashes != source_hashes:
+        raise ValueError("发布前本地数据已变化")
     if not hashes or not any(dataset(p) == "kline_daily" for p in hashes):
         raise ValueError("缺少股票日 K，不能作为面板基线")
     if missing := entries(previous).keys() - hashes.keys():

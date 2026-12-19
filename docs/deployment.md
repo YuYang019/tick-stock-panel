@@ -81,6 +81,7 @@ cp .env.example .env       # 按需填 TICKFLOW_API_KEY(留空 = None 模式)
 `dev.sh` 检查依赖、释放所用端口并启动前后端，Ctrl-C 一并关闭。有其他开发实例时，可显式使用另一组端口。默认地址如下。
 
 - 后端 → <http://localhost:3018> · 前端 → <http://localhost:3011>
+- 源码启动会从 `examples/weekly_desk` 首次安装周线观察台，入口 `/weekly-desk`。已有安装不会被升级、启用或覆盖；卸载后重启不会重装。要跳过首次安装，请在 `.env` 设置 `AUTO_INSTALL_WEEKLY_DESK=false`。历史研究数据仍需[单独恢复 P0](research/market-p0.md)。
 - 自定义端口:`BACKEND_PORT=8000 FRONTEND_PORT=5173 ./dev.sh`
 
 ### Python 版本和已有环境

@@ -10,7 +10,7 @@ def digest(data):
 
 
 class ObjectStore:
-    def __init__(self, prefix, *, acl="private"):
+    def __init__(self, prefix, *, acl="private", connection=None):
         import alibabacloud_oss_v2 as oss
 
         self.prefix = prefix
@@ -19,11 +19,12 @@ class ObjectStore:
         logging.getLogger("alibabacloud_oss_v2").setLevel(logging.CRITICAL)
         self.models = oss.models
         cfg = oss.config.load_default()
-        cfg.region = os.environ["ALI_OSS_REGION"]
+        env = os.environ if connection is None else connection
+        cfg.region = env["ALI_OSS_REGION"]
         cfg.credentials_provider = oss.credentials.StaticCredentialsProvider(
-            os.environ["ALI_OSS_AK"], os.environ["ALI_OSS_SK"]
+            env["ALI_OSS_AK"], env["ALI_OSS_SK"]
         )
-        self.bucket = os.environ["ALI_OSS_BUCKET"]
+        self.bucket = env["ALI_OSS_BUCKET"]
         self.client = oss.Client(cfg)
 
     def keys(self, prefix):

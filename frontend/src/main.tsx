@@ -117,4 +117,25 @@ async function bootstrap() {
   )
 }
 
-void bootstrap()
+async function syncWeeklyNotes() {
+  const marker = 'tsp.cloud.weeklyBaseline'
+  const supported = /^weekly-desk\.(?:thesis\.v1\.[\w.]+|(?:research|midweek|observation|preferences|rounds|rules|decisions)\.v\d+|rank-size)$/
+  const items = Object.fromEntries(Object.keys(localStorage).filter(k=>supported.test(k)).map(k=>[k,localStorage.getItem(k)!]))
+  const base:Record<string,string> = JSON.parse(localStorage.getItem(marker) || '{}')
+  const result = await api.weeklyCloud(items,base)
+  if (!result.items) return
+  for (const k of new Set([...Object.keys(items), ...Object.keys(result.items)])) {
+    if (!supported.test(k) || localStorage.getItem(k)!==(items[k]??null)) continue
+    if (k in result.items) localStorage.setItem(k,result.items[k])
+    else localStorage.removeItem(k)
+  }
+  localStorage.setItem(marker,JSON.stringify(result.items))
+}
+
+void bootstrap().then(()=>{
+  const poll=()=>{void api.cloudStatus().then(s=>{
+    if(s.config.enabled&&s.config.personal&&!s.phase)return syncWeeklyNotes()
+  }).catch(()=>undefined)}
+  poll()
+  window.setInterval(poll,60000)
+})

@@ -277,20 +277,24 @@ def test_runtime_frontend_uses_existing_page_distribution_and_management_auth(tm
     assert result.status_code == 403
 
 
-def test_full_app_registers_managed_packages_before_quote_service_starts(tmp_path):
+@pytest.mark.parametrize("auto_install", [True, False])
+def test_full_app_registers_managed_packages_before_quote_service_starts(tmp_path, auto_install):
     store = ExtensionPackageStore(tmp_path)
     install(store, bundle())
     static_dir = tmp_path / "static"
     static_dir.mkdir()
     (static_dir / "index.html").write_text("<html>frontend shell</html>")
     script = """
+import os
 from fastapi.testclient import TestClient
 from app.main import app, QuoteService
 original = QuoteService.boot_check
 def check_ready(self):
     assert app.state.extension_registry.frozen
     assert "demo.research" in app.state.extension_registry.extension_ids()
-    assert app.state.managed_extension_versions == {"demo.research": "1.0.0"}
+    running = app.state.managed_extension_versions
+    assert running["demo.research"] == "1.0.0"
+    assert ("research.weekly-desk" in running) == (os.environ["AUTO_INSTALL_WEEKLY_DESK"] == "true")
     original(self)
 QuoteService.boot_check = check_ready
 with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
@@ -298,6 +302,7 @@ with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) a
     assert client.get("/api/extensions/demo.research/status").json() == {"version": "1.0.0"}
 """
     env = {**os.environ, "DATA_DIR": str(tmp_path), "STATIC_DIR": str(static_dir), "TICKFLOW_API_KEY": "", "AI_API_KEY": "",
+           "AUTO_INSTALL_WEEKLY_DESK": str(auto_install).lower(),
            "AUTH_PASSWORD": "", "WATCHDOG_ENABLED": "false", "BACKTEST_MATRIX_CACHE_PREWARM": "false"}
     result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr[-3000:]
