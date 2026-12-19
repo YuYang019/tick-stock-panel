@@ -1,11 +1,115 @@
 """Descriptive, point-in-time research. No portfolio decisions or reordering signals."""
 
 from collections import defaultdict
+import json
+import math
+import re
+from statistics import median
 
 import numpy as np
+import polars as pl
 
 EPS = 1e-12
 VERSION = "quality-v1"
+
+
+def valuations(root, day):
+    """Read just the requested session from both monthly and incremental P0 objects."""
+    home = root / "research/p0"
+    fields = ("total_mv", "circ_mv", "pe", "pe_ttm", "pb", "ps_ttm", "dv_ttm")
+    try:
+        doc = json.loads((home / "current.json").read_bytes())
+        if day > doc["end"]:
+            return {}
+        values = {}
+        for slot, item in doc["files"].items():
+            if (
+                not slot.startswith("daily_basic/" + day[:6])
+                or slot.partition("/")[2] > day
+            ):
+                continue
+            sha = item["sha256"]
+            if not re.fullmatch("[0-9a-f]{64}", sha):
+                return {}
+            scan = pl.scan_parquet(
+                home / "objects" / (sha + ".parquet"), hive_partitioning=False
+            )
+            schema = scan.collect_schema()
+            rows = (
+                scan.filter(pl.col("trade_date") == day)
+                .select(
+                    "ts_code",
+                    *[
+                        pl.col(k).cast(pl.Float64, strict=False)
+                        if k in schema
+                        else pl.lit(None).alias(k)
+                        for k in fields
+                    ],
+                )
+                .collect()
+            )
+            for symbol, *raw in rows.iter_rows():
+                if symbol in values:
+                    return {}
+                row = {
+                    k: v if v is not None and math.isfinite(v) else None
+                    for k, v in zip(fields, raw, strict=True)
+                }
+                for k in ("total_mv", "circ_mv"):
+                    row[k] = round(row[k] / 10000, 4) if row[k] and row[k] > 0 else None
+                values[symbol] = row
+        return values
+    except (OSError, ValueError, KeyError, TypeError, pl.exceptions.PolarsError):
+        return {}
+
+
+def directions(pool, axis, close, index, weeks):
+    """Descriptive same-week comparison; keep formal ranking independent."""
+    groups = defaultdict(list)
+    for symbol, name in pool.select("symbol", "l3_name").iter_rows():
+        if name:
+            groups[name].append(symbol)
+    benchmark = dict(index.get("weekly") or [])
+    closes = [benchmark.get(w[-1][0].isoformat()) for w in weeks[-14:]]
+    down = [
+        (i, c / closes[i - 1] - 1)
+        for i, c in enumerate(closes)
+        if i and c and closes[i - 1] and c < closes[i - 1]
+    ]
+    result = []
+    for name, members in groups.items():
+        prices = close[-14:, [axis[k] for k in members]]
+        valid = np.isfinite(prices).all(0) & (prices > 0).all(0)
+        if valid.sum() < max(5, 0.8 * len(members)):
+            continue
+        keys = [k for k, ok in zip(members, valid, strict=True) if ok]
+        prices = prices[:, valid]
+        gains = prices[-1] / prices[0] - 1
+        recent = prices[-1] / prices[-5] - 1
+        order = sorted(range(len(keys)), key=lambda i: (-gains[i], keys[i]))
+        others = order[1:]
+        hits = sum(
+            float(np.median(prices[i] / prices[i - 1] - 1)) > change
+            for i, change in down
+        )
+        result.append(
+            dict(
+                name=name,
+                total=len(members),
+                valid=len(keys),
+                gain13=float(median(gains)),
+                gain4=float(median(recent)),
+                advancing=int((recent[others] > 0).sum()),
+                peers=len(others),
+                resilient=hits,
+                down=len(down),
+                leaders=[keys[i] for i in order[:3]],
+            )
+        )
+    result.sort(key=lambda r: (-r["gain13"], r["name"]))
+    for rank, row in enumerate(result, 1):
+        row["rank"] = rank
+    return result
 
 
 def percentile(x):

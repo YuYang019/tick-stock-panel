@@ -2176,6 +2176,25 @@ summary {
 
 /* Weekly review. Container widths exclude the host sidebar. */
 .recap {--rp:18px}
+.wd-loading i,.wd-loading-rows i{display:block;height:11px;border-radius:4px;background:color-mix(in srgb,var(--mut) 12%,var(--bg))}
+.wd-loading-lines{display:grid;gap:12px;padding:10px 0 3px;min-width:0}
+.wd-loading-lines i:first-child{width:54%;height:14px}
+.wd-loading-lines i:nth-child(2){width:84%}
+.wd-loading-lines i:nth-child(3){width:68%}
+.wd-loading .recap-index .wd-loading-lines{flex:1;max-width:166px}
+.wd-loading .recap-pair .panel{min-height:165px}
+.wd-loading .recap-pair .wd-loading-lines{margin-top:15px}
+.wd-loading .recap-metrics i{width:48px}
+.wd-loading-status{display:inline-flex;align-items:center;gap:9px;font-weight:500;font-size:13px;color:var(--mut)}
+.wd-loading-status:before{content:'';width:12px;height:12px;border-radius:50%;border:2px solid var(--bd);border-top-color:var(--action);border-right-color:var(--action);animation:wd-spin .85s linear infinite}
+@keyframes wd-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.wd-loading-status:before{animation:none}}
+.wd-loading-sectors{display:flex;gap:28px;padding:16px 0 10px}
+.wd-loading-sectors i{flex:1}
+.wd-loading-rows>div{display:grid;align-items:center;grid-template-columns:1.2fr 1fr .75fr 1fr 1.4fr;gap:6%;min-height:70px;padding:12px 16px;border-top:var(--sep)}
+.wd-loading-rows>div:nth-child(even) i:first-child{width:72%}
+.wd-loading-rows i:nth-child(2){height:28px}
+@container(max-width:700px){.wd-loading .recap-pair .panel{min-height:132px}.wd-loading-rows>div{grid-template-columns:1fr 1fr .8fr}.wd-loading-rows i:nth-child(n+4){display:none}}
 .recap-hero {display:grid;grid-template-columns:1.28fr 1fr auto;align-items:center;gap:32px;padding:16px 20px;
   background:var(--bg);border-color:var(--bd)}
 .recap-title {display:flex;align-items:center;gap:6px;white-space:normal;text-align:left;font-size:18px;font-weight:650;margin:5px 0 3px}

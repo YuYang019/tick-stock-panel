@@ -74,7 +74,15 @@ main.vw-active .foot{display:none}
 .vw-tools{padding:5px 12px;gap:2px}
 .vw-tools .flex{gap:6px}
 .vw-tools button:not(.link){font-size:12px;padding:4px 7px}
-.vw-center .chartwrap{min-height:400px;flex:1 1 auto;overflow:auto;padding:0 9px}
+.vw-shell>.vw-center{overflow:auto;container-type:inline-size}
+.vw-value{padding:6px 12px 8px;border-bottom:var(--sep);font-variant-numeric:tabular-nums}
+.vw-value>small{font-size:11px;color:var(--mut)}
+.vw-value>div{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:4px}
+.vw-value span{display:grid;gap:2px;min-width:0}
+.vw-value span small{font-size:11px;color:var(--mut)}
+.vw-value b{font:500 12px var(--mono);overflow-wrap:anywhere}
+@container(max-width:640px){.vw-value>div{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.vw-center .chartwrap{min-height:375px;flex:1 1 auto;overflow:auto;padding:0 9px}
 .vw-center slot{display:block;height:100%}
 .vw-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;padding:10px;border-top:var(--sep)}
 .vw-stats small{font-size:11px}
@@ -138,7 +146,7 @@ main.vw-active .foot{display:none}
 @container(max-width:805px){
  main.vw-active{padding-inline:9px}
  .vw .vw-shell{display:flex;flex-direction:column;height:auto;gap:10px}
- .vw-shell>.vw-center{height:585px;flex:none}
+ .vw-shell>.vw-center{height:705px;flex:none}
  .vw-shell>.vw-right{min-height:0;overflow:visible}
  .vw-summary{max-height:none}
  .vw-pane{overflow:visible;flex:auto}

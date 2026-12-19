@@ -21,6 +21,14 @@ PY=backend/.venv/bin/python
 node --test examples/weekly_desk/*.test.mjs
 ```
 
+## 5.22.1 首屏与行业对照
+
+导入 `weekly-desk-v5.22.1.zip` 并重启。等待核对时沿用工作台布局，缺数时仍可查基础形态。行业对照按涨幅、扩散或抗跌排序，显示当前列表顺序和代表股。
+
+## 5.22.0 观察日估值、产业主线与同行深研
+
+导入 `weekly-desk-v5.22.0.zip` 后重启。K 线标题下显示完成周最后交易日的总市值、流通市值（亿元）、静态和滚动 PE、PB、滚动 PS。周中看图仍标明估值日期。取 P0 daily_basic 当日数据，缺项不跨日回填。行业对照和同行深研见[研究说明](../../docs/research/weekly-agent.md)。
+
 ## 5.21.1 Windows 指数读取与研究数据日期
 
 已有实例导入 `weekly-desk-v5.21.1.zip` 并重启。修复 Windows 下中证全指路径匹配。研究归档落后时，当前周保留指数和基础形态，可切换至归档覆盖的历史周查看精选。

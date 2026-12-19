@@ -375,6 +375,7 @@ function mountDesk(el,ctx){
       refreshRounds()
     }
     const screens=data&&weeklyScreens(ui,data)
+    body.setAttribute('aria-busy',String(!data&&!weekError))
     if(ui.replay&&data){
       body.innerHTML='<section class="panel pad"><div id="wp-replay">正在读取历史行情…</div><div class="chartwrap mt"><slot name="native-chart"></slot></div></section>'
       releasePage=(ui.weeklyReplay?lifeReplay:wdTimeline)($('#wp-replay'),target,ctx,data,ui.replay,ui.replayAt)
@@ -425,11 +426,16 @@ function mountDesk(el,ctx){
           const parent=remember()
           load(friday(d),k,parent)
         }})
+    }else if(!data&&!weekError){
+      const label=snapshot?'正在核对候选与历史排名':'正在加载本周行情'
+      const status=body.querySelector('[data-load-view="'+ui.view+'"] [role=status]')
+      if(status)status.textContent=label
+      else body.innerHTML=wdLoading(ui.view,nav[ui.view],label)
     }else if(!data){
       const market=snapshot?.swing?.market
       const prior=snapshot?.swing?.available_week
       const jump=prior&&swingValidDay(prior)&&prior<asOf?btn('coveredWeek','查看 '+prior+' 周榜','','link'):''
-      const hint=weekError?esc(weekError)+' '+jump+' '+btn('refresh','重试','','link'):'正在核对'+(snapshot?'全部候选与历史名次':'本周行情')+'…'
+      const hint=esc(weekError)+' '+jump+' '+btn('refresh','重试','','link')
       body.innerHTML=(market?swingMarket(market):'')+`<div class="hint gap" role="status">${hint}</div>`
       if(snapshot&&ui.view<2)basicList()
     }else if(ui.view===2){
@@ -459,8 +465,8 @@ function mountDesk(el,ctx){
   function basicList(){
     const rows=snapshot.stocks.filter(r=>r.trend||r.reclaim&&!r.repeated)
     body.insertAdjacentHTML('beforeend',`<div class="panel gap pad"><h2>基础形态 · ${rows.length} 只</h2>
-      <p class="sm mt">${weekError?"":"先展示前 12 只。"}未叠加三十周线与历史筛选，最终候选以复核后的名单为准。</p>
-      <div class="morelinks gap">${rows.filter(r=>swingCode(r.symbol)).slice(0,weekError?rows.length:12).map(r=>btn('preview:'+r.symbol,esc(r.name)+' · '+(r.trend?'突破':'收复'))).join('')}</div></div>`)
+      <p class="sm mt">未叠加三十周线与历史筛选，最终候选以复核后的名单为准。</p>
+      <div class="morelinks gap">${rows.filter(r=>swingCode(r.symbol)).map(r=>btn('preview:'+r.symbol,esc(r.name)+' · '+(r.trend?'突破':'收复'))).join('')}</div></div>`)
   }
   function reset(view,mode=0,sub=0){
     close()
@@ -531,13 +537,16 @@ function mountDesk(el,ctx){
     render()
     main.focus({preventScroll:true})
   }
-  function openStock(k,parent,midweek){
+  function openStock(k,parent,midweek,mainline){
     if(!data?.stocks[k])return toast('当周没有该股票的可用资料')
     returnY=box.scrollTop
     ui.lastRead=k
     ui.moveGroup=null;ui.pane=ui.inspectGap?2:0
     if(parent)tabState.set(ui.view,parent)
-    else remember()
+    else {
+      const page=remember()
+      if(mainline)page.mainlineY=mainline.y
+    }
     ui.origin=ui.view===1&&ui.mode===7?wdLabels[ui.category]+(ui.sector?' · '+ui.sector:'')+' · 第 '+(ui.page+1)+' 页':
       ui.view===0?((ui.recapHeld||ui.summary?.held)?.some(i=>i.symbol===k)?'本周复盘 · 我的持仓':'本周复盘 · 本周观察'):nav[ui.view]
     if(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&typeof wdShortOrigin==='function')ui.origin=wdShortOrigin(ui)
@@ -556,6 +565,7 @@ function mountDesk(el,ctx){
       ui.source=wmRows(ui,data,midweek).map(r=>r.k)
       if(!ui.source.includes(k))ui.source=[k]
     }
+    if(mainline){ui.source=mainline.codes;ui.origin='产业主线 · '+mainline.name}
     ui.openedShort=null
     ui.stock=k
     ui.live=!!currentWeek()&&(!!midweek||ui.view===2||ui.view===0&&!!(ui.tape?.tracking?.day>data.day||ui.watches.has(k)||held.includes(k)))
@@ -608,6 +618,7 @@ function mountDesk(el,ctx){
     Object.assign(ui,page.state)
     render(page.y)
     if(page.group!=null)go('industryPeek:'+page.group)
+    if(page.mainlineY!=null){go('mainlines');$('#sheet-content').closest('.sheet').scrollTop=page.mainlineY}
     if(page.longScroll!=null&&currentWeek())showLong(page.longScroll)
     if($('.wp-sectors'))$('.wp-sectors').scrollTop=page.offset
     if($('.sectorBox>section'))$('.sectorBox>section').scrollTop=page.sectorY
@@ -867,6 +878,29 @@ function mountDesk(el,ctx){
         ui.shortView='all';ui.category='all';ui.sector='';ui.page=0;ui.keyword='';ui.allow=null;ui.preset='';ui.planNote='';ui.skipHot=false
       }else reset(1)
       render();$('#query')?.focus();return
+    }
+    else if(a==='mainlines'||a==='mainOrder'||a==='mainAll'){
+      if(a==='mainOrder')ui.mainOrder=v
+      if(a==='mainAll')ui.mainAll=!ui.mainAll
+      const node=drawer('产业主线 · 哪些行业在走强？',wdMainlines(data,ui))
+      node.closest('.sheet').classList.add('recap-wide')
+      const form=node.querySelector('[data-main-search]')
+      if(form)form.onsubmit=e=>{e.preventDefault();ui.mainQuery=form.querySelector('input').value.trim();go('mainlines')}
+      return
+    }
+    else if(a==='mainStock'||a==='mainStudy'){
+      const g=data.quality?.directions?.[+v]
+      if(!g)return
+      const codes=g.leaders.filter(k=>data.stocks[k])
+      if(a==='mainStudy'){
+        if(!ui.library||!data.insights||codes.length<2)return toast('同周研究资料不足')
+        releaseSheet=drCompose(drawer('产业主线 · 同行深研',''),ctx,ui,data,codes[0],true,toast,close,codes.slice(1))
+        return
+      }
+      const code=action.split(':')[2]
+      if(!codes.includes(code))return
+      const pos=$('#sheet-content').closest('.sheet').scrollTop
+      close();openStock(code,null,null,{codes,name:g.name,y:pos});return
     }
     else if(a==='industryPeek'){
       const g=data.quality?.industries[+v]

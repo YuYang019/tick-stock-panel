@@ -61,6 +61,23 @@ def source():
     return view, study
 
 
+def test_public_comparison_includes_point_in_time_valuation_and_industry_evidence():
+    view, study = source()
+    quality = view.snap["quality_v1"]
+    quality["valuations"] = {CODE: {"total_mv": 100, "pe_ttm": 25}}
+    quality["directions"] = [{"name": "机械", "advancing": 4, "peers": 6}]
+    task = lab.build(view, CODE, "compare", OTHER, study=study)
+    first, second = task["subjects"]
+    assert first["valuation"]["total_mv"] == 100 and second["valuation"] is None
+    assert first["direction"]["advancing"] == 4
+    assert "不得导出" not in str(task)
+    quality["valuations"][CODE] = {"total_mv": 110, "pe_ttm": 27.5}
+    assert (
+        lab.build(view, CODE, "compare", OTHER, study=study)["task_id"]
+        != task["task_id"]
+    )
+
+
 def test_canonical_task_is_dated_and_never_invents_upper_shadow():
     v, s = source()
     r = lab.build(v, CODE, study=s)

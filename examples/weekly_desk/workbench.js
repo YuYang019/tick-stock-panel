@@ -379,7 +379,7 @@ function wdWeekPicks(ui,s){
 function wdHomeTable(ui,s){
   const {btn,tag,pct,ratio,ret,num,ic}=weeklyUI
   const board=s.shortlist
-  if(!board)return '<section data-short-home>'+wdWeekTools(ui,s,'')+'<div class="pad">'+wdShortPending(s)+'</div></section>'
+  if(!board)return '<section data-short-home>'+wdWeekTools(ui,s,'')+'<div class="pad sm" role="status">'+wdShortPending(s)+'</div>'+(s.shortError?'':wdLoadingRows())+'</section>'
   const rows=wdWeekPicks(ui,s)
   const moves=typeof wmFresh==='function'&&wmFresh(ui,s)?wmBoard(ui,s).byKey:null
   const row=r=>{

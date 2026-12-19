@@ -918,6 +918,10 @@ def snapshot(data, as_of=None):
                 result["swing"]["reason"] = f"{last} 缺少历史股票池或行业成分，请同步周线研究数据。"
         if paths:
             result["quality_v1"] = quality.project(weeks, pools, axis, arrays)
+            result["quality_v1"]["valuations"] = quality.valuations(data, day)
+            result["quality_v1"]["directions"] = quality.directions(
+                pool, axis, arrays[0], result["swing"]["market"], weeks
+            )
         result["concepts"] = concept_snapshot(data, day) if paths else None
         result["name_history"] = periods is not None
         result["weeks"] = len(weeks)

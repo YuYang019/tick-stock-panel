@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.21.1"
+VERSION = "5.22.1"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -621,6 +621,7 @@ def register(parent, context):
         from . import lifecycle
 
         stock = v.ranked(symbol)
+        stock['valuation'] = v.snap.get('quality_v1', {}).get('valuations', {}).get(symbol)
         stock.update(v.plans(advice.Rules())[symbol])
         sector = next(
             (

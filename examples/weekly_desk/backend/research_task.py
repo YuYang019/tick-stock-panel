@@ -141,6 +141,15 @@ def subject(v, k, study, plan, ranked):
         risks.append("支撑条件未满足")
     facts.update(
         symbol=k,
+        valuation=v.snap["quality_v1"].get("valuations", {}).get(k),
+        direction=next(
+            (
+                g
+                for g in v.snap["quality_v1"].get("directions", [])
+                if g["name"] == s.get("l3_name")
+            ),
+            None,
+        ),
         name=s.get("name") or k,
         industry=s.get("l3_name"),
         sector=s.get("l1_name"),
@@ -317,6 +326,17 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
             "只给研究优先级，不下单、不改变正式规则。按返回模板仅输出一个 JSON 对象，覆盖全部标的。",
         ],
         definitions="industry_breadth 为用于评分的行业广度，少于五家时按 breadth_fill 的比例补入上级行业其余股票或中性值。quality_path 含去掉最强三周后的涨幅、连续守线周数、最大周收回撤与拟合周涨幅。relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
+    )
+    content["definitions"] += (
+        " valuation 取观察日估值，total_mv、circ_mv 单位为亿元，pe 静态，pe_ttm、ps_ttm 为滚动口径，dv_ttm 单位为百分数。"
+        " direction 为当周三级行业可比样本，gain13、gain4 为涨跌幅中位数（小数），advancing 为剔除13周涨幅第一后近4周上涨家数，resilient 为近13周中证全指下跌时跑赢指数的周数。"
+    )
+    content["questions"].extend(
+        [
+            "核查产业主线：区分共同订单增长、供给收缩和风格共振。列出终端需求、瓶颈、替代路线，以及利润最终由谁获得。",
+            "用同日市值反推合理估值区间要求的利润，注明假设；亏损或缺数据时不用市盈率硬推。比较同业现金流和产能兑现。",
+            "给出支持与反对各一条一手证据、最可能推翻判断的指标和下一核实日期。允许结论为暂缓。",
+        ]
     )
     if any(item.get("sustained_strength") for item in members):
         content["definitions"] += (

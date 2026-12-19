@@ -177,10 +177,26 @@ function drSaveFile(doc,name,obj){
   a.href=url;a.download=name+'.json';a.click()
   setTimeout(()=>URL.revokeObjectURL(url),2000)
 }
+function drValue(x,key,unit='倍'){
+  const v=x.valuation?.[key]
+  if(!Number.isFinite(v))return '—'
+  if(key.startsWith('pe')&&v<0)return '亏损'
+  return weeklyUI.num(v,2)+unit
+}
+function drPricing(x){
+  return x.valuation?`总市值 ${drValue(x,'total_mv','亿')}，流通市值 ${drValue(x,'circ_mv','亿')}，PE (TTM) ${drValue(x,'pe_ttm')}，静态 PE ${drValue(x,'pe')}，PB ${drValue(x,'pb')}，PS (TTM) ${drValue(x,'ps_ttm')}`:'当日估值缺失，暂不反推隐含盈利'
+}
+function drDirection(x){
+  const g=x.direction
+  if(!g)return '同行覆盖不足，需另查产业证据。'
+  const pct=n=>Number.isFinite(n)?(n*100).toFixed(1)+'%':'—'
+  return `${g.name} · 13 周涨幅中位数 ${pct(g.gain13)}，4 周 ${pct(g.gain4)}；剔除 13 周领涨股后 ${g.advancing}/${g.peers} 家近 4 周上涨。${g.down?`指数下跌时有 ${g.resilient}/${g.down} 周行业中位表现跑赢中证全指。`:'缺少指数下跌周对照。'}`
+}
 function drPrompt(task){
   const {num,pct}=weeklyUI
   const facts=task.subjects.map(x=>[
     x.name+' '+x.symbol+' · '+(x.industry||'行业资料不足')+' · '+(x.concepts.join('、')||'无概念快照'),
+    '观察日估值（不复权） · '+drPricing(x),drDirection(x),
     ...x.methods.map(m=>'候选研究方法 '+m.name+'。'+m.question+m.checks+'。估值思路　'+m.valuation+'。检验反面情形　'+m.reversal+'。'),
     '周收 '+num(x.close)+'，十周线 '+num(x.ma10)+'，二十周线 '+num(x.ma20)+'，前四周最高 '+num(x.prior_high)+'。13 周涨幅 '+pct(x.gain13,2)+'，相对强度 '+num(x.rps,1)+'，周量比 '+num(x.volume_ratio)+'。',
     '周线 '+x.weekly+'，截至周收的日线 '+x.daily_at_week_close+'。支持证据 '+(x.support.join('、')||'未识别')+'。反证及限制 '+(nrLimits(x).join('、')||'未识别，仍须查证')+'。',
@@ -202,6 +218,8 @@ function drPrompt(task){
 function drComparison(task){
   const {num,pct}=weeklyUI
   const cols=[
+    ['总市值',x=>drValue(x,'total_mv','亿')],['流通市值',x=>drValue(x,'circ_mv','亿')],
+    ['PE (TTM)',x=>drValue(x,'pe_ttm')],['静态 PE',x=>drValue(x,'pe')],['PB',x=>drValue(x,'pb')],['PS (TTM)',x=>drValue(x,'ps_ttm')],
     ['研究方法',x=>x.methods.map(m=>m.name).join(' · ')],['周线结构',x=>x.weekly],['13 周涨幅',x=>pct(x.gain13,2)],['相对强度',x=>num(x.rps,1)],
     ['近四周相对同行',x=>nrSpread(x.relative_windows?.recent)],['此前四周相对同行',x=>nrSpread(x.relative_windows?.prior)],
     ['同行站上十周线',x=>x.industry_above+' / '+x.industry_total],['周量比',x=>num(x.volume_ratio)+' ×'],
@@ -216,6 +234,7 @@ function drSnapshotTask(s,codes,mode){
     const r=s.stocks[symbol],e=s.insights?.rows?.[symbol]||{}
     const methods=(e.lenses||[]).map(id=>s.insights.methods?.[id]).filter(Boolean)
     return {symbol,name:r.name||symbol,industry:r.l3_name,concepts:Array.isArray(r.concepts)?r.concepts.slice(0,8):[],
+      valuation:s.quality?.valuations?.[symbol],direction:s.quality?.directions?.find(g=>g.name===r.l3_name),
       close:r.close,ma10:r.m10,ma20:e.ma20,prior_high:e.h4,gain13:r.r13,rps:r.rps,volume_ratio:r.vol,
       shift:s.waves?.rows[symbol]?.shift,weekly_position:e.position,relative_windows:e.relative_windows,weekly:e.weekly?.stage||'待核实',daily_at_week_close:e.daily?.stage||'待核实',
       methods,support:e.support||[],counter:e.counter||[],restrictions:[],industry_breadth:e.industry_breadth,breadth_fill:e.breadth_fill,breadth_source:e.breadth_source,industry_above:e.above??'—',industry_total:e.peers??'—'}
@@ -223,7 +242,7 @@ function drSnapshotTask(s,codes,mode){
   const title=drTitles[mode==='auto'?subjects.length>1?'compare':s.insights?.rows?.[codes[0]]?.research_mode||'discover':mode]||drTitles.discover
   return {subjects,title,cutoff:s.day+'T15:00:00+08:00',
     narrative_questions:['对照旧预期与新预期，市场在交易什么？经营事实是否发生变化？','为什么可能选择这家公司？请比较同业、替代路线和利润归属，指出预期已兑现多少。'],
-    questions:[...subjects.flatMap(x=>x.methods.slice(0,1).map(m=>x.name+' · '+m.question+' '+m.checks)),title,'列出最强反证、失效条件和下一项可核实事件。'],
+    questions:[...subjects.flatMap(x=>x.methods.slice(0,1).map(m=>x.name+' · '+m.question+' '+m.checks)),title,'用同日市值倒推隐含利润，核查共同订单、盈利兑现与风格共振。列出最强反证、失效条件和下一项可核实事件。'],
     instructions:['仅使用截止时点已经公开的材料，注明出处、首次公开时间和链接。','区分事实、假设与资料缺口。不能用事后表现解释当时判断。']}
 }
 async function drRequest(ctx,s,k,mode,peers){
@@ -237,10 +256,10 @@ async function drRequest(ctx,s,k,mode,peers){
   return t
 }
 
-function drCompose(node,ctx,ui,s,k,compare,toast,close){
+function drCompose(node,ctx,ui,s,k,compare,toast,close,initialPeers=[]){
   const {btn,tag,num,pct}=weeklyUI
   const store=ui.library,doc=node.ownerDocument
-  const selected=new Set()
+  const selected=new Set(initialPeers.filter(code=>code!==k&&s.stocks[code]).slice(0,4))
   const known=new Set(ui.canFollow?[...(ui.heldKeys||[]),...(ui.summary?.held||[]).map(p=>p.symbol)]:[])
   let task=null,seq=0,disposed=false,mode=compare?'compare':store.history(k,s.day).length?'update':drScenario(ui,s,k)
   const options=Object.entries(drTitles).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')
@@ -295,6 +314,9 @@ function drCompose(node,ctx,ui,s,k,compare,toast,close){
     out.innerHTML=`<div class="dr-problem"><h3>${esc(t.title)}</h3>
       <p>${t.subjects.map(q=>esc(q.name)+' '+esc(q.symbol)).join('　·　')}</p></div>
       ${reminder}
+      <h3 class="mt">产业主线 · 待验证</h3><p>${esc(drDirection(x))}</p>
+      <p>核对终端需求、替代路线与利润归属。若只是同一市场风格推动，什么证据会先出现？</p>
+      ${mode==='compare'?'':'<p>'+esc(drPricing(x))+'</p>'}
       ${mode==='compare'?drComparison(t):`<div class="dr-figures">${[['周收盘',num(x.close)],['13 周涨幅',pct(x.gain13,2)],['相对强度',num(x.rps,1)],['周量比',num(x.volume_ratio)+' ×']].map(([n,v])=>'<span>'+n+'<b>'+v+'</b></span>').join('')}</div>
       <p>支持　${esc(x.support.join('、')||x.weekly)}</p><p>风险　${esc(nrLimits(x).join(' · ')||'暂无明确反证')}</p>
       <div class="flex wrap mt">${x.methods.map(m=>tag(esc(m.name),'blue')).join('')}</div>`}

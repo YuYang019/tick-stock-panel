@@ -34,6 +34,50 @@ function wdDirectionChoices(s,prefs){
   return q.industries.map((g,index)=>({g,index,k:leaders.get(g.name)})).filter(x=>!prefs||x.k)
 }
 
+function wdLoadingRows(){
+  return '<div class="wd-loading-rows" aria-hidden="true">'+
+    '<div><i></i><i></i><i></i><i></i><i></i></div>'.repeat(6)+'</div>'
+}
+
+function wdLoading(view,title,label){
+  const lines='<div class="wd-loading-lines" aria-hidden="true"><i></i><i></i><i></i></div>'
+  const progress=`<span class="wd-loading-status" role="status">${label}</span>`
+  const list=`<section class="panel wm-card"><div class="row wrap recap-top"><h2>${view?esc(title):'本周观察'}</h2>${view?progress:''}</div>${wdLoadingRows()}</section>`
+  return `<div class="recap wd-loading" data-load-view="${view}">${view?'':`
+    <section class="panel recap-hero"><div>${progress}<div class="wd-loading-lines" aria-hidden="true"><i></i><i></i></div></div>
+      <div class="recap-index"><span>中证全指</span>${lines}</div><div class="recap-metrics"><span>近四周</span><i></i><span>成交额比</span><i></i><span>距二十周线</span><i></i></div></section>
+    <div class="recap-pair">${['我的持仓','跟踪变化与再突破'].map(t=>`<section class="panel pad"><h2>${t}</h2>${lines}</section>`).join('')}</div>
+    <div class="wb-industries"><section class="panel pad"><h2>本周方向</h2><div class="wd-loading-sectors" aria-hidden="true"><i></i><i></i><i></i></div></section></div>`}${list}</div>`
+}
+
+function wdMainlines(s,ui){
+  const {btn,pct}=weeklyUI
+  const all=s.quality?.directions||[]
+  if(!all.length)return '<div class="hint">当周没有覆盖充分的行业数据。</div>'
+  const query=(ui.mainQuery||'').toUpperCase()
+  const rows=all.map((g,i)=>({g,i})).filter(({g})=>!query||g.name.toUpperCase().includes(query)||g.leaders.some(k=>k.includes(query)||s.stocks[k]?.name?.toUpperCase().includes(query)))
+  const order=ui.mainOrder||'strength'
+  const modes=[['strength','谁涨得多','按行业内个股近 13 周涨跌幅的中位数排序。'],['breadth','谁在普涨','去掉近 13 周涨幅第一的股票，按其余同行近 4 周上涨比例排序。'],['resilience','谁更抗跌','近 13 周中证全指下跌时，按行业跑赢指数的周数占比排序。少跌也算跑赢。']]
+  const metric=g=>order==='breadth'?g.advancing/g.peers:order==='resilience'?(g.down?g.resilient/g.down:-1):g.gain13
+  rows.sort((a,b)=>metric(b.g)-metric(a.g)||a.g.rank-b.g.rank)
+  const bar=(a,b)=>`<i class="ml-bar" aria-hidden="true"><i style="width:${b?100*a/b:0}%"></i></i>`
+  return `<div class="ml-panel"><div class="row wrap ml-toolbar"><div class="ml-sort" role="group" aria-label="行业排序">${modes.map(([k,t])=>`<button data-a="mainOrder:${k}" aria-pressed="${k===order}">${t}</button>`).join('')}</div>
+    <form data-main-search class="flex"><input aria-label="查行业或代表股" type="search" class="field" placeholder="行业或代表股" value="${esc(ui.mainQuery||'')}"><button class="btn">查找</button></form></div>
+    <p class="sm mt">${modes.find(([k])=>k===order)[2]}</p>
+    <div class="row wrap ml-meta"><small>${esc(s.day)} · ${rows.length} 个行业</small><details><summary>统计口径</summary><p>按当周申万三级行业成分，至少 5 家有连续 14 个周收盘，覆盖率至少 80%。13 周、4 周均用个股涨跌幅中位数。普涨看剔除领涨股后的同行；抗跌比较每个下跌周的行业中位数和中证全指。价格同步不代表订单或利润同步。</p></details></div>
+    <div class="ml-list">${rows.slice(0,ui.mainAll?rows.length:10).map(({g,i},rank)=>{
+      const broad=g.advancing/g.peers
+      const status=g.gain4<=0?'近期回落':broad>=.6?'多数同行走强':'涨幅较集中'
+      const reason=order==='resilience'?(g.down?`指数下跌的 ${g.down} 周中，行业有 ${g.resilient} 周跑赢指数。`:'近 13 周没有可比较的指数下跌周。'):
+        `除${esc(s.stocks[g.leaders[0]]?.name||'领涨股')}外，${g.peers} 家同行近 4 周${g.advancing===g.peers?'全部上涨':g.advancing?'有 '+g.advancing+' 家上涨':'均未上涨'}。`
+      return `<section class="ml-industry"><div class="row wrap"><div class="flex wrap"><small>${rank+1}.</small><b>${esc(g.name)}</b>${weeklyUI.tag(status,g.gain4>0&&broad>=.6?'teal':'amber')}<small>覆盖 ${g.valid}/${g.total} 家</small></div>${btn('mainStudy:'+i,'对比 3 家公司','agent','link')}</div>
+      <p class="ml-reason">${reason}</p>
+      <div class="ml-facts"><span>近 13 周涨跌<b>${pct(g.gain13,1)}</b></span><span>近 4 周涨跌<b>${pct(g.gain4,1)}</b></span><span>其余同行上涨<b>${g.advancing}/${g.peers} 家</b>${bar(g.advancing,g.peers)}</span><span>下跌周跑赢<b>${g.down?g.resilient+'/'+g.down+' 周':'暂无样本'}</b>${bar(g.resilient,g.down)}</span></div>
+      <div class="flex wrap"><small>13 周涨幅前三</small>${g.leaders.map(k=>btn('mainStock:'+i+':'+k,esc(s.stocks[k]?.name||k),'','link')).join('')}</div></section>`
+    }).join('')||'<div class="empty">没有匹配的行业或代表股</div>'}</div>
+    ${rows.length>10?btn('mainAll',ui.mainAll?'收起':'查看全部 '+rows.length+' 个行业','','link'):''}</div>`
+}
+
 function wdRecapRows(s,tab,held,prefs){
   const st=k=>s.stocks[k],q=k=>s.quality.rows[k]
   const quality=(s.quality?.ranked||[]).filter(k=>q(k).top&&q(k).intact)
@@ -208,7 +252,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
         <span class="recap-bars ${['teal','blue','purple'][j%3]}">${g.counts.map(n=>n==null?'—':'<i style="height:'+Math.max(5,n/scale*100)+'%"></i>').join('')}</span>
         <b>${g.count} <span class="quiet">/ ${g.valid}</span></b><span class="sm quiet clip">${k?name(k):'—'}</span>${ic('next',14)}</button>`
     }).join('')
-    return `<section class="panel pad"><div class="row"><h2>本周方向</h2>${link(q?'allIndustries':'rt:4',ui.allIndustries?'收起行业':'全部行业')}</div>
+    return `<section class="panel pad"><div class="row wrap"><h2>本周方向</h2><div class="flex wrap">${q?.directions?.length?link('mainlines','产业主线'):''}${link(q?'allIndustries':'rt:4',ui.allIndustries?'收起行业':'全部行业')}</div></div>
       <div class="wp-industries">${rows||'<div class="recap-empty">'+(q?'暂无符合条件的行业。':'缺少当周质量分布，可查看信号共振。')+'</div>'}</div>
       ${rows?'<div class="recap-caption">近 '+q.days.length+' 周变化　·　结构完好的质量前 10% 家数 / 行业有效家数</div>':''}</section>`
   }

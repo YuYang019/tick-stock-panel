@@ -41,6 +41,16 @@ function vwRail(ui,s){
   return `<aside class="panel vw-rail"><div class="row"><b>当前名单</b><small>${ui.live&&ui.tape?.tracking?.day>s.day?'周中涨幅':'周涨跌'}</small></div>
     <div class="vw-codes">${items}</div><small>第 ${1+start/10} / ${Math.ceil(group.length/10)} 页</small></aside>`
 }
+function vwValuation(s,k){
+  const v=s.quality?.valuations?.[k]
+  const cells=[['总市值','total_mv','亿'],['流通市值','circ_mv','亿'],['PE (TTM)','pe_ttm','倍'],['PE (静)','pe','倍'],['PB','pb','倍'],['PS (TTM)','ps_ttm','倍']]
+  return `<div class="vw-value" aria-label="估值快照"><small>估值 · ${esc(s.day)}${v?'':' · 当日暂无估值'}</small><div>${cells.map(([label,key,unit])=>{
+    const n=v?.[key]
+    const text=!Number.isFinite(n)?'—':(key==='pe'||key==='pe_ttm')&&n<0?'亏损':weeklyUI.num(n,2)+unit
+    return `<span><small>${label}</small><b>${text}</b></span>`
+  }).join('')}</div></div>`
+}
+
 function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
   const {btn,tag,ret,ratio,num,link}=weeklyUI
   const r=s.stocks[k],x=s.insights.rows[k],item=ui.moveGroup?.get(k)
@@ -76,6 +86,7 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
     <section class="panel vw-center">
      <div class="row wrap vw-title"><div class="flex wrap"><h2 class="pageTitle">${esc(r.name)}</h2><small>${k}</small>${tag(esc(r.l3_name||'—'))}${tags}</div>
      <div class="flex"><b>${num(d?d.close:r.close)}</b>${ret(change,2)}<small>${d?esc(d.day)+(d.stale?' 上次日收':' 日收'):s.day+' 周收'}</small></div></div>
+     ${vwValuation(s,k)}
      <div class="row wrap vw-tools"><div class="flex">
        ${[26,52].map(n=>btn('period:'+n,n+' 根','',ui.period===n?'on':'')).join('')}
        ${recent?btn('track',d?'回看周收 '+s.day.slice(5):(recent.stale?'上次日收 ':'最新日 ')+recent.day.slice(5),'','link'):''}</div>
