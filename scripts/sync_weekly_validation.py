@@ -21,7 +21,10 @@ import tempfile
 
 import polars as pl
 
-from market_oss import digest
+if __package__:
+    from .market_oss import digest
+else:
+    from market_oss import digest
 
 FIELDS = {
     "stk_limit": ["ts_code", "trade_date", "up_limit", "down_limit"],
@@ -80,10 +83,13 @@ def _link(p, target):
         shutil.copyfile(p, target)
 
 
-def _remote(folder, stage, first, end):
-    from sync_market_archive import Store, TushareClient
+def _remote(folder, stage, first, end, *, store=None, token=None):
+    if __package__:
+        from .sync_market_archive import Store, TushareClient
+    else:
+        from sync_market_archive import Store, TushareClient
 
-    store = Store()
+    store = store or Store()
     key = store.latest()
     payload = store.get(key)
     if digest(payload)[:16] != key.split("-")[-1].split(".")[0]:
@@ -110,8 +116,12 @@ def _remote(folder, stage, first, end):
             tmp = stage / (sha + ".tmp")
             tmp.write_bytes(data)
             tmp.replace(obj)
-        dest = stage / api / obj.name
-        if not dest.exists():
+        # Short local names keep the full revision path under Windows MAX_PATH.
+        dest = stage / api / (sha[:20] + '.parquet')
+        if dest.exists():
+            if digest(dest.read_bytes()) != sha:
+                raise ValueError('验证输入文件名冲突')
+        else:
             _link(obj, dest)
         if api == "suspend_d":
             params = record["params"]
@@ -120,7 +130,7 @@ def _remote(folder, stage, first, end):
             while d <= last:
                 covered.add(d)
                 d += timedelta(days=1)
-    client = TushareClient(os.environ["TUSHARE_TOKEN"])
+    client = TushareClient(token or os.environ["TUSHARE_TOKEN"])
     try:
         cal = client.query_all(
             "trade_cal",
@@ -162,8 +172,8 @@ def _remote(folder, stage, first, end):
         client.close()
 
 
-def publish(root, local=None, through=None):
-    panel = json.loads((root / "research/p0/current.json").read_bytes())
+def publish(root, local=None, through=None, *, store=None, token=None, panel=None, activate=True):
+    panel = panel or json.loads((root / "research/p0/current.json").read_bytes())
     first = date.fromisoformat(
         min(
             p.parent.name[5:]
@@ -185,10 +195,13 @@ def publish(root, local=None, through=None):
                     shutil.copyfile(p, stage / api / p.name)
             shutil.copyfile(local / "cal.parquet", stage / "cal.parquet")
         else:
-            _remote(folder, stage, first, end)
+            if store is None:
+                _remote(folder, stage, first, end)
+            else:
+                _remote(folder, stage, first, end, store=store, token=token)
         _check(stage, first, end)
         hashes = {
-            str(p.relative_to(stage)): digest(p.read_bytes())
+            p.relative_to(stage).as_posix(): digest(p.read_bytes())
             for p in sorted(stage.rglob("*.parquet"))
         }
         meta = json.dumps(
@@ -203,6 +216,8 @@ def publish(root, local=None, through=None):
             digest((dest / name).read_bytes()) != val for name, val in hashes.items()
         ):
             raise ValueError("验证数据未通过回读")
+        if not activate:
+            return rev
         pointer = Path(temp) / "pointer"
         pointer.write_text(json.dumps(dict(revision=rev)))
         pointer.replace(folder / "current.json")

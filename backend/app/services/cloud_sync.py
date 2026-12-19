@@ -16,7 +16,6 @@ from app.services.cloud_archive import (
     market,
     read,
     reconcile_market,
-    restore_research,
     write,
 )
 from app.services.cloud_personal import backup_resources, sync_personal
@@ -65,6 +64,7 @@ class CloudSync:
         self.lock = threading.Lock()
         self.phase = ""
         self.scheduler = None
+        self.research_checked = False
 
     def schedule(self, scheduler):
         self.scheduler = scheduler
@@ -185,10 +185,11 @@ class CloudSync:
                 if not pipeline_jobs.try_acquire_run_slot("cloud-sync"):
                     return
                 try:
-                    if jobs and jobs[0]["status"] in ("running", "pending", "failed"):
+                    if jobs and jobs[0]["status"] in ("running", "pending"):
                         raise ValueError("本地任务未成功")
                     allow = bool(
                         last
+                        and jobs[0]["status"] != "failed"
                         and last["status"] == "succeeded"
                         and not last["result"].get("stage_errors")
                     )
@@ -232,10 +233,8 @@ class CloudSync:
                     state.update(scan=time.time(), job=last.get("id"))
                 finally:
                     pipeline_jobs.release_run_slot("cloud-sync")
-            if cfg["research"] and (force or time.time() - state.get("research_scan", 0) >= 3600):
-                self.phase = "周线研究"
-                state.update(restore_research(stores["research"], self.root))
-                state["research_scan"] = time.time()
+            if cfg["research"]:
+                self._research(cfg, stores, state, force, failed)
             self.phase = "设备记录"
             day = datetime.now(UTC).date().isoformat()
             if state.get("heartbeat") != day:
@@ -260,7 +259,9 @@ class CloudSync:
         except Exception as exc:  # noqa: BLE001
             failed.append(self.phase)
             log.warning("cloud sync failed at %s: %s", self.phase, type(exc).__name__)
-        if failed:
+        if failed and failed == [state.get("research_error")]:
+            state.update(attempts=0, retry=0)
+        elif failed:
             n = state.get("attempts", 0)
             state.update(attempts=n + 1, retry=time.time() + [300, 900, 1800, 3600][min(n, 3)])
         else:
@@ -271,3 +272,61 @@ class CloudSync:
             *state.get("history", []),
         ][:20]
         write(self.dir / "status.json", state)
+
+    def _research(self, cfg, stores, state, force, failed):
+        from app.market_time import cn_now
+        from app.services import cloud_research as research
+
+        day = state.get("dates", {}).get("kline_daily")
+        if not day:
+            return
+        now = cn_now()
+        due = (
+            force
+            or not self.research_checked
+            or state.get("research_version") != state.get("version")
+            or state.get("validation_through") != day
+            or state.get("p0") != day.replace("-", "")
+            or time.time() - state.get("research_scan", 0) >= 3600
+        )
+        if not due or (not force and time.time() < state.get("research_retry", 0)):
+            if state.get("research_error"):
+                failed.append(state["research_error"])
+            return
+        self.phase = "核对交易日历"
+        try:
+            if research.catch_up(self.repo, day, now):
+                state["scan"] = 0
+                self.research_checked = False
+                return
+
+            def phase(label):
+                self.phase = label
+
+            self.phase = "核对周线归档"
+            result = research.refresh(
+                self.root, stores["research"], credentials(cfg), cfg["device"], day, phase, now=now
+            )
+            state.update(result)
+            self.phase = "核对周榜与中证全指"
+            state["weekly_through"] = research.verify_desk(
+                self.root, datetime.fromisoformat(day).date(), now
+            )
+            state.update(
+                research_version=state["version"],
+                research_scan=time.time(),
+                research_retry=0,
+                research_attempts=0,
+            )
+            state.pop("research_error", None)
+            self.research_checked = True
+        except Exception as exc:  # noqa: BLE001
+            n = state.get("research_attempts", 0)
+            reason = str(exc) if isinstance(exc, research.ResearchPendingError) else self.phase
+            state.update(
+                research_error=reason,
+                research_retry=time.time() + [300, 900, 1800, 3600][min(n, 3)],
+                research_attempts=n + 1,
+            )
+            failed.append(reason)
+            log.warning("weekly data sync failed at %s: %s", self.phase, type(exc).__name__)

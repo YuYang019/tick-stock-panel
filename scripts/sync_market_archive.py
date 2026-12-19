@@ -16,9 +16,11 @@ from pathlib import Path
 
 import polars as pl
 
-from market_oss import ObjectStore, digest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+if __package__:
+    from .market_oss import ObjectStore, digest
+else:
+    from market_oss import ObjectStore, digest
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.plugins.tushare.client import TushareClient  # noqa: E402
 
 PREFIX = "market-data/v1/"
@@ -48,8 +50,8 @@ LOCAL = timezone(timedelta(hours=8))
 
 
 class Store(ObjectStore):
-    def __init__(self):
-        super().__init__(PREFIX, acl=None)
+    def __init__(self, connection=None):
+        super().__init__(PREFIX, acl=None, connection=connection)
 
     def latest(self):
         return max(
@@ -305,14 +307,14 @@ def publish(store, head, catalog, changed, today):
     return key
 
 
-def run(store, client, today):
+def run(store, client, today, *, research_only=False):
     head = store.latest()
     data = store.get(head)
     if digest(data)[:16] != head.split("-")[-1].split(".")[0]:
         raise ValueError("清单校验失败")
     catalog = json.loads(gzip.decompress(data))
     files = catalog["files"]
-    if catalog["asof"] > today:
+    if catalog["asof"] > today and not research_only:
         raise ValueError("清单日期晚于当前日期")
     baseline = catalog.setdefault("sync_baseline", catalog["asof"])
     start = min(
@@ -325,11 +327,18 @@ def run(store, client, today):
         "trade_cal", dict(exchange="SSE", start_date=start, end_date=today)
     )
     days = calendar_days(cal, start, today)
+    wanted = {"daily_basic", "stk_limit", *FINANCE}
+    if research_only and (not days or days[-1] != today):
+        raise ValueError("日线目标不是已确认的交易日")
     print("交易日历", start, days[-1], len(days), flush=True)
-    changed, failures = set(), []
+    changed = set()
+    failures = [item for item in catalog.get("sync_pending", []) if research_only and item[0] not in wanted]
+    previous_failures = len(failures)
     count = 0
     for job in list(jobs(files, days, today, baseline)):
         api, part, day = job
+        if research_only and api not in wanted:
+            continue
         try:
             df = read_job(client, files, job, today)
             if save(store, files, job, df, today):
@@ -341,9 +350,9 @@ def run(store, client, today):
             print("待补", *failures[-1], flush=True)
     if changed or failures != catalog.get("sync_pending", []):
         catalog["sync_pending"] = failures
-        head = publish(store, head, catalog, changed, today)
+        head = publish(store, head, catalog, changed, max(today, catalog["asof"]))
     print("清单", head, "变更分区", count, "待补", len(failures))
-    return int(bool(failures))
+    return int(len(failures) > previous_failures)
 
 
 def main():

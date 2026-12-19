@@ -3621,7 +3621,7 @@ function listQuoteParams(extColumns?: string, includeEvents = false, asOf?: stri
 }
 
 export type CloudConfig = {bucket:string;region:string;enabled:boolean;personal:boolean;research:boolean;device?:string;resources?:boolean}
-export type CloudStatus = {configured:boolean;config:CloudConfig;phase:string;version?:number;private_version?:number;dates?:Record<string,string>;p0?:string;devices?:number;seen?:Record<string,string>;tables?:Record<string,number>;last_success?:number;retry?:number;failed?:string[];pending_files?:number;pending_review?:Record<string,number>;statements?:number;symbols?:number;bundles?:string[];conflicts:{name:string;token:string}[];history?:{time:number;failed:string[];version:number}[]}
+export type CloudStatus = {configured:boolean;config:CloudConfig;phase:string;version?:number;private_version?:number;dates?:Record<string,string>;p0?:string;validation_through?:string;weekly_through?:string;research_retry?:number;devices?:number;seen?:Record<string,string>;tables?:Record<string,number>;last_success?:number;retry?:number;failed?:string[];pending_files?:number;pending_review?:Record<string,number>;statements?:number;symbols?:number;bundles?:string[];conflicts:{name:string;token:string}[];history?:{time:number;failed:string[];version:number}[]}
 export const api = {
   cloudStatus: () => request<CloudStatus>('/api/cloud-sync', { quiet:true }),
   weeklyCloud: (items:Record<string,string>,base:Record<string,string>) => request<{items:Record<string,string>|null}>('/api/cloud-sync/weekly',{method:'POST',quiet:true,body:JSON.stringify({items,base})}),

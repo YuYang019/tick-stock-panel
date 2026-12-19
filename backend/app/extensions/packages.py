@@ -441,10 +441,14 @@ def schedule_managed_extensions(app: FastAPI, context: ExtensionContext) -> None
     if context.register_interval is None:
         return
     pending = getattr(app.state, "managed_schedules", {})
+    if not hasattr(app.state, 'managed_data_checks'):
+        app.state.managed_data_checks = {}
     for extension_id in list(pending):
         hook = pending.pop(extension_id)
         try:
             hook(context)
+            if extension_id == 'research.weekly-desk':
+                app.state.managed_data_checks[extension_id] = inspect.getmodule(hook)
         except Exception:  # noqa: BLE001 — Optional jobs must not prevent the host from starting.
             import logging
 

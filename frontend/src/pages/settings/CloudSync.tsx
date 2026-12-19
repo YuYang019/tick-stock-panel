@@ -29,7 +29,7 @@ export default function CloudSync(){
   const save=(yes:boolean)=>act(async()=>{await api.cloudConfigure(cfg,ak,sk,yes);if(yes){setDraft(undefined);setAk('');setSk('')}},yes?'配置已保存':'连接正常')
   const attention=data.failed?.length||data.conflicts.length||data.pending_files
   const status=!data.configured?'未配置':!data.config.enabled?'已暂停':data.phase|| (attention?'待处理':data.last_success?'同步完成':'等待首次同步')
-  const rows=[['股票日线',data.dates?.kline_daily],['指数日线',data.dates?.kline_index_daily],['ETF 日线',data.dates?.kline_etf_daily],...(data.config.research?[['周线研究 · P0',data.p0?.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3')]]:[]),...(data.config.personal?[['交割单原件',data.statements==null?'待检查':`${data.statements} 份`],['自选股',data.symbols==null?'待检查':`${data.symbols} 只`]]:[])]
+  const rows=[['股票日线',data.dates?.kline_daily],['指数日线',data.dates?.kline_index_daily],['ETF 日线',data.dates?.kline_etf_daily],...(data.config.research?[['周线研究 · P0',data.p0?.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3')],['交易日历、限价与停牌',data.validation_through],['周榜及指数校验',data.weekly_through]]:[]),...(data.config.personal?[['交割单原件',data.statements==null?'待检查':`${data.statements} 份`],['自选股',data.symbols==null?'待检查':`${data.symbols} 只`]]:[])]
   return <section className="max-w-4xl min-w-0 space-y-5 text-sm text-foreground">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
       <div className="flex items-center gap-2"><Cloud size={21}/><h2 className="text-lg font-semibold">云端同步</h2><span className={attention?'text-amber-600':'text-muted'}>{status}</span></div>
@@ -45,7 +45,7 @@ export default function CloudSync(){
     </form>}
     {data.configured&&<>
       <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">{[['上次成功同步',date(data.last_success)],['行情版本',data.version?`V${data.version}`:'待发布'],['已登记设备',data.devices??'待检查']].map(([k,v])=><div key={k}><dt className="text-xs text-muted">{k}</dt><dd className="mt-1 font-medium tabular-nums">{v}</dd></div>)}</dl>
-      {!!data.failed?.length&&<p role="alert" className="text-amber-600">{data.failed.join('、')}暂未同步，下次重试：{date(data.retry)}</p>}
+      {!!data.failed?.length&&<p role="alert" className="text-amber-600">{data.failed.join('、')}，下次重试：{date(data.retry||data.research_retry)}</p>}
       {data.config.personal&&!!data.pending_files&&<details className="text-amber-600"><summary className="cursor-pointer">{data.pending_files} 份交割单有待核对记录，未确认的行未入账</summary>{Object.entries(data.pending_review??{}).map(([sha,count],i)=><div className="flex justify-between py-2" key={sha}><span>原件 {i+1} · {count} 行待确认</span><a className="underline" href={`/api/cloud-sync/statement/${sha}`}>下载原件</a></div>)}</details>}
       {data.conflicts.map(c=><div key={c.token} className="flex flex-wrap gap-2 items-center"><span className="break-all">版本冲突 · {c.name}</span>{(['local','remote'] as const).map(k=><button key={k} disabled={busy} className={button} onClick={()=>act(()=>api.cloudResolve(c.token,k),'已提交处理')}>{k==='local'?'保留本机':'采用云端'}</button>)}</div>)}
       <div><h3 className="font-semibold pb-2">数据覆盖</h3>{rows.map(([k,v])=><div key={k} className="flex justify-between gap-3 border-t border-border py-3"><span>{k}</span><span className="tabular-nums">{v||'待检查'}</span></div>)}</div>

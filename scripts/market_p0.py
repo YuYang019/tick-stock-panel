@@ -18,9 +18,14 @@ from pathlib import Path
 
 import polars as pl
 
-from market import checked, write_checked
-from market_oss import ObjectStore, digest
-from sync_market_archive import FINANCE, LOCAL, Store, TushareClient, calendar_days
+if __package__:
+    from . import checked, write_checked
+    from .market_oss import ObjectStore, digest
+    from .sync_market_archive import FINANCE, LOCAL, Store, TushareClient, calendar_days
+else:
+    from market import checked, write_checked
+    from market_oss import ObjectStore, digest
+    from sync_market_archive import FINANCE, LOCAL, Store, TushareClient, calendar_days
 
 DC_START = "20241220"
 
@@ -400,11 +405,13 @@ def validate(root, m, days):
             check_day(pl.read_parquet(path(root, files[api + "/" + day])), day, keys)
 
 
-def sync(store, raw, client, root, full=False):
+def sync(store, raw, client, root, full=False, *, target=None, before_publish=None):
     prev = load(store)
     old = prev["files"] if prev else {}
     head, files, days, quarters = raw_index(raw)
     end = days[-1]
+    if target is not None and end != target:
+        raise ValueError("原始估值日期与盘后目标不一致")
     if prev and (end < prev["end"] or days[0] != prev["start"]):
         raise ValueError("归档窗口倒退或起点变化")
     calendar = client.query_all(
@@ -482,6 +489,10 @@ def sync(store, raw, client, root, full=False):
         days=len(days),
     )
     validate(root, m, days)
+    if before_publish:
+        before_publish(m)
+    if raw.latest() != head:
+        raise ValueError("研究计算期间原始归档已变化")
     version = publish(store, root, m, prev)
     restore(store, root, version)
     return version
