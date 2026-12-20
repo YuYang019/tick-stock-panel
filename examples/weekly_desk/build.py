@@ -79,6 +79,7 @@ def build(dest):
             "backend/shift.py",
             "backend/lifecycle.py",
             "backend/journey.py",
+            "backend/daily_repair.py",
             "backend/priority_snapshot.py",
             "backend/review_decision.py",
             "backend/portfolio_risk.py",

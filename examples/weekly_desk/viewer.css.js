@@ -178,6 +178,17 @@ main.vw-active .foot{display:none}
 .jr-facts p{margin:4px 0}
 .jr-facts .jr-head{border-top:var(--sep);margin:11px 0 6px;padding-top:10px}
 .jr-facts .jr-next{color:var(--amber);background:color-mix(in srgb,var(--amber) 8%,var(--bg));border-radius:6px;margin:8px 0;padding:8px 10px}
+.jr-facts .jr-repair{display:block;width:100%;text-align:left;background:var(--tint);border:1px solid var(--bd);border-left:3px solid var(--action);border-radius:6px;padding:8px 10px;margin:8px 0;color:var(--ink);font-size:13px;line-height:1.6}
+.jr-facts .jr-repair>span{display:block}
+.jr-facts .jr-repair>.row{display:flex;justify-content:space-between;margin:2px 0}
+.jr-facts .jr-repair strong,.jr-facts .jr-repair b{color:var(--blue)}
+.jr-facts button.jr-repair:hover,.jr-facts button.jr-repair:focus-visible{border-color:var(--action)}
+.jr-facts .jr-lost{border-left-color:var(--amber)}
+.jr-facts .jr-lost b{color:var(--amber)}
+.jr-focus .vw-center .chartwrap{padding-bottom:55px;min-height:475px}
+.jr-focus .jr-log summary{padding-block:3px}
+.jr-key{border-bottom:var(--sep);padding-bottom:4px;margin-bottom:5px}
+.jr-key b{color:var(--amber)}
 .jr-facts summary{color:var(--blue);cursor:pointer}
 .jr-facts .link{font-size:13px;padding:0}
 .jr-facts details{font-size:12px;color:var(--mut)}
@@ -237,5 +248,7 @@ main.vw-active .foot{display:none}
 @container(max-width:805px){
  .jr-replay .vw-shell>.vw-center{height:auto}
  .jr-replay .chartwrap{height:455px}
+ .jr-focus{scroll-margin-top:52px}
+ .jr-focus .vw-center .chartwrap{height:545px;padding-bottom:110px}
 }
 `

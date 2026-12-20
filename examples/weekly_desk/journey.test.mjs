@@ -54,3 +54,19 @@ test('batch cutoff follows covered quotes, never an unrelated tape or mixed date
   assert.deepEqual(quotes(snap,ui,['A','B'],false),{day:'2023-06-05',prices:[14,null]})
   assert.deepEqual(quotes(snap,ui,['A','B'],true),{day,prices:[12,15]})
 })
+
+test('40 日前低按确认日点亮，切股、版本不符和提前失守都不标注',()=>{
+  const {merge,chart}=Function('swingValidDay',js+';return {merge:journeyRepairs,chart:journeyRepairChart}')(d=>/^\d{4}-\d\d-\d\d$/.test(d))
+  const f={day,origin:'2023-05-15',week:'2023-05-26',market:.015,low:27,level:28,buffer:.3,close:32,lost:null}
+  const data={...x,days:x.days.map(d=>({...d}))}
+  const reply={meta:x.meta,symbol,through:day,repairs:{[day]:f,[first.day]:f}}
+  merge({...reply,symbol:'000837.SZ'},data)
+  merge({...reply,meta:{...x.meta,source_id:'changed'}},data)
+  merge({...reply,repairs:{[day]:{...f,lost:'2023-06-05'}}},data)
+  assert.ok(!data.days[1].repair)
+  merge(reply,data)
+  assert.ok(!data.days[0].repair)
+  assert.deepEqual(chart(data.days[1].repair).support,{date:day,value:28})
+  assert.deepEqual(chart(f).markers.map(x=>x.label),['前低','跌破收回'])
+  assert.equal(chart({...f,lost:'2023-06-05'}).markers.at(-1).label,'失守')
+})

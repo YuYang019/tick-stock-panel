@@ -65,7 +65,45 @@ function journeyRounds(x,r){
   return '<div class="jr-rounds"><div class="row"><b>历次回撤与修复</b><small>最近 '+items.length+' 次 · 从首次跌一成计时</small></div>'+
     '<div class="jr-round quiet"><span>首次跌一成</span><span>走势</span><span>最大回撤</span><span>收复日期</span><span>修复用时</span><span>后续表现</span></div>'+items.join('')+'</div>'
 }
-function journeyReview(r,w){
+// Merge the optional observation only after checking the chart and weekly source.
+// Replay rows carry the facts visible at their own close, never a later failure.
+function journeyRepairs(reply,x){
+  if(!reply?.meta||reply.symbol!==x.symbol||reply.meta.source_id!==x.meta.source_id||
+    reply.meta.day!==x.meta.day||reply.through!==x.days.at(-1).day)return
+  const index=new Map(x.days.map((r,i)=>[r.day,i]))
+  for(const r of x.days){
+    const f=reply.repairs?.[r.day]
+    if(!f||![f.day,f.week,f.origin].every(swingValidDay)||f.origin>=f.day||f.week>=f.day||
+      !index.has(f.day)||r.day<f.day||index.get(r.day)-index.get(f.day)>3||
+      ![f.level,f.low,f.close,f.market,f.buffer].every(Number.isFinite)||f.market<.01||
+      f.low<=0||f.buffer<=0||f.low>=f.level-f.buffer||f.close<=f.level||
+      Math.abs(x.days[index.get(f.day)].close-f.close)>.005||
+      f.lost&&(!swingValidDay(f.lost)||f.lost<=f.day||f.lost>r.day||!index.has(f.lost)||x.days[index.get(f.lost)].close>=f.level))continue
+    r.repair=f
+  }
+}
+function journeyRepairNote(r,detail){
+  const f=r.repair
+  if(!f)return ''
+  const {num,ret}=weeklyUI
+  const title=f.lost?'收回后曾再度失守':'跌破后收回 40 日前低'
+  const text=f.lost?f.lost.slice(5)+' 收盘又跌破 '+num(f.level)+' 元。':
+    '盘中跌至 '+num(f.low)+' 元，收盘站回 '+num(f.level)+' 元上方。'
+  const header='<span class="row"><b>'+title+'</b><small>'+f.day.slice(5)+'</small></span>'
+  if(detail)return '<button class="jr-repair'+(f.lost?' jr-lost':'')+'" data-repair="'+(f.lost||f.day)+'">'+
+    header+text+'<span class="row"><span>当日市场普涨</span><strong>在日 K 上看 →</strong></span></button>'
+  return '<div class="jr-repair'+(f.lost?' jr-lost':'')+'">'+header+
+    '<span>'+f.origin.slice(5)+' 前低 '+num(f.level)+' 元</span><span>'+f.day.slice(5)+' 最低 '+num(f.low)+' 元，收盘 '+num(f.close)+' 元</span>'+
+    '<span>市场普涨 · 涨跌中位数 '+ret(f.market,2)+'</span>'+
+    (f.lost?text:'<b>关注收盘能否守住 '+num(f.level)+' 元</b>')+
+    '<details><summary>为什么标在这里？</summary>'+f.week+' 入榜后十个交易日内，跌破此前 40 日最低价超过 '+num(f.buffer)+' 元后收回。缓冲取此前 20 日 ATR14 中位数的四分之一，市场涨跌中位数至少 +1%。仅作观察，价格为前复权。</details></div>'
+}
+function journeyRepairChart(f){
+  const markers=[{date:f.origin,label:'前低',above:false},{date:f.day,label:'跌破收回',above:true}]
+  if(f.lost)markers.push({date:f.lost,label:'失守',above:false})
+  return {visibleBars:44,support:{date:f.day,value:f.level},markers}
+}
+function journeyReview(r,w,detail){
   const {num,ret,pct,ratio}=weeklyUI,q=r.rounds?.at(-1),ma=w?.ma10,p=r.close
   const gap=ratio(p,ma),ref=q?.high||ma
   const status=r.priority?(r.draw<=-.2?'翻倍后回撤达到两成':'深度回撤后尚未收复'):
@@ -82,7 +120,7 @@ function journeyReview(r,w){
     (r.priority?'<p>优先复核 · 第 '+q.number+' 次回撤，'+q.deep.slice(5)+' 触及两成，前高 '+num(q.high)+' 元。</p>':'')+
     (r.reclaimed?'<p>从回撤一成算起用 '+q.duration+' 个交易日收复 '+num(r.reclaimed)+' 元。'+(q.deep?'距触及两成 '+r.elapsed+' 日。':'')+'</p>':'')+
     '<div class="jr-next"><b>走势复核</b>　'+next+
-      (gap>=.30?' 高出十周线 '+pct(gap,1,false)+'，追高风险较大。':gap<0?' 低于十周线，留意周收风险。':'')+'</div>'+link+'</div>'+
+      (gap>=.30?' 高出十周线 '+pct(gap,1,false)+'，追高风险较大。':gap<0?' 低于十周线，留意周收风险。':'')+'</div>'+journeyRepairNote(r,detail)+link+'</div>'+
     (r.incomplete?'<small>本轮有缺价，仅按可见收盘统计。</small>':'')+
     (r.gain!=null?'<div class="jr-two"><div><small>首次转强以来</small><b>'+ret(r.gain,2)+'</b><small>'+r.events[0].day.slice(5)+' · '+num(r.events[0].price)+' 元</small></div>'+
       '<div><small>'+(q?(ref>p?'回到前高还需涨':'回到原前高'):'回到十周线')+'</small><b>'+pct(ratio(ref,p),2)+'</b><small>'+num(p)+' → '+num(ref)+' 元</small></div></div>'+
@@ -102,7 +140,7 @@ function journeyFacts(x,r,k,s){
       '<button class="link" data-a="jrPeer:'+esc(p.symbol)+'">'+label+'</button>':label
   }
   const old=w?.old?'<small>四周前领涨 · '+name(w.old,w.old_name)+(w.old===w.leaders[0].symbol?'，仍居首位':'')+'</small>':''
-  return '<section class="jr-facts">'+journeyReview(r,w)+
+  return '<section class="jr-facts">'+journeyReview(r,w,!!s)+
     '<div class="row jr-head"><b>股性变化</b><small>前 20 日　→　近 20 日</small></div>'+change('最大回撤','draw')+change('三日修复率','repair')+
     '<details><summary>怎么算的？</summary>收盘较 120 日最低收盘首次反弹三成，记为转强。每轮跟踪 240 个交易日，按本轮最高收盘每次回撤一成时固定前高，收回后重新计次。翻倍后回撤两成且未收复时提示优先复核。收复后跟踪 20 日，收盘跌回前高下方单列，低于前高九成标记再次失守。最大回撤按收盘计算。下跌后三日收回跌前价格算修复，只统计已走满三日的下跌。'+
     (r.now?'近段修复 '+r.now.repaired+' / '+r.now.drops+' 次。':'')+'资料不足显示 —。仅供研究，不改变原有交易规则。</details>'+
@@ -128,7 +166,9 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
   async function read(){
     slot.innerHTML='<small>正在核对转强、回撤与修复…</small>'
     try{
-      const reply=await ctx.api.extensionRequest('research.weekly-desk','journey?as_of='+asOf+'&through='+day+'&symbol='+k,{timeoutMs:120000,quiet:true})
+      const request=path=>ctx.api.extensionRequest('research.weekly-desk',path+'?as_of='+asOf+'&through='+day+'&symbol='+k,{timeoutMs:120000,quiet:true})
+      const repair=request('daily-repair').catch(()=>null)
+      const reply=await request('journey')
       if(closed||!slot.isConnected)return
       if(reply.unavailable){
         slot.innerHTML='<small>截止日行情尚未齐备，请回看周收或更新后重试。</small>'
@@ -141,6 +181,20 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
         const at=e.target.closest('[data-jump]')?.dataset.jump
         if(at)open({journey:x,at})
       }
+      repair.then(data=>{
+        if(closed||!slot.isConnected)return
+        journeyRepairs(data,x)
+        if(r.repair){
+          facts.querySelector('.jr-next')?.insertAdjacentHTML('afterend',journeyRepairNote(r,true))
+          facts.onclick=e=>{
+            const at=e.target.closest('[data-repair]')?.dataset.repair
+            if(at)open({journey:x,at})
+          }
+        }
+        const past=x.days.filter(d=>d.repair?.day===d.day&&d.day!==r.repair?.day)
+        if(past.length)slot.insertAdjacentHTML('beforeend','<details class="jr-log"><summary>前低收回记录 · '+past.length+'</summary>'+
+          past.reverse().map(d=>'<button class="row link" data-jump="'+d.day+'">'+d.day+' · 收回 40 日前低　查看日 K</button>').join('')+'</details>')
+      })
       daily=journeyMarkers(r)
       paint()
     }catch{
@@ -154,6 +208,7 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
 }
 function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
   const {journey:x,at}=anchor,days=x.days
+  const previousHeight=target.style.height
   const host=target.ownerDocument.createElement('div')
   host.style.height='100%'
   target.replaceChildren(host)
@@ -179,6 +234,15 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
     for(const b of box.querySelectorAll('[data-step]'))b.disabled=b.dataset.step==='-1'?i===0:i===days.length-1
     const opts={mode:'detail',symbol:k,period:'daily',asOf:r.day,visibleBars:110,
       expectedClose:r.close??undefined,level:r.rounds?.at(-1)?.high,markers:hideMarkers?[]:journeyMarkers(r)}
+    box.classList.toggle('jr-focus',!!r.repair)
+    target.style.height=r.repair?'100%':previousHeight
+    if(r.repair){
+      delete opts.level
+      const rounds=box.querySelector('.jr-rounds')
+      if(rounds)rounds.outerHTML='<details class="jr-log"><summary>历次回撤与修复</summary>'+rounds.outerHTML+'</details>'
+      Object.assign(opts,journeyRepairChart(r.repair))
+      box.querySelector('[data-steps]').insertAdjacentHTML('afterbegin','<div class="jr-key"><b>40 日前低 '+weeklyUI.num(r.repair.level)+'</b>　'+r.repair.day.slice(5)+' 跌破后收回'+(r.repair.lost?'　'+r.repair.lost.slice(5)+' 再次失守':'')+'</div>')
+    }
     if(chart)chart.update(opts)
     else chart=ctx.ui?.mountStockChart?.(host,opts)
     if(!chart)host.textContent='请更新主程序以启用内嵌行情图'
@@ -190,7 +254,12 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
     if(a?.step)paint(a.step==='last'?days.length-1:+slider.value+Number(a.step))
   }
   paint(days.findIndex(r=>r.day===at))
-  return ()=>{if(footer)footer.hidden=false;chart?.unmount()}
+  if(box.classList.contains('jr-focus')){
+    box.ownerDocument.defaultView.requestAnimationFrame(()=>{
+      if(box.isConnected)box.scrollIntoView({block:'start',behavior:'instant'})
+    })
+  }
+  return ()=>{target.style.height=previousHeight;if(footer)footer.hidden=false;chart?.unmount()}
 }
 
 // The batch is limited to the visible page. The original selection, ranks,

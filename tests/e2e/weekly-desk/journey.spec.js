@@ -71,3 +71,32 @@ test('优先复核只过滤当前观察名单，返回和恢复不改原顺序',
   await bar.getByRole('button').click()
   expect(await order()).toEqual(before)
 })
+
+test('前低收回提示打开同一张日 K，退回前一天移除标注',async ({desk,page})=>{
+  const {app,click,day}=desk
+  // The synthetic host has no natural recovery. Reuse its dated rows and
+  // source identity, simulating only the optional repair event.
+  await page.route('**/daily-repair?*',async route=>{
+    const res=await route.fetch({url:route.request().url().replace('/daily-repair?', '/journey?')})
+    const {meta,symbol,days}=await res.json()
+    const close=days.at(-1).close
+    const f={day,origin:days.at(-30).day,week:days.at(-6).day,low:close*.9,
+      close,buffer:close*.01,level:close*.95,market:.02,lost:null}
+    await route.fulfill({json:{meta,symbol,through:day,repairs:{[day]:f}}})
+  })
+  const field=app.locator('#dx-input')
+  await field.fill('600098')
+  await field.press('ArrowDown')
+  await field.press('Enter')
+  await app.locator('button[data-repair]').click()
+  await nativeChart(page)
+  await expect(page.locator('[slot="native-chart"]').getByRole('button',{name:'日K',exact:true})).toHaveAttribute('aria-pressed','true')
+  await expect(app.locator('.jr-key')).toContainText('跌破后收回')
+  await app.locator('[data-step="-1"]').click()
+  await expect(app.locator('.jr-key,.jr-repair')).toHaveCount(0)
+  await app.locator('[data-step="1"]').click()
+  await expect(app.locator('.jr-key')).toBeVisible()
+  await click('endReplay')
+  await expect(app.locator('button[data-repair]')).toBeVisible()
+  await nativeChart(page)
+})
