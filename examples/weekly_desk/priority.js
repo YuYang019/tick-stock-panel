@@ -163,7 +163,7 @@ function wdRankView(ui,s,{spark,star,strategy,mini}){
         (!ui.keyword||[k,r.name,r.l1_name,r.l3_name,...(r.concepts||[])].join(' ').toLowerCase().includes(ui.keyword.toLowerCase()))
     })
     if(ui.ord==='original')return keys
-    return wdRankSort(keys,k=>ui.ord==='quality'?s.quality.rows[k].score:
+    return wdRankSort(keys,k=>ui.ord==='burst'?(s.quality.rows[k].burst?-1*(s.quality.rows[k].burst.rank??s.quality.rows[k].burst.total+1):null):ui.ord==='quality'?s.quality.rows[k].score:
       ['r4','vol','rps'].includes(ui.ord)?s.stocks[k][ui.ord]:s.insights.rows[k].scores[m].total)
   }
   function row(k,i){
@@ -174,7 +174,7 @@ function wdRankView(ui,s,{spark,star,strategy,mini}){
       r.trend_rank?'突破原榜 #'+r.trend_rank:r.reversal_rank?'收复原榜 #'+r.reversal_rank:
       q.rank?'质量原榜 #'+q.rank:'强势 '+(x.power??'—')+' / 13 周'
     const phase=risk?(x.signals.filter(a=>['blade','failure','stall','upthrust','climax','high'].includes(a)).map(a=>s.insights.labels[a])[0]||d.stage):d.stage
-    const measure={r4:'4 周 '+pct(r.r4),quality:'质量 '+num(q.score,1),rps:'强度 '+num(r.rps,1),vol:'量比 '+num(r.vol)}[ui.ord]||
+    const measure={burst:'爆发力 '+num(q.burst?.score,1),r4:'4 周 '+pct(r.r4),quality:'质量 '+num(q.score,1),rps:'强度 '+num(r.rps,1),vol:'量比 '+num(r.vol)}[ui.ord]||
       (x.signals.includes('leader')?'价格领先 · 前 '+pct(x.peer,1,false):'同行守线 '+x.above+'/'+x.peers)
     const reasons=['trend','quality','near','alert','cycle','leaders']
     const via=reasons.includes(cat)?cat:reasons.find(id=>s.priority.source[k]?.includes(id))
@@ -217,7 +217,7 @@ function wdRankView(ui,s,{spark,star,strategy,mini}){
       (ui.accountBlock?tag(esc(ui.accountBlock)):'')+'</div><div class="flex wrap">'+btn('sectors','行业筛选'+(ui.sector?' · '+esc(ui.sector):''),'filter',ui.sectors?'btn teal':'btn')+btn('boards','更多榜单','','link')+btn('export','交给金融 Agent','agent','link')+search(ui.keyword,'名称、代码、行业或概念')+'</div></div>'+
       '<div class="wp-cats '+(ui.moreCats?'wp-show':'')+'">'+wdRankGroups.map(([label,pairs])=>'<div><small>'+label+'</small>'+pairs.map(([k,name])=>btn('category:'+k,name+' <span>'+universe(k).length+'</span>','','wp-cat '+(k===cat?'on':''))).join('')+'</div>').join('')+btn('moreCats',ui.moreCats?'收起分类 ↑':'全部分类 ↓','','wp-more link')+'</div>'+
       '<div class="wp-board-grid">'+sidebar+'<div class="wp-main"><div class="wp-breakdown"><div class="row wrap"><div class="flex wrap"><b>'+wdModels[m][0]+'</b>'+(cat==='first'?'合并 '+count+' 次入选，去重后 '+source+' 只':wdLabels[cat]+' · '+source+' 只')+'</div>'+
-      '<div class="flex wrap"><select class="select" id="sort" aria-label="排序方式">'+[['score',risk?'风险分 ↓':'分类评分 ↓'],['original',cat==='first'?'合并原序':'原始顺序'],['quality','质量分 ↓'],['rps','13 周强度 ↓'],['r4','近 4 周涨幅 ↓'],['vol','量比 ↓']].map(([k,v])=>'<option value="'+k+'" '+(ui.ord===k?'selected':'')+'>'+v+'</option>').join('')+'</select>'+
+      '<div class="flex wrap"><select class="select" id="sort" aria-label="排序方式">'+[['score',risk?'风险分 ↓':'分类评分 ↓'],['original',cat==='first'?'合并原序':'原始顺序'],['quality','质量分 ↓'],['burst','爆发力 ↓'],['rps','13 周强度 ↓'],['r4','近 4 周涨幅 ↓'],['vol','量比 ↓']].map(([k,v])=>'<option value="'+k+'" '+(ui.ord===k?'selected':'')+'>'+v+'</option>').join('')+'</select>'+
       '<label>每页 <input type="number" class="select" aria-label="每页只数" min="1" step="1" id="wp-size" value="'+ui.size+'"> 只</label>'+
       (risk?'<b>分高代表更需复核风险</b>':'<label><input type="checkbox" id="wp-skip" '+(ui.skipHot?'checked':'')+'> 隐藏 13 周涨幅超 '+pct(ui.rules.maxGain,0,false)+'</label>')+'</div></div>'+
       '<details><summary>'+wdFactors(m).map((x,i)=>x+' '+s.insights.weights[m][i]).join('　')+'　评分说明</summary><div class="sm mt">按全池数据计算，再对当前筛选结果完整排序。相同分数保留原序。缺项按有效权重折算，不足 80% 不评分。点击分数看分项。不同组只在同一口径内比较。交易规则中可调整权重。研究分不代表预期收益，不影响原榜或仓位。</div></details></div>'+

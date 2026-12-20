@@ -85,7 +85,7 @@ function lifeSummary(info){
     else groups.set(e.day,e)
   }
   const events=[...groups.values()]
-  const legacy=info.weeks.filter(r=>r.rank_version==='priority-1').length
+  const legacy=info.weeks.filter(r=>['priority-1','priority-2'].includes(r.rank_version)).length
   const missing=info.weeks.length-info.archive_weeks
   const status=events.some(r=>r.type==='short')?'曾入优先十只':missing?'已归档周未入选，缺 '+missing+' 周':'未入优先十只'
   const history=info.milestones
@@ -155,7 +155,7 @@ function lifeReplay(node,target,ctx,s,k,start){
       const verdict=!(p>0&&line>0)?'本周缺少价格或均线':p<line?'十周失守，查看趋势仓退出条件':r.events.includes('eligible')?'个股达标，仍需名额和现金':r.events.includes('reset')?'仅整理再突破试验':'观察'
       const foot=node.closest('main')?.querySelector('footer.foot')
       if(foot)foot.innerHTML='<span>'+r.day+' · 回放截止周 · 前复权</span>'
-      node.querySelector('[data-life-facts]').innerHTML=`<div class="life-band"><b>${r.day} 周收　${num(p)}</b><span>十周线 ${num(line)}　${ret(ratio(p,line))}</span>${lifeMA(w,p)}${tag(esc(m))}<b>${verdict}</b></div><div class="sm mt">${r.archived?(r.rank?(r.rank_version==='priority-1'?'旧版综合 #':'综合 #')+r.rank:'当周榜外')+' · '+(r.events.includes('short')?'入选':'未入')+'优先十只':'该周缺榜单归档'}　${notes.join(' · ')||'本周无新信号'}　13 周 ${ret(r.gain13)}　相对强度 ${num(r.rps,1)}　量比 ${num(r.volume_ratio)} ×</div>`
+      node.querySelector('[data-life-facts]').innerHTML=`<div class="life-band"><b>${r.day} 周收　${num(p)}</b><span>十周线 ${num(line)}　${ret(ratio(p,line))}</span>${lifeMA(w,p)}${tag(esc(m))}<b>${verdict}</b></div><div class="sm mt">${r.archived?(r.rank?(['priority-1','priority-2'].includes(r.rank_version)?'旧版综合 #':'综合 #')+r.rank:'当周榜外')+' · '+(r.events.includes('short')?'入选':'未入')+'优先十只':'该周缺榜单归档'}　${notes.join(' · ')||'本周无新信号'}　13 周 ${ret(r.gain13)}　相对强度 ${num(r.rps,1)}　量比 ${num(r.volume_ratio)} ×</div>`
       for(const b of node.querySelectorAll('[data-step]'))b.disabled=+b.dataset.step>0?index===rows.length-1:index===0
       const options={mode:'detail',period:'weekly',symbol:k,asOf:r.day,expectedClose:p,visibleBars:52,markers:lifeMarkers(rows,r.day)}
       if(chart)chart.update(options)

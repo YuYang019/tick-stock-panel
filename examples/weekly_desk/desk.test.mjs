@@ -552,7 +552,7 @@ test('quality is independent of weekly picks, keeps ranks and rejects stale snap
   const board={ready:true,day:end,picks:[codes[0]],focus_picks:[],candidates:[{symbol:codes[0],trend_rank:1}]}
   const rows=Object.fromEntries(stocks.map(({symbol},i)=>[symbol,{rank:i+1,total:3,score:95-i,intact:i!==2,
     top:true,broken:i===2,path:[12,22,35],candle:{long_upper:true,heavy:true,rejection:true}}]))
-  const quality_v1={day:end,version:'quality-v1',watch_only:true,total:3,rows,industries:[],days:[end]}
+  const quality_v1={day:end,version:'quality-v2',watch_only:true,total:3,rows,industries:[],days:[end]}
   const build=q=>deskSnapshot({day:end,stocks,quality_v1:q},board,null)
   const model=build(quality_v1)
   const ui={view:1,mode:6,filter:'off',ord:'rank',page:0,keyword:'',plans:[],watches:new Set()}
@@ -620,7 +620,7 @@ test('the recap keeps market, sector and price evidence alongside the decision',
       r.swing.market=market
       r.columns.push('l3_name','vol','r13','prev_close')
       for(const row of r.rows)row.push('医疗设备',1.8,.4,34)
-      r.quality_v1={day:end,version:'quality-v1',watch_only:true,total:codes.length,
+      r.quality_v1={day:end,version:'quality-v2',watch_only:true,total:codes.length,
         days:[-4,-3,-2,-1,0].map(i=>dateAt(i)),
         industries:[{name:'医疗设备',valid:5,count:2,counts:[0,1,1,1,2]}],
         rows:Object.fromEntries(codes.map((k,i)=>[k,{rank:i+1,total:codes.length,score:99-i,
@@ -694,7 +694,7 @@ test('score the whole pool before paging, keep the original order and do not con
       r.swing.market=market
       r.columns.push('vol','r13','prev_close','m10','l3_name','rps','l1_name')
       r.rows=keys.map((k,i)=>[k,'样本'+(i+1),35,1.2,k===last ? .8 : .2,34,30,'电子',98,'电子'])
-      r.quality_v1={day:end,version:'quality-v1',watch_only:true,total:keys.length,days:[end],industries:[],
+      r.quality_v1={day:end,version:'quality-v2',watch_only:true,total:keys.length,days:[end],industries:[],
         rows:rows((k,i)=>({rank:i+1,total:keys.length,score:95-i,top:i===0,intact:true,hold:20}))}
     }else if(path.startsWith('plans?')){
       r.rows=keys.map(k=>[k,...r.rows[0].slice(1)])

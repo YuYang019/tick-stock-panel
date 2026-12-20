@@ -342,7 +342,7 @@ function wdQuickOptions(ui,s){
   const pick=(field,title,options)=>`<select class="select" data-wb="${field}" aria-label="${title}">${Object.entries(options).map(([id,n])=>`<option value="${id}" ${ui[field]===id?'selected':''}>${n}</option>`).join('')}</select>`
   const options={'':'全部结构',shift:'股性转强 · 跟踪三周',changes:'只看本周变化',pastLeaders:'曾进前百或趋势榜',hundred:'原榜前百',leaders:'强度领先',strong:'超级强势',reset:'整理再突破',second:'二波候选',pub:'首波跟踪',old:'曾持有'}
   return `<div class="row wrap wb-filter"><div class="flex wrap">${pick('waveFilter','机会条件',options)}
-  ${pick('sortBy','排序方式',{'':'默认顺序',score:'研究分 ↓',rps:'相对强度 ↓',r13:'13 周涨幅 ↓',vol:'周量比 ↓'})}
+  ${pick('sortBy','排序方式',{'':'默认顺序',score:'研究分 ↓',burst:'爆发力 ↓',quality:'趋势质量 ↓',legacy:'旧质量对照 ↓',rps:'相对强度 ↓',r13:'13 周涨幅 ↓',vol:'周量比 ↓'})}
   ${ui.shortView==='picks'?lifeRotation(ui,s):''}<small>当前范围 <b data-wb-total>${wdShortRows(ui,s).length}</b> 只</small></div>
   <small>${s.waveError?'结构跟踪不可用，请重新扫描':!s.waves?'正在核对再突破与整理数据…':ui.waveFilter==='shift'?'含本周转强及此后三周。默认先看守住平台且距十周线不足三成的股票，组内按原榜排序。':ui.shortView==='picks'?'先看旧仓异动，再看原十只、市场首报和整理再突破。重复信号不加分。':'同一股票只显示一次，研究排序不改变交易资格。'}</small></div>`
 }

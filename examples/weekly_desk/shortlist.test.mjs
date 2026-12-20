@@ -15,7 +15,7 @@ function fixture(){
       score:{total:99.9,coverage:100,parts:[25,25,20,15,14.9]},stage:'突破启动',previous:rank+2,h4:19}
   })
   const s={day,stocks,insights:{source_id,labels:{}},market:{state:'up'},priority:{}}
-  const raw={version:'priority-2',day,source_id,selected,items,full:3010,total:104,revision:'abc',previous_day:'2026-12-04',dropped:[],history_complete:true}
+  const raw={version:'priority-3',day,source_id,selected,items,full:3010,total:104,revision:'abc',previous_day:'2026-12-04',dropped:[],history_complete:true}
   const ui={watches:new Set(),canFollow:true,rules:{maxGain:.5},preferences:{exclude:[key(2)]}}
   return {s,raw,ui}
 }

@@ -879,20 +879,36 @@ function mountDesk(el,ctx){
       }else reset(1)
       render();$('#query')?.focus();return
     }
-    else if(a==='mainlines'||a==='mainOrder'||a==='mainAll'){
-      if(a==='mainOrder')ui.mainOrder=v
-      if(a==='mainAll')ui.mainAll=!ui.mainAll
-      const node=drawer('产业主线 · 哪些行业在走强？',wdMainlines(data,ui))
-      node.closest('.sheet').classList.add('recap-wide')
-      const form=node.querySelector('[data-main-search]')
-      if(form)form.onsubmit=e=>{e.preventDefault();ui.mainQuery=form.querySelector('input').value.trim();go('mainlines')}
+    else if(a==='mainDownload'){
+      const pack=mlResearch(data,'all')
+      drSaveFile(root.ownerDocument,'行业全榜-'+data.day,pack)
       return
     }
-    else if(a==='mainStock'||a==='mainStudy'){
+    else if(a==='mainPack'){
+      const payload=mlResearch(data,v==null?null:Number(v))
+      if(!payload.items.length)return toast('暂无可分享的行业线索')
+      mlShare(drawer('交给外部研究', ''),payload)
+      return
+    }
+    else if(['mainlines','mainOrder','mainAll','mainAge','mainPage','mainRow'].includes(a)){
+      if(ui.mainDay!==data.day)Object.assign(ui,{mainDay:data.day,mainQuery:'',mainPage:0,mainAge:0,mainRow:0,mainAll:false})
+      if(a==='mainOrder')Object.assign(ui,{mainOrder:v,mainPage:0,mainAge:0,mainRow:0,mainQuery:'',mainAll:false})
+      if(a==='mainPage')Object.assign(ui,{mainPage:+v,mainRow:0})
+      if(a==='mainAge')Object.assign(ui,{mainAge:+v,mainPage:0,mainRow:0})
+      if(a==='mainRow')ui.mainRow=+v
+      if(a==='mainAll')ui.mainAll=!ui.mainAll
+      const node=drawer('产业主线 · 哪些行业在走强？',wdMainlines(data,ui))
+      node.closest('.sheet').classList.add('wp-wide','ml-wide')
+      if(a==='mainRow'&&node.clientWidth<880)node.querySelector('[data-ml-detail]')?.scrollIntoView({block:'start'})
+      const form=node.querySelector('[data-main-search]')
+      if(form)form.onsubmit=e=>{e.preventDefault();ui.mainQuery=form.querySelector('input').value.trim();ui.mainPage=ui.mainRow=0;go('mainlines')}
+      return
+    }
+    else if(['mainStock','mainStudy','mainCompare'].includes(a)){
       const g=data.quality?.directions?.[+v]
       if(!g)return
-      const codes=g.leaders.filter(k=>data.stocks[k])
-      if(a==='mainStudy'){
+      const codes=(a==='mainCompare'||action.endsWith(':compare')?g.comparison:g.leaders).filter(k=>data.stocks[k])
+      if(a!=='mainStock'){
         if(!ui.library||!data.insights||codes.length<2)return toast('同周研究资料不足')
         releaseSheet=drCompose(drawer('产业主线 · 同行深研',''),ctx,ui,data,codes[0],true,toast,close,codes.slice(1))
         return

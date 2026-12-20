@@ -55,17 +55,20 @@ function wdMainlines(s,ui){
   const all=s.quality?.directions||[]
   if(!all.length)return '<div class="hint">当周没有覆盖充分的行业数据。</div>'
   const query=(ui.mainQuery||'').toUpperCase()
-  const rows=all.map((g,i)=>({g,i})).filter(({g})=>!query||g.name.toUpperCase().includes(query)||g.leaders.some(k=>k.includes(query)||s.stocks[k]?.name?.toUpperCase().includes(query)))
-  const order=ui.mainOrder||'strength'
+  const rows=all.map((g,i)=>({g,i})).filter(({g})=>!query||g.name.toUpperCase().includes(query)||[...g.leaders,...(g.comparison||[])].some(k=>k.includes(query)||s.stocks[k]?.name?.toUpperCase().includes(query)))
+  const enhanced=typeof mlBoard==='function'&&all[0].week_rank!=null
+  const order=ui.mainOrder||(enhanced?'changes':'strength')
+  const changes=enhanced&&!['strength','breadth','resilience'].includes(order)
   const modes=[['strength','谁涨得多','按行业内个股近 13 周涨跌幅的中位数排序。'],['breadth','谁在普涨','去掉近 13 周涨幅第一的股票，按其余同行近 4 周上涨比例排序。'],['resilience','谁更抗跌','近 13 周中证全指下跌时，按行业跑赢指数的周数占比排序。少跌也算跑赢。']]
+  if(enhanced)modes.unshift(['changes','变化线索','保留完整涨幅，启动后固定样本观察三个完整周。'],['weekly','周涨幅全榜','按本周完整涨幅排序。'])
   const metric=g=>order==='breadth'?g.advancing/g.peers:order==='resilience'?(g.down?g.resilient/g.down:-1):g.gain13
   rows.sort((a,b)=>metric(b.g)-metric(a.g)||a.g.rank-b.g.rank)
   const bar=(a,b)=>`<i class="ml-bar" aria-hidden="true"><i style="width:${b?100*a/b:0}%"></i></i>`
-  return `<div class="ml-panel"><div class="row wrap ml-toolbar"><div class="ml-sort" role="group" aria-label="行业排序">${modes.map(([k,t])=>`<button data-a="mainOrder:${k}" aria-pressed="${k===order}">${t}</button>`).join('')}</div>
+  return `<div class="ml-panel"><div class="row wrap ml-toolbar"><div class="ml-sort" role="group" aria-label="行业排序">${modes.map(([k,t])=>`<button data-a="mainOrder:${k}" aria-pressed="${k===order||changes&&k==='changes'&&order!=='weekly'}">${t}</button>`).join('')}</div>
     <form data-main-search class="flex"><input aria-label="查行业或代表股" type="search" class="field" placeholder="行业或代表股" value="${esc(ui.mainQuery||'')}"><button class="btn">查找</button></form></div>
-    <p class="sm mt">${modes.find(([k])=>k===order)[2]}</p>
-    <div class="row wrap ml-meta"><small>${esc(s.day)} · ${rows.length} 个行业</small><details><summary>统计口径</summary><p>按当周申万三级行业成分，至少 5 家有连续 14 个周收盘，覆盖率至少 80%。13 周、4 周均用个股涨跌幅中位数。普涨看剔除领涨股后的同行；抗跌比较每个下跌周的行业中位数和中证全指。价格同步不代表订单或利润同步。</p></details></div>
-    <div class="ml-list">${rows.slice(0,ui.mainAll?rows.length:10).map(({g,i},rank)=>{
+    <p class="sm mt">${modes.find(([k])=>k===order)?.[2]||modes[0][2]}</p>
+    <div class="row wrap ml-meta"><small>${esc(s.day)} · ${all.length} 个可比行业${query?' · 搜索 '+rows.length+' 个':''}</small>${enhanced?btn('mainDownload','下载全部行业 JSON','download','link'):''}<details><summary>统计口径</summary><p>按当周申万三级行业成分，至少 5 家有连续 14 个周收盘，覆盖率至少 80%。13 周、4 周均用个股涨跌幅中位数。普涨看剔除领涨股后的同行；抗跌比较每个下跌周的行业中位数和中证全指。价格同步不代表订单或利润同步。周涨幅前 10% 取整，须上涨且跑赢中证全指，前四周均未满足才算新进。没有同期指数不确认。启动后按固定样本累计涨幅中位数判断，始终非负为连续守住，转负后恢复为重新收复，仍为负时再按启动前一周区分回吐部分与跌破起点。持续转强要求本期上涨、相对指数从不领先转为领先、至少三周跑赢且其余同行至少 60% 上涨。前排回落要求四周前强度前 20%，近期下跌且跑输，其他同行上涨不足半数。</p></details></div>
+    ${changes?mlBoard(s,ui,order==='changes'?'follow':order,query):`<div class="ml-list">${rows.slice(0,ui.mainAll?rows.length:10).map(({g,i},rank)=>{
       const broad=g.advancing/g.peers
       const status=g.gain4<=0?'近期回落':broad>=.6?'多数同行走强':'涨幅较集中'
       const reason=order==='resilience'?(g.down?`指数下跌的 ${g.down} 周中，行业有 ${g.resilient} 周跑赢指数。`:'近 13 周没有可比较的指数下跌周。'):
@@ -75,7 +78,7 @@ function wdMainlines(s,ui){
       <div class="ml-facts"><span>近 13 周涨跌<b>${pct(g.gain13,1)}</b></span><span>近 4 周涨跌<b>${pct(g.gain4,1)}</b></span><span>其余同行上涨<b>${g.advancing}/${g.peers} 家</b>${bar(g.advancing,g.peers)}</span><span>下跌周跑赢<b>${g.down?g.resilient+'/'+g.down+' 周':'暂无样本'}</b>${bar(g.resilient,g.down)}</span></div>
       <div class="flex wrap"><small>13 周涨幅前三</small>${g.leaders.map(k=>btn('mainStock:'+i+':'+k,esc(s.stocks[k]?.name||k),'','link')).join('')}</div></section>`
     }).join('')||'<div class="empty">没有匹配的行业或代表股</div>'}</div>
-    ${rows.length>10?btn('mainAll',ui.mainAll?'收起':'查看全部 '+rows.length+' 个行业','','link'):''}</div>`
+    ${rows.length>10?btn('mainAll',ui.mainAll?'收起':'查看全部 '+rows.length+' 个行业','','link'):''}`}</div>`
 }
 
 function wdRecapRows(s,tab,held,prefs){

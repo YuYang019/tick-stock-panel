@@ -1,7 +1,7 @@
 // A parallel research view. The formal candidate array and trade decisions never read this order.
 function wdQualitySnapshot(snapshot, stocks) {
   const q = snapshot.quality_v1
-  if (!q?.watch_only || q.day !== snapshot.day || q.version !== 'quality-v1' ||
+  if (!q?.watch_only || q.day !== snapshot.day || q.version !== 'quality-v2' ||
       !Array.isArray(q.industries) || !q.rows || !Number.isInteger(q.total)) return null
   const keys = Object.keys(stocks)
   if (keys.some(k => !q.rows[k])) return null
@@ -21,7 +21,7 @@ function wdCandleLabel(q) {
 function wdQualityRules() {
   return `<div class="hint teal">质量分反映过去 26 周的上涨路径。分数不是胜率，也不触发交易。</div>
     <p>当周上市且非 ST，连续 36 周收盘有效，26 周涨幅与对数价格斜率均为正，才参与排名。三项在同一周取百分位，再等权平均。</p>
-    <p>上涨流畅度取 27 个对数周收盘价与时间的回归拟合度。支撑周数要求周收高于十周线，且十周线向上。去掉最强三周指将涨幅最大的三个正收益周按零收益复合计算。</p>
+    <p>上涨流畅度取 27 个对数周收盘价与时间的回归拟合度。支撑周数要求周收高于十周线，且十周线向上。第三项取完整 26 周涨幅。旧版扣除最强三周的算法只保留为对照。</p><p>爆发力独立评分。连续五个周收有效时，分别计算本周和四周涨幅的全池百分位，取正涨幅中较高的分位。两期均未涨记 0，资料不足不评分。并列先看本周、再看四周涨幅和代码。</p>
     <p>并列取平均名次，原分相同按代码升序。结构完好指本周守住上行十周线。前 10% 按全榜原名次划分，默认同时要求结构完好。新进指上周不在前 10%。</p>
     <p>拟合周涨幅将对数价格回归斜率换算为每周涨幅。连续守线从本周向前数，统计近 26 周收盘连续高于十周线的周数，均线本身不必上行。这两项仅供观察。</p>
     <h3 class="gap">量价复核</h3><p>周内日均量达到此前十周日均量均值的 1.5 倍称为放量。周内高低差达到周开盘价的 5%，且影线至少占高低差一半，标为长影线。前高取此前 26 周最高价。</p>
@@ -51,7 +51,7 @@ function wdQualityDetail(q,r) {
   const parts = q.rank ? [
     ['上涨流畅度',pct(q.fit,1,false),'对数周收盘价的拟合度','teal'],
     ['沿十周线上行',q.hold+' / 26 周','周收站上上行十周线','blue'],
-    ['去掉最强三周',pct(q.residual),'其余周的复合涨跌幅','violet']
+    ['完整半年涨幅',pct(q.gain26),'保留全部 26 周涨跌','violet']
   ].map(([label,value,tip,color],i) => `<div class="wq-meter">
     ${kv(label,value)}${bar(q.percentiles[i]/100,'var(--'+color+')')}
     <div class="row sm"><span>${tip}</span><span>${num(q.percentiles[i],2)} 分</span></div></div>`).join('') : ''
@@ -60,14 +60,19 @@ function wdQualityDetail(q,r) {
   return `<section class="wq-detail">
     ${risk?'<div class="hint amber"><b>失守十周线 · 查看持仓退出条件</b><div>周收 '+num(r.close)+'，低于十周线 '+num(r.m10)+'。不同仓位类型使用各自的退出线。</div></div>':''}
     <div class="row"><h3>趋势质量 <small>近 26 周</small></h3>${btn('qhelp','怎么看','help','link')}</div>
+    ${q.burst?`<div class="hint mt" data-burst>
+      <div class="row wrap"><b>爆发力　${num(q.burst.score,1)} 分</b><small>${q.burst.rank?'第 '+q.burst.rank+' / '+q.burst.total:'两期均未上涨'}</small></div>
+      ${kv('本周 '+pct(q.burst.gain1,2),'分位 '+num(q.burst.pct1,1))}
+      ${kv('四周 '+pct(q.burst.gain4,2),'分位 '+num(q.burst.pct4,1))}
+      <small>取正涨幅的较高分位，独立观察，不叠加到综合分。</small></div>`:'<p class="sm mt">爆发力待补 · 需要连续五个周收和同期可比样本。</p>'}
     ${q.gain26!=null?`<div data-gain-path class="mt">${kv('完整半年涨跌',pct(q.gain26,2))}${kv('最近四周涨跌',pct(r.r4,2))}
       ${q.best_weeks?.length?`<details><summary>涨幅最强的几周</summary>
        ${q.best_weeks.map(w=>kv(esc(w.day),pct(w.gain,2))).join('')}
-       <small>只有持续性分项把这几周按零涨幅计算。完整涨幅、强度和转强信号均保留。</small></details>`:''}</div>`:''}
+       <small>这些涨幅全部计入。单周强势和后续表现分别核对。</small></details>`:''}</div>`:''}
     ${q.rank?`<div class="row mt"><div><strong class="${risk?'quiet':'teal'}">${num(q.score,1)}</strong> / 100</div>
-    <div class="end"><small>质量榜原始名次</small><div><b>${q.rank}</b> / ${q.total.toLocaleString()}</div></div></div>
+    <div class="end"><small>新版质量名次</small><div><b>${q.rank}</b> / ${q.total.toLocaleString()}</div></div></div>
     <div class="flex wrap mt6">${tag(state,risk?'amber':'teal')}${!risk&&!r.trend_rank?'本周无新突破':''}</div>
-    ${q.residual<0?'<p class="amber mt">涨幅集中。仅作对照，其余周合计下跌 '+pct(-q.residual,2,false)+'。</p>':''}
+    ${q.legacy_score!=null?'<details class="sm mt6"><summary>对照旧版质量分 '+num(q.legacy_score,1)+' · 原第 '+q.legacy_rank+' 名</summary>同一截面按旧算法复算，去掉最强三周后 '+pct(q.residual,2)+'，仅供对照。</details>':''}
     <div class="mt" data-quality-path>
       ${kv('拟合周涨幅',pct(q.weekly_rate,2))}
       ${kv('连续守住十周线',q.consecutive!=null?q.consecutive+' 周':'—')}

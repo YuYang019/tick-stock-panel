@@ -14,7 +14,7 @@ import numpy as np
 import polars as pl
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from . import market, phase, quality, risk, swing
+from . import mainlines, market, phase, quality, risk, swing
 
 EXTENSION_ID = "research.weekly-desk"
 EXTENSION_API_VERSION = 1
@@ -911,16 +911,28 @@ def snapshot(data, as_of=None):
                 for week in reversed(weeks[:-1]):
                     prior = week[-1][0]
                     friday = prior + timedelta(days=4 - prior.weekday())
-                    if friday <= covered and archive_paths(data, prior.strftime("%Y%m%d")):
+                    if friday <= covered and archive_paths(
+                        data, prior.strftime("%Y%m%d")
+                    ):
                         result["swing"]["available_week"] = friday.isoformat()
                         break
             else:
-                result["swing"]["reason"] = f"{last} 缺少历史股票池或行业成分，请同步周线研究数据。"
+                result["swing"]["reason"] = (
+                    f"{last} 缺少历史股票池或行业成分，请同步周线研究数据。"
+                )
         if paths:
             result["quality_v1"] = quality.project(weeks, pools, axis, arrays)
             result["quality_v1"]["valuations"] = quality.valuations(data, day)
             result["quality_v1"]["directions"] = quality.directions(
                 pool, axis, arrays[0], result["swing"]["market"], weeks
+            )
+            result["quality_v1"]["tracking_only"] = mainlines.enrich(
+                result["quality_v1"]["directions"],
+                weeks,
+                pools,
+                axis,
+                arrays[0],
+                result["swing"]["market"],
             )
         result["concepts"] = concept_snapshot(data, day) if paths else None
         result["name_history"] = periods is not None

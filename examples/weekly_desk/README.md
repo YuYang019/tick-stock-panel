@@ -15,11 +15,15 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.22.1.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.23.0.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs
 ```
+
+## 5.23.0 行业变化与爆发力
+
+导入 `weekly-desk-v5.23.0.zip` 并重启。行业事件与个股评分见[产品说明](../../docs/research/weekly-desk.md)。完整半年涨幅进入质量分，旧口径单独对照。优先名单升级为 priority-3，旧版仅供节点回看。更新 MCP 可查行业变化和爆发力。
 
 ## 5.22.1 首屏与行业对照
 

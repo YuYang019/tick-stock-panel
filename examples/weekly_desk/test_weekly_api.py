@@ -253,11 +253,15 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
         concepts=dict(day="2025-06-01", names=["光模块"], members={A: [0], B: [0]}),
     )
     snap["quality_v1"] = dict(
-        version="quality-v1",
+        version="quality-v2",
         day=DAY,
         total=2,
         watch_only=True,
-        rows={B: dict(rank=1, score=99), A: dict(rank=2, score=85)},
+        rows={
+            B: dict(rank=1, score=99),
+            A: dict(rank=2, score=85, burst=dict(rank=1, score=98)),
+        },
+        directions=[dict(name="软件", rank=1), dict(name="金属", rank=2)],
     )
     monkeypatch.setattr(extension, "snapshot", lambda root, day: json.dumps(snap))
 
@@ -334,6 +338,19 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
             assert res.json()["evidence_v2"] == {"day": DAY, "symbol": A}
 
             assert (await http.get("candidates", headers=private)).status_code == 403
+            burst = await http.get("candidates?route=burst", headers=research)
+            assert (
+                burst.json()["ranking"] == "burst" and burst.json()["ranked_count"] == 1
+            )
+            assert burst.json()["items"][0]["symbol"] == A
+            sectors = await http.get(
+                "sectors?mainlines=true&industry=金属", headers=research
+            )
+            assert (
+                sectors.json()["scope"] == "mainlines"
+                and sectors.json()["eligible"] == 2
+            )
+            assert sectors.json()["items"] == [dict(name="金属", rank=2)]
             result = await http.get("candidates?route=quality&size=1", headers=research)
             assert result.status_code == 200
             assert result.json()["items"][0]["symbol"] == B

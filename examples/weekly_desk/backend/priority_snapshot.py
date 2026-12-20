@@ -13,7 +13,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Query
 from . import advice, evidence, extension, scores, swing
 
-VERSION = "priority-2"
+VERSION = "priority-3"
 LEGACY = "priority-1"
 _lock = Lock()
 _pending = {}

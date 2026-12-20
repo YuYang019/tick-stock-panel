@@ -232,7 +232,27 @@ async def verify_mcp():
             assert listed.keys() == WEEKLY_TOOLS.keys() | {
                 "explore_research_theme",
                 "get_catalyst_reaction",
+                "get_market_mainlines",
             }
+            lines = await server.mcp.call_tool(
+                "get_market_mainlines", dict(as_of=day, industry="机器人", size=3)
+            )
+            assert not lines.is_error
+            mainline = json.loads(lines.content[0].text)
+            assert mainline["path"] == WEEKLY + "sectors"
+            assert mainline["params"] == {
+                "as_of": day,
+                "industry": "机器人",
+                "size": "3",
+                "page": "1",
+                "mainlines": "true",
+            }
+            burst = await server.mcp.call_tool(
+                "get_weekly_candidates", dict(as_of=day, route="burst")
+            )
+            assert not burst.is_error
+            assert json.loads(burst.content[0].text)["params"]["route"] == "burst"
+            print("get_market_mainlines and burst OK")
             event = await server.mcp.call_tool(
                 "get_catalyst_reaction",
                 dict(

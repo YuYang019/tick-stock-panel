@@ -49,6 +49,8 @@ uv --directory mcp-server run --frozen python smoke_test.py
 
 ### 可选的周线观察台
 
+5.23 的 `read:weekly` 支持 `get_market_mainlines` 行业全榜与启动跟踪（核对返回的 scope 为 mainlines），以及 `get_weekly_candidates(route="burst")` 爆发力榜。使用[对应版本的扩展](../docs/research/weekly-agent.md)，更新客户端代码后重启 MCP。原轮动接口仍只返回部分事件。
+
 5.15 沿用 `read:weekly`，可传有时区的首发时间给 `get_catalyst_reaction` 核对事件后 1 和 5 个收盘。行业研究增加相对表现、市场预期与路线问题。见[口径和使用流程](../docs/research/weekly-desk-515.md)。
 
 5.14 新增[行业研究与本地 Agent 工作流](../docs/research/weekly-desk-514.md)。仅用 `read:weekly` 即可调用 `get_research_context`、`get_research_universe` 和 `explore_research_theme`。服务档案的读取与追加权限分别为 `read:research`、`write:research`，需配套更新宿主和观察台。详见[接口和隐私边界](../docs/research/weekly-agent.md)。

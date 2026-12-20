@@ -12,6 +12,14 @@
 
 先核实实际可用的证据，再决定外部要查什么。例如同行同步上涨时，可请外部核对是否有共同客户或新增订单。缺少事前预测时，盈利是否超预期仍未知。
 
+## 5.23 行业变化与个股爆发力
+
+安装 `weekly-desk-v5.23.0.zip` 后重启。使用配套 MCP 的 `get_market_mainlines` 或只读 `GET sectors?mainlines=true`，校验 `scope=mainlines` 和 meta 的日期与来源，默认 15 条，最多 50 条。旧端可能忽略新参数。跟踪中但当前行业覆盖不足的记录在第一页的 tracking_only 中。原 get_sector_rotation 保留事件口径。
+
+同一接口不传 mainlines 仍只给轮动与集中事件。全榜的 gain1、gain4、gain13、prev4 和 excess 均为小数，week_rank 与 rank 分别按本周、十三周排序。weekly_strong 表示本周是否达标，fresh_known 表示是否可确认四周前史。event 为空时不要凭周排名推断首次启动。event.follow 的 gain 以启动周收为基准，base_gain 以启动前收为基准。缺后续样本时检查 state、valid 和 size。观察台导出的 weekly.directions.v1 为只读材料，不能用作个股结论回传。
+
+`get_weekly_candidates(route="burst")` 返回正分爆发力榜，结果中 ranking 标识实际榜单，ranked_count 为过滤前上榜数。stock.quality 与研究任务的 quality_path 提供 burst（score、rank、total、gain1、gain4、pct1、pct4），分数和分位按 0–100，涨跌为小数。quality-v2 质量分使用完整 26 周涨幅。legacy_score、legacy_rank 是同截面按旧算法复算的对照。研究归档仍按原任务编号和权限核验。升级前未回传的旧任务若校验不匹配，请按原观察周重建。
+
 ## 5.22 产业主线与估值
 
 `weekly-desk-v5.22.1.zip` 的「谁涨得多」「谁在普涨」「谁更抗跌」分别按 13 周涨幅中位数、剔除领涨股后的 4 周上涨比例、指数下跌周跑赢比例排序。用「对比 3 家公司」将领涨股带入同行深研。
@@ -183,7 +191,7 @@ uv --directory mcp-server run --frozen python weekly_smoke.py \
 
 | MCP 工具 | HTTP | 关键参数与结果 |
 |---|---|---|
-| `get_weekly_candidates` | GET `candidates` | `route=all/trend/reversal/lead/picks/focus/quality`。默认合并去重趋势、收复和背离，预警另查。支持 `q` 搜代码或名称，`industry` 和 `concept` 模糊过滤。保留原始名次，`pick` 与 `focus` 分别表示三只精选与独立八只。背离名次仅在 all 或 lead 路线加载。 |
+| `get_weekly_candidates` | GET `candidates` | `route=all/trend/reversal/lead/picks/focus/quality/burst`。默认合并去重趋势、收复和背离，预警另查。支持 `q` 搜代码或名称，`industry` 和 `concept` 模糊过滤。保留原始名次，`pick` 与 `focus` 分别表示三只精选与独立八只。背离名次仅在 all 或 lead 路线加载。 |
 | `get_early_alerts` | GET `alerts` | 同样支持三个过滤字段。默认 `alert_weeks=2`（2–8）、`trend_weeks=13`（4–26）。`fresh=true` 限此前四周未触发。排除正式趋势、收复和自定义趋势。 |
 | `get_sector_rotation` | GET `sectors` | `industry` 按申万三级行业名或代码过滤。返回有轮动、背离或当周集中触发证据的行业及 `events`，查不到不能推断行业一定走弱。 |
 | `get_stock_weekly_profile` | GET `profile` | 必填 `symbol`，`weeks=26`（1–104），可设 `include_history=false` 减小返回。含 `stock`、`lead`、`sector`、`risk.weeks` 中的周线量价，以及趋势与收复各最近五条重建记录。支持当周股票池内未入选标的。 |

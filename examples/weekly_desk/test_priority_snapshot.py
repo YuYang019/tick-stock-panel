@@ -227,6 +227,17 @@ def test_previous_archive_is_read_only_and_never_supplies_current_scores(
     history = lifecycle.archive(v)
     assert history[dates[0]]["version"] == ps.LEGACY
     assert history[dates[1]] is None
+    for stamp in dates:
+        previous = ps.compose(
+            ps.order(*sample(8), ([], [], [])), stamp, stamp + "priority-2", []
+        )
+        previous["version"] = "priority-2"
+        ps.publish(
+            ps._folder(tmp_path).parent / "priority-2" / (stamp + ".json"), previous
+        )
+    history = lifecycle.archive(v)
+    assert history[dates[0]]["version"] == "priority-2"
+    assert history[dates[1]] is None
     ps.publish(
         ps._folder(tmp_path) / (dates[0] + ".json"),
         ps.compose(

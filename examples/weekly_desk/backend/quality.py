@@ -10,7 +10,7 @@ import numpy as np
 import polars as pl
 
 EPS = 1e-12
-VERSION = "quality-v1"
+VERSION = "quality-v2"
 
 
 def valuations(root, day):
@@ -101,7 +101,7 @@ def directions(pool, axis, close, index, weeks):
                 gain4=float(median(recent)),
                 advancing=int((recent[others] > 0).sum()),
                 peers=len(others),
-                resilient=hits,
+                resilient=int(hits),
                 down=len(down),
                 leaders=[keys[i] for i in order[:3]],
             )
@@ -121,7 +121,36 @@ def percentile(x):
     )
 
 
-def score(close, symbols, only=None):
+def bursts(close, symbols, only=None):
+    """Independent of the half-year direction gate. A positive surge on either horizon counts."""
+    if len(close) < 5:
+        return {}
+    c = close[-5:]
+    ids = np.flatnonzero((np.isfinite(c) & (c > 0)).all(0))
+    if len(ids) < 2:
+        return {}
+    one = c[-1, ids] / c[-2, ids] - 1
+    four = c[-1, ids] / c[0, ids] - 1
+    p1, p4 = percentile(one), percentile(four)
+    value = np.maximum(np.where(one > EPS, p1, 0), np.where(four > EPS, p4, 0))
+    order = np.lexsort((np.asarray(symbols)[ids], -four, -one, -value))
+    result = {}
+    for rank, i in enumerate(order, 1):
+        key = symbols[ids[i]]
+        if only is None or key in only:
+            result[key] = dict(
+                score=float(value[i]),
+                rank=rank if value[i] > 0 else None,
+                total=len(ids),
+                gain1=float(one[i]),
+                gain4=float(four[i]),
+                pct1=float(p1[i]),
+                pct4=float(p4[i]),
+            )
+    return result
+
+
+def score(close, symbols, only=None, *, with_burst=True):
     """Columns belong to the selected week's eligible universe. Rank before filtering."""
     prices = close[-36:]
     invalid = ((prices <= 0) | np.isinf(prices)).any(axis=0)
@@ -131,6 +160,9 @@ def score(close, symbols, only=None):
         if only is None or symbol in only:
             reason = "invalid" if invalid[i] else "direction" if valid[i] else "history"
             results[symbol] = dict(reason=reason, score=None, rank=None)
+    burst = bursts(close, symbols, only) if with_burst else {}
+    for key, item in burst.items():
+        results[key]["burst"] = item
     if not results or not valid.any():
         return results
     indexes = np.flatnonzero(valid)
@@ -160,7 +192,11 @@ def score(close, symbols, only=None):
     gains = np.maximum(np.diff(y, axis=0), 0)
     residual = y[-1] - y[0] - np.sort(gains, axis=0)[-3:].sum(0)
     drawdown = (p / np.maximum.accumulate(p, axis=0) - 1).min(0)
-    parts = np.stack([percentile(x) for x in (fit, hold, residual)])
+    full_gain = p[-1] / p[0] - 1
+    parts = np.stack([percentile(x) for x in (fit, hold, full_gain)])
+    legacy = (parts[0] + parts[1] + percentile(residual)) / 3
+    former = np.lexsort((np.asarray(symbols)[indexes], -legacy))
+    old_ranks = np.argsort(former) + 1
     values = parts.mean(0)
     order = np.lexsort((np.asarray(symbols)[indexes], -values))
     for rank, j in enumerate(order, 1):
@@ -171,6 +207,10 @@ def score(close, symbols, only=None):
             rank=rank,
             total=len(order),
             score=float(values[j]),
+            legacy_score=float(legacy[j]),
+            legacy_rank=int(old_ranks[j]),
+            gain26=float(full_gain[j]),
+            burst=burst.get(key),
             fit=float(fit[j]),
             hold=int(hold[j]),
             consecutive=int(streak[j]),
@@ -274,7 +314,7 @@ def project(weeks, pools, axis, arrays):
         if i < -5:
             continue
         c = close[end - 36 : end, idx]
-        ranked = score(c, keys)
+        ranked = score(c, keys, with_burst=i == -1)
         groups.append(sectors(pool, ranked))
         if i == -2:
             previous = {s for s, q in ranked.items() if q.get("top")}

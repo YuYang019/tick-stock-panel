@@ -131,7 +131,7 @@ def archive(view, span=52):
     except (HTTPException, OSError, ValueError):
         return {}
     result = {}
-    legacy = None
+    legacy = {}
     for day in list(versions)[-span:]:
         if day > view.day:
             continue
@@ -139,10 +139,15 @@ def archive(view, span=52):
         version, revision = priority.VERSION, versions[day]
         if day < view.day and not path.exists():
             # Keep the original archive visible, never use legacy scores for comparisons.
-            path = path.parent.parent / path.name
-            if legacy is None:
-                legacy = priority._revisions(inputs, priority.LEGACY)
-            version, revision = priority.LEGACY, legacy[day]
+            parent = path.parent.parent
+            path = parent / "priority-2" / path.name
+            version = "priority-2"
+            if not path.exists():
+                path = parent / path.name
+                version = priority.LEGACY
+            if version not in legacy:
+                legacy[version] = priority._revisions(inputs, version)
+            revision = legacy[version][day]
         try:
             st = path.stat()
         except FileNotFoundError:

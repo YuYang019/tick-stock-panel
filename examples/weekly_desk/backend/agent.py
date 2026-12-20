@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.22.1"
+VERSION = "5.23.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -446,7 +446,7 @@ def register(parent, context):
     @api.get("/candidates")
     def candidates(
         route: Literal[
-            "all", "trend", "reversal", "lead", "picks", "focus", "quality"
+            "all", "trend", "reversal", "lead", "picks", "focus", "quality", "burst"
         ] = "all",
         q: Search = "",
         industry: Search = "",
@@ -464,17 +464,27 @@ def register(parent, context):
         v.include_context = include_context or evidence is not None
         if route == "all" and (evidence or outside_picks):
             route = "trend"
-        if route == "quality":
+        if route in ("quality", "burst"):
             quality = v.snap.get("quality_v1")
             if not quality:
                 raise HTTPException(422, "质量排名需要当周 P0 历史股票池")
-            keys = [k for k, r in quality["rows"].items() if r["rank"]]
-            keys.sort(key=lambda k: quality["rows"][k]["rank"])
+
+            def rank(row):
+                return (
+                    (row.get("burst") or {}).get("rank")
+                    if route == "burst"
+                    else row["rank"]
+                )
+
+            keys = [k for k, r in quality["rows"].items() if rank(r)]
+            keys.sort(key=lambda k: rank(quality["rows"][k]))
             visible = list(filter_stocks(v, keys, q, industry, concept))
             result = page_of(visible, page, size)
             result["items"] = [v.ranked(k) for k in result["items"]]
             return v.reply(
                 quality=select(quality, "version watch_only total days industries"),
+                ranking=route,
+                ranked_count=len(keys),
                 **result,
             )
         if route in ("all", "lead"):
@@ -538,9 +548,28 @@ def register(parent, context):
 
     @api.get("/sectors")
     def sectors(
-        industry: Search = "", page: Page = 1, size: Size = 15, v: View = Depends(view)
+        industry: Search = "",
+        page: Page = 1,
+        size: Size = 15,
+        v: View = Depends(view),
+        mainlines: bool = False,
     ):
-        """申万三级轮动、相对强度背离及本周同行集中触发。"""
+        """申万三级轮动，或同周完整的产业主线与跟踪证据。"""
+        if mainlines:
+            directions = v.snap.get("quality_v1", {}).get("directions", [])
+            return v.reply(
+                **page_of([r for r in directions if industry in r["name"]], page, size),
+                scope="mainlines",
+                tracking_only=[
+                    r
+                    for r in v.snap.get("quality_v1", {}).get("tracking_only", [])
+                    if industry in r["name"]
+                ]
+                if page == 1
+                else [],
+                unit="ratio",
+                eligible=len(directions),
+            )
         rows = [
             r for r in v.sector_rows() if industry in r["name"] or industry in r["code"]
         ]
@@ -621,7 +650,9 @@ def register(parent, context):
         from . import lifecycle
 
         stock = v.ranked(symbol)
-        stock['valuation'] = v.snap.get('quality_v1', {}).get('valuations', {}).get(symbol)
+        stock["valuation"] = (
+            v.snap.get("quality_v1", {}).get("valuations", {}).get(symbol)
+        )
         stock.update(v.plans(advice.Rules())[symbol])
         sector = next(
             (

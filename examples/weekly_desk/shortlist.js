@@ -7,7 +7,7 @@ function wdShortOrigin(ui){
 }
 
 function wdShortCheck(s,v){
-  if(v?.version!=='priority-2'||v.day!==s.day||v.source_id!==s.insights.source_id||
+  if(v?.version!=='priority-3'||v.day!==s.day||v.source_id!==s.insights.source_id||
     !v.revision||v.total!==v.items?.length||!Array.isArray(v.items)||!Array.isArray(v.selected)||
     !Array.isArray(v.dropped)||v.previous_day>=s.day||v.selected.length>10||
     new Set(v.selected).size!==v.selected.length||v.items.some(r=>!swingCode(r.symbol)||
@@ -56,7 +56,7 @@ function wdRankStory(s,k){
   const stage=row.previous_stage&&row.previous_stage!==row.stage?row.previous_stage+' → '+row.stage:row.stage
   const driver=main?main.name+' '+signed(main.diff)+' 分':prev&&!comparable?'可用分项变化':prev?'总分持平':'主要得分来自'+leader.name
   const reason=driver+' · '+stage
-  const risk=q?.residual<0?'涨幅集中，其余周合计跌 '+pct(-q.residual,2,false):''
+  const risk=q?.legacy_score==null&&q?.residual<0?'旧版对照，其余周合计跌 '+pct(-q.residual,2,false):''
   return `<section class="ws-story" data-rank-story>
     <details><summary><b>综合 #${row.rank} / ${board.full.toLocaleString()}</b>　${num(score.total,1)} 分　${change}</summary>
       <div class="row"><small>默认研究分</small><small>上周　→　本周　　变化</small></div>
@@ -155,13 +155,20 @@ function wdShortUpdates(ui,s,v){
 function wdShortRows(ui,s){
   const list=ui.rounds?wdOpportunity(ui,s):s.shortlist?.[ui.shortView||'picks']||[],word=(ui.shortKeyword||'').trim().toLowerCase()
   if(ui.sortBy&&ui.shortView!=='scan'&&ui.shortView!=='original'&&ui.shortView!=='extra'){
-    const val=r=>(ui.sortBy==='score'?r.score.total:s.stocks[r.symbol][ui.sortBy])??-Infinity
-    list.sort((a,b)=>val(b)-val(a))
+    const val=r=>{
+      const q=s.quality?.rows[r.symbol]
+      if(ui.sortBy==='burst')return q?.burst?.rank?-q.burst.rank:q?.burst?-q.burst.total-1:-Infinity
+      if(ui.sortBy==='quality')return q?.rank?-q.rank:-Infinity
+      if(ui.sortBy==='legacy')return q?.legacy_rank?-q.legacy_rank:-Infinity
+      return (ui.sortBy==='score'?r.score.total:s.stocks[r.symbol][ui.sortBy])??-Infinity
+    }
+    return list.slice().sort((a,b)=>val(b)-val(a)).filter(matches)
   }
-  return list.filter(row=>{
+  return list.filter(matches)
+  function matches(row){
     const r=s.stocks[row.symbol]
     return !word||[row.symbol,r.name,r.l1_name,r.l3_name,...(r.concepts||[])].join(' ').toLowerCase().includes(word)
-  })
+  }
 }
 
 function wdShortView(ui,s,mini){
@@ -178,12 +185,14 @@ function wdShortView(ui,s,mini){
       '上周 #'+r.previous+(r.previous>100&&r.rank<=100?' · 新进前百':r.previous===r.rank?' · 持平':(r.previous>r.rank?' · 升':' · 降')+Math.abs(r.previous-r.rank))
     const hint=w.shift?'观察线 '+num(w.shift.floor):ui.rounds?wdNextLevel(s,k):r.h4>0&&st.close>r.h4?'回踩关注 '+num(r.h4):st.m10>0?'观察十周线 '+num(st.m10):'十周线待补'
     const conf=w.shift?'四周 '+pct(w.shift.gain4)+' · '+wdConclusion(ui,s,k)[0]:ui.rounds?'13 周 '+pct(st.r13)+' · '+wdConclusion(ui,s,k)[0]:st.r13>ui.rules.maxGain?'涨幅超限 · 不追高':fresh?'等周线进一步确认':st.m10>0?'距十周线 '+pct(st.close/st.m10-1):'等待完整数据'
+    const q=s.quality?.rows[k]
+    const metric=ui.sortBy==='burst'?'爆发力 '+num(q?.burst?.score,1):ui.sortBy==='quality'?'趋势质量 '+num(q?.score,1):ui.sortBy==='legacy'?'旧质量 '+num(q?.legacy_score,1):''
     const parts=wdDefaultParts(r.score)
     return '<article class="ws-row ws-grid'+(ui.lastRead===k?' wp-read':'')+'" role="button" tabindex="0" data-a="stk:'+k+'">'+
       '<button class="ws-score" data-a="shortScore:'+k+'" aria-expanded="'+open+'" aria-label="'+esc(st.name)+'评分明细"><span>'+(r.rank?'#'+r.rank:'榜外')+'</span><b>'+num(r.score.total,1)+'</b>'+(open?'⌃':'⌄')+'</button>'+
       '<span class="ws-name"><b>'+esc(st.name||k)+'</b><small>'+k.slice(0,6)+' · '+esc(st.l3_name||st.l1_name||'暂无行业')+'</small></span>'+
       '<span class="ws-plot">'+mini(k,26)+'</span><span class="end"><b>'+num(st.close)+'</b><small>'+ret(ratio(st.close,st.prev_close),2)+'</small></span>'+
-      '<span class="ws-reason">'+(mark?tag(esc(mark),'blue')+' ':'')+why+'<small>'+prev+'</small></span><span class="ws-stage">'+esc(r.stage)+(ui.rounds?wdPosition(s.insights.rows[k]):'')+'<small>量比 '+num(st.vol)+' ×　'+(fresh?'两周强度 '+num(r.alert_rps,1):'强度 '+num(st.rps,1))+'</small></span>'+
+      '<span class="ws-reason">'+(mark?tag(esc(mark),'blue')+' ':'')+why+'<small>'+(metric?metric+' · ':'')+prev+'</small></span><span class="ws-stage">'+esc(r.stage)+(ui.rounds?wdPosition(s.insights.rows[k]):'')+'<small>量比 '+num(st.vol)+' ×　'+(fresh?'两周强度 '+num(r.alert_rps,1):'强度 '+num(st.rps,1))+'</small></span>'+
       '<span class="ws-next">'+hint+'<small>'+conf+'</small></span>'+
       (ui.canFollow?'<button data-a="shortFollow:'+k+'" data-short-follow="'+k+'" class="ws-mark" aria-label="跟踪'+esc(st.name||k)+'">'+ic('book')+'</button>':'<small>历史</small>')+
       '</article>'+(open?'<div class="ws-factors"><div class="flex wrap">'+parts+'</div><small>默认权重 · 有效 '+r.score.coverage+'% · '+

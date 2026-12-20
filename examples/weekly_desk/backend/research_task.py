@@ -176,6 +176,11 @@ def subject(v, k, study, plan, ranked):
         quality_path={
             name: quality.get(name)
             for name in (
+                "score",
+                "rank",
+                "legacy_score",
+                "legacy_rank",
+                "burst",
                 "residual",
                 "consecutive",
                 "drawdown",
@@ -325,10 +330,11 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
             "严格区分事实、推断与待核实事项。找不到可信来源时返回证据不足，不编造数字或引用。不可用事后涨跌证明当初判断。",
             "只给研究优先级，不下单、不改变正式规则。按返回模板仅输出一个 JSON 对象，覆盖全部标的。",
         ],
-        definitions="industry_breadth 为用于评分的行业广度，少于五家时按 breadth_fill 的比例补入上级行业其余股票或中性值。quality_path 含去掉最强三周后的涨幅、连续守线周数、最大周收回撤与拟合周涨幅。relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
+        definitions="industry_breadth 为用于评分的行业广度，少于五家时按 breadth_fill 的比例补入上级行业其余股票或中性值。quality_path 的质量分等权使用流畅度、上行守线周数、完整半年涨幅的百分位。legacy_score 和 residual 仅为旧口径对照。burst 取正收益的 1、4 周涨幅百分位较大者，两期均非正时为零。relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
     )
     content["definitions"] += (
         " valuation 取观察日估值，total_mv、circ_mv 单位为亿元，pe 静态，pe_ttm、ps_ttm 为滚动口径，dv_ttm 单位为百分数。"
+        " direction.event 为近期首次进入周涨幅前 10% 且上涨并跑赢指数的事件，此前四周未触发。follow.gain 从启动周收起算，跟踪至多三周，缺价不确认。"
         " direction 为当周三级行业可比样本，gain13、gain4 为涨跌幅中位数（小数），advancing 为剔除13周涨幅第一后近4周上涨家数，resilient 为近13周中证全指下跌时跑赢指数的周数。"
     )
     content["questions"].extend(
