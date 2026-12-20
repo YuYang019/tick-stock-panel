@@ -330,6 +330,7 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
                 "../journey",
                 "../journey-summary",
                 "../daily-repair",
+                "../daily-repair-list",
             ):
                 assert (await http.get(path, headers=research)).status_code == 403
             monkeypatch.setattr(agent.View, "risk", lambda *a, **kw: {})

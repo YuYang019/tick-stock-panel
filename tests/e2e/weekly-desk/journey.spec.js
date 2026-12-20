@@ -100,3 +100,59 @@ test('前低收回提示打开同一张日 K，退回前一天移除标注',asyn
   await expect(app.locator('button[data-repair]')).toBeVisible()
   await nativeChart(page)
 })
+
+test('本周观察跨名单直达前低收回与失守日，返回保留列表',async ({desk,page})=>{
+  const {app,day,click}=desk
+  // The home request may have completed before the fixture yielded control.
+  // Reload after installing the synthetic two-outcome response.
+  let scans=0
+  await page.route('**/daily-repair-list?*',async route=>{
+    scans++
+    const res=await route.fetch()
+    const data=await res.json()
+    data.items={}
+    for(const [symbol,lost] of [['600098.SH',null],['600001.SH',day]]){
+      const detail=await route.fetch({url:route.request().url().replace('daily-repair-list?', 'journey?')+'&symbol='+symbol})
+      const {days}=await detail.json()
+      const close=days.at(-1).close,trigger=days.at(lost?-4:-2)
+      const f={week:days.at(-6).day,day:trigger.day,origin:days.at(-30).day,level:trigger.close*.95,
+        low:trigger.close*.9,close:trigger.close,market:.02,buffer:trigger.close*.01,lost:null}
+      if(lost)f.level=(close+trigger.close)/2
+      if(lost)expect(f.level).toBeGreaterThan(close)
+      const failed=lost?days.at(-3).day:null
+      data.items[symbol]={close,recent:days.slice(-44).map(d=>[d.day,d.close]),repairs:Object.fromEntries(days.filter(d=>d.day>=trigger.day).map(d=>
+        [d.day,{...f,lost:d.day===trigger.day?null:failed}]))}
+    }
+    await route.fulfill({response:res,json:data})
+  })
+  await page.reload({waitUntil:'domcontentloaded'})
+  const panel=app.locator('[data-repair-board]')
+  const link=panel.locator('[data-repair-stock="600098.SH"]')
+  await expect(link).toBeVisible({timeout:45000})
+  await click('recap:focus')
+  const list=app.locator('.wm-card .recap-row[data-source]')
+  const order=await list.evaluateAll(rows=>rows.map(r=>r.dataset.a))
+  const before=scans
+  await link.click()
+  await expect(app.locator('.jr-key')).toContainText('跌破后收回')
+  await nativeChart(page)
+  await expect(app.locator('[data-a="endReplay"]')).toContainText('返回本周观察')
+  await click('endReplay')
+  await expect(link).toBeVisible()
+  expect(await list.evaluateAll(rows=>rows.map(r=>r.dataset.a))).toEqual(order)
+  expect(scans).toBe(before)
+  // The checked 44-day strip must work even when peer history is unavailable.
+  await page.route('**/journey?*',route=>route.fulfill({json:{unavailable:true}}))
+  await page.setViewportSize({width:390,height:900})
+  await fit(app)
+  await link.click()
+  await nativeChart(page)
+  await expect(app.locator('[data-jr-loading]')).toContainText('完整走势暂未核对')
+  await expect(app.locator('.jr-key')).toContainText('跌破后收回')
+  await page.keyboard.press('Escape')
+  await expect(link).toBeVisible()
+  await panel.locator('[data-repair-stock="600001.SH"]').click()
+  await expect(app.locator('.jr-key')).toContainText('再次失守')
+  await app.locator('[data-step="-1"]').click()
+  await expect(app.locator('.jr-key')).not.toContainText('再次失守')
+})

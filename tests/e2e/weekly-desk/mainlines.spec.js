@@ -43,6 +43,9 @@ test('产业变化保留全榜、同周研究交接与返回', async ({desk, pag
   await click('mainOrder:weekly')
   for (const width of [940,390,320]) {
     await page.setViewportSize({width,height:890})
+    // Crossing the mobile breakpoint first resizes the viewport, then the host
+    // collapses its desktop sidebar. Require that transition before measuring.
+    if(width<=390)await expect.poll(()=>app.evaluate(el=>el.clientWidth)).toBeGreaterThan(width-64)
     await fit(app)
     expect(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true)
     if(width<=390) await expect(panel.locator('.ml-head')).toBeHidden()

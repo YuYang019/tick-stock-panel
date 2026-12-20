@@ -70,3 +70,16 @@ test('40 日前低按确认日点亮，切股、版本不符和提前失守都�
   assert.deepEqual(chart(f).markers.map(x=>x.label),['前低','跌破收回'])
   assert.equal(chart({...f,lost:'2023-06-05'}).markers.at(-1).label,'失守')
 })
+
+test('跨名单的前低收回与再次失守分开列出，拒绝错误版本和未来标记',()=>{
+  const group=Function('swingCode','swingValidDay',js+';return repairGroups')(
+    k=>/^\d{6}\.SZ$/.test(k),d=>/^\d{4}-\d\d-\d\d$/.test(d))
+  const state={...s,shortlist:{revision:'week3'},stocks:{'000837.SZ':{name:'甲',close:9},'001217.SZ':{name:'乙',close:11}}}
+  const item=(close,lost)=>({close,repairs:{[day]:{week:'2023-05-26',day:'2023-05-31',lost}}})
+  const reply={meta:x.meta,through:day,revision:'week3',items:{'000837.SZ':item(9,day),'001217.SZ':item(11,null)}}
+  assert.deepEqual(group(reply,state,day).map(rows=>rows.map(r=>[r.name,r.at])),[[['乙','2023-05-31']],[['甲',day]]])
+  assert.throws(()=>group({...reply,revision:'other'},state,day))
+  assert.throws(()=>group({...reply,through:'2023-06-01'},state,day))
+  assert.throws(()=>group({...reply,items:{'000837.SZ':item(9,'2023-06-05')}},state,day))
+  assert.throws(()=>group({...reply,items:{'000837.SZ':item(10,null)}},state,day))
+})

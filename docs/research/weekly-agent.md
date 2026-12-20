@@ -12,6 +12,10 @@
 
 先核实实际可用的证据，再决定外部要查什么。例如同行同步上涨时，可请外部核对是否有共同客户或新增订单。缺少事前预测时，盈利是否超预期仍未知。
 
+## 5.26.0 本周观察直达日 K
+
+导入 `weekly-desk-v5.26.0.zip` 并重启。新增的前低收回汇总仅在工作台本地使用。内部批量接口不向外部 Token 或 MCP 开放。行业跟踪、公开研究交接与账户权限保持原范围。
+
 ## 5.23 行业变化与个股爆发力
 
 安装 `weekly-desk-v5.23.0.zip` 后重启。使用配套 MCP 的 `get_market_mainlines` 或只读 `GET sectors?mainlines=true`，校验 `scope=mainlines` 和 meta 的日期与来源，默认 15 条，最多 50 条。旧端可能忽略新参数。跟踪中但当前行业覆盖不足的记录在第一页的 tracking_only 中。原 get_sector_rotation 保留事件口径。

@@ -1,5 +1,6 @@
 """Lower-wick recoveries for the existing weekly desk. No trade decisions."""
 
+from collections import defaultdict
 from datetime import date
 from functools import lru_cache
 
@@ -107,6 +108,35 @@ def _market(day, files, paths, stamp):
 def read(view, symbol, through):
     if symbol not in view.stocks:
         raise HTTPException(404, "当前截面无此股票")
+    return _scan(view, through, symbol)
+
+
+def summary(view, through):
+    return _scan(view, through, None)
+
+
+def _entries(days, frames, symbol):
+    """A pick can trigger on sessions 1..10 and remain visible three more."""
+    selected = defaultdict(list)
+    missing = 0
+    last = len(days) - 1
+    for i, day in enumerate(days):
+        if day not in frames or i == last:
+            continue
+        frame = frames[day]
+        if not frame or frame["version"] != priority_snapshot.VERSION:
+            if last - i <= 13:
+                missing += 1
+            continue
+        for k in frame["selected"]:
+            selected[k].append(i)
+    if symbol is not None:
+        return {symbol: selected[symbol]} if symbol in selected else {}, missing
+    # Keep older entries for cooldown, even when they have left the visible list.
+    return {k: idx for k, idx in selected.items() if last - idx[-1] <= 13}, missing
+
+
+def _scan(view, through, symbol):
     if through > view.request_day:
         return view.reply(symbol=symbol, unavailable=True)
     if through < date.fromisoformat(view.day):
@@ -118,47 +148,74 @@ def read(view, symbol, through):
     if not paths:
         return view.reply(symbol=symbol, unavailable=True)
     ext.check_dates(view.root, paths, weeks, through, daily=True)
-    # Reuse the same verified weekly snapshots as the desk, including old picks.
-    priority_snapshot.read(view)
+    frame = priority_snapshot.read(view)
     frames = lifecycle.archive(view, 53)
-    days = [str(d) for w in weeks for d, _ in w]
-    files = [p for w in weeks for _, p in w]
-    entries = [
-        i
-        for i, day in enumerate(days)
-        if day in frames
-        and frames[day]
-        and frames[day]["version"] == priority_snapshot.VERSION
-        and symbol in frames[day]["selected"]
-    ]
-    result = {}
-    if entries:
-        start = max(0, entries[0] - 119)
+    if not frames or not frames.get(view.day):
+        return view.reply(symbol=symbol, unavailable=True)
+    days = [str(d) for week in weeks for d, _ in week]
+    files = [p for week in weeks for _, p in week]
+    entries, missing = _entries(days, frames, symbol)
+    keys = [k for k in entries if k in view.stocks]
+    repairs = {}
+    unavailable = len(entries) - len(keys)
+    if keys:
+        start = max(0, min(entries[k][0] for k in keys) - 119)
         stamp = ext._stamp(files[start:])
         fields = ["open", "high", "low", "close", "volume", "amount"]
         prices = (
             ext._quotes(files[start:], fields)
-            .filter(pl.col("symbol") == symbol)
-            .select("date", *fields)
+            .filter(pl.col("symbol").is_in(keys))
+            .select("symbol", "date", *fields)
             .collect()
         )
-        if prices["date"].n_unique() != prices.height:
+        if prices.n_unique(["symbol", "date"]) != prices.height:
             raise HTTPException(409, "日线重复")
-        rows = {str(d): values for d, *values in prices.iter_rows()}
-        bars = np.array(
-            [rows.get(d, [np.nan] * len(fields)) for d in days], dtype=float
-        )
+        quotes = {k: {} for k in keys}
+        for k, d, *values in prices.iter_rows():
+            quotes[k][str(d)] = values
 
-        def market(t):
+        def breadth(t):
             day = days[t].replace("-", "")
             refs = tuple(ext.archive_paths(view.root, day))
             pair = tuple(files[t - 1 : t + 1])
             if not refs:
                 raise HTTPException(422, "缺少信号日股票池")
-            pool, median = _market(day, pair, refs, ext._stamp(pair + refs))
-            return median if symbol in pool else None
+            return _market(day, pair, refs, ext._stamp(pair + refs))
 
-        result = project(days, bars, entries, market)
+        for k in keys:
+            bars = np.array(
+                [quotes[k].get(d, [np.nan] * len(fields)) for d in days], dtype=float
+            )
+
+            def market(t, key=k):
+                pool, median = breadth(t)
+                return median if key in pool else None
+
+            events = project(days, bars, entries[k], market)
+            if symbol is not None:
+                repairs = events
+            elif days[-1] in events:
+                # The first chart can open immediately, without waiting for
+                # the full 240-session history or weekly peer rankings.
+                repairs[k] = dict(
+                    close=float(bars[-1, 3]),
+                    repairs=events,
+                    recent=list(zip(days[-44:], bars[-44:, 3].tolist(), strict=True)),
+                )
+            elif (
+                len(days) < 120
+                or not np.isfinite(bars[-120:, :5]).all()
+                or not np.isfinite(bars[-20:, 5]).all()
+            ):
+                unavailable += 1
         if stamp != ext._stamp(files[start:]):
             raise HTTPException(409, "日线行情已更新")
-    return view.reply(symbol=symbol, through=str(through), repairs=result)
+    if symbol is not None:
+        return view.reply(symbol=symbol, through=str(through), repairs=repairs)
+    return view.reply(
+        through=str(through),
+        revision=frame["revision"],
+        items=repairs,
+        missing=missing,
+        unavailable_count=unavailable,
+    )

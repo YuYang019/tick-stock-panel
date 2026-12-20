@@ -207,12 +207,13 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
   return ()=>{closed=true;resize?.disconnect();stop()}
 }
 function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
-  const {journey:x,at}=anchor,days=x.days
+  const {at}=anchor
+  let x=anchor.journey,days=x.days
   const previousHeight=target.style.height
   const host=target.ownerDocument.createElement('div')
   host.style.height='100%'
   target.replaceChildren(host)
-  body.innerHTML='<section class="jr-replay"><div class="row wrap vw-top">'+weeklyUI.btn('endReplay','返回详情','back')+
+  body.innerHTML='<section class="jr-replay"><div class="row wrap vw-top">'+weeklyUI.btn('endReplay',anchor.fromList?'返回本周观察':'返回详情','back')+
     '<h2 data-jr-title></h2><small>仅显示当日可见信息</small></div>'+
     '<div class="vw-shell vw-wide"><div class="panel vw-center"><div class="chartwrap"><slot name="native-chart"></slot></div>'+
     '<div class="jr-track"><div data-steps></div><div class="jr-slider"><button class="btn" data-step="-1">前一天</button>'+
@@ -228,9 +229,10 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
     if(!r)return
     slider.value=i
     const w=Object.keys(x.weeks).filter(d=>d<=r.day).sort().at(-1)
-    box.querySelector('[data-jr-title]').textContent=(x.weeks[w]?.name||k)+' · 走势回放'
+    box.querySelector('[data-jr-title]').textContent=(x.weeks[w]?.name||anchor.name||k)+' · 走势回放'
     box.querySelector('[data-steps]').innerHTML=journeyRounds(x,r)+'<b>'+r.day+' · 前复权</b>'+journeyStrip(x,r)
-    box.querySelector('[data-journey-facts]').innerHTML=journeyFacts(x,r,k)
+    box.querySelector('[data-journey-facts]').innerHTML=x.preview?
+      '<section class="jr-facts">'+journeyRepairNote(r,false)+'<small data-jr-loading>正在核对完整走势和同行…</small></section>':journeyFacts(x,r,k)
     for(const b of box.querySelectorAll('[data-step]'))b.disabled=b.dataset.step==='-1'?i===0:i===days.length-1
     const opts={mode:'detail',symbol:k,period:'daily',asOf:r.day,visibleBars:110,
       expectedClose:r.close??undefined,level:r.rounds?.at(-1)?.high,markers:hideMarkers?[]:journeyMarkers(r)}
@@ -259,6 +261,19 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
       if(box.isConnected)box.scrollIntoView({block:'start',behavior:'instant'})
     })
   }
+  if(x.preview)anchor.load().then(full=>{
+    if(!box.isConnected)return
+    const current=days[+slider.value].day
+    const index=full.days.findIndex(row=>row.day===current)
+    if(index<0)throw Error('日期已变动')
+    anchor.journey=x=full
+    days=x.days
+    slider.max=days.length-1
+    paint(index)
+  }).catch(()=>{
+    const label=box.querySelector('[data-jr-loading]')
+    if(label)label.textContent='完整走势暂未核对，保留本次日线复核。'
+  })
   return ()=>{target.style.height=previousHeight;if(footer)footer.hidden=false;chart?.unmount()}
 }
 
@@ -344,4 +359,99 @@ function journeyList(root,ctx,ui,s,rail=false){
     slot.innerHTML='<small>本页回撤数据待核对，保留原名单。</small><button class="link">重试</button>'
     slot.onclick=()=>journeyList(root,ctx,ui,s)
   })
+}
+
+// One scan covers all still-active weekly picks, even if a newer list has
+// displaced them. Keep the two outcomes separate from the drawdown filter.
+const repairRequests=new WeakMap()
+function repairGroups(reply,s,day){
+  if(reply?.unavailable||reply?.meta?.day!==s.day||reply.meta.source_id!==s.insights.source_id||
+    reply.through!==day||!reply.revision||s.shortlist&&reply.revision!==s.shortlist.revision||
+    !reply.items||Array.isArray(reply.items)||typeof reply.items!=='object')throw Error('前低复核来源不一致')
+  const groups=[[],[]]
+  for(const [symbol,item] of Object.entries(reply.items)){
+    const f=item?.repairs?.[day],stock=s.stocks[symbol]
+    if(!swingCode(symbol)||!stock||!Number.isFinite(item.close)||
+      day===s.day&&Math.abs(item.close-stock.close)>.005||
+      !f||!swingValidDay(f.day)||f.day>day||!swingValidDay(f.week)||f.week>=f.day||
+      f.lost&&(!swingValidDay(f.lost)||f.lost<=f.day||f.lost>day))throw Error('前低复核日期不一致')
+    groups[f.lost?1:0].push({symbol,name:stock.name||symbol,at:f.lost||f.day,week:f.week})
+  }
+  for(const group of groups)group.sort((a,b)=>b.at.localeCompare(a.at)||a.symbol.localeCompare(b.symbol))
+  return groups
+}
+function repairBoard(root,ctx,ui,s,open){
+  const slot=root.querySelector('[data-repair-board]')
+  const status=root.querySelector('[data-repair-status]')
+  if(!slot||!status||!s.insights||!s.priority)return
+  const day=wmFresh(ui,s)?ui.tape.tracking.day:s.day
+  if(slot.dataset.through===day)return
+  slot.dataset.through=day
+  const query='?as_of='+(day>s.day?day:friday(s.day))+'&through='+day
+  const request=path=>ctx.api.extensionRequest('research.weekly-desk',path,{quiet:true,timeoutMs:180000})
+  const alive=()=>slot.isConnected&&slot.dataset.through===day
+  const retry=()=>{
+    if(!alive())return
+    repairRequests.delete(s.insights)
+    status.textContent=''
+    slot.innerHTML='<small>前低收回暂未核对</small><button class="link">重试</button>'
+    slot.onclick=()=>{delete slot.dataset.through;repairBoard(root,ctx,ui,s,open)}
+  }
+  slot.onclick=null
+  slot.replaceChildren()
+  status.textContent='核对前低中…'
+  let cached=repairRequests.get(s.insights)
+  if(cached?.day!==day){
+    cached={day,promise:request('daily-repair-list'+query)}
+    repairRequests.set(s.insights,cached)
+  }
+  cached.promise.then(reply=>{
+    if(!alive())return
+    const groups=repairGroups(reply,s,day)
+    const pending=reply.missing||reply.unavailable_count
+    const groupHtml=(items,i)=>!items.length?'':'<div class="jr-signals'+(i?' jr-failed':'')+'"><b>'+
+      (i?'再度失守':'收回前低')+' · '+items.length+' 只</b>'+items.map(({symbol,name,at,week})=>
+        '<button type="button" data-repair-stock="'+symbol+'" title="'+esc(symbol+' · '+week+' 入榜 · '+at+' 查看日 K')+'">'+
+        esc(name)+' <small>'+at.slice(5)+'</small> ↗</button>').join('')+'</div>'
+    const any=groups.some(g=>g.length)
+    status.textContent=''
+    if(!any&&!pending){
+      status.textContent='收回前低 · 0 只'
+      status.title=day+' 近期入榜股暂无跟踪中的信号'
+      return
+    }
+    slot.innerHTML=(any?groups.map(groupHtml).join(''):'<small>收回前低</small>')+
+      '<small>'+day+(any?' · 点股票看日 K':'')+(pending?' · 部分名单或行情未齐':'')+'</small>'+
+      (pending?'<button class="link" data-repair-retry>重试</button>':'')
+    if(ui.returnRepair){
+      const source=Array.from(slot.querySelectorAll('[data-repair-stock]')).find(b=>b.dataset.repairStock===ui.returnRepair)
+      ui.returnRepair=null
+      source?.focus({preventScroll:true})
+      source?.scrollIntoView({block:'nearest'})
+    }
+    slot.onclick=e=>{
+      if(e.target.closest('[data-repair-retry]')){
+        repairRequests.delete(s.insights)
+        delete slot.dataset.through
+        return repairBoard(root,ctx,ui,s,open)
+      }
+      const btn=e.target.closest('[data-repair-stock]')
+      if(!btn)return
+      const k=btn.dataset.repairStock,item=reply.items[k]
+      const fact=item.repairs[day],at=fact.lost||fact.day
+      const check=result=>{
+        const x=journeyCheck(result,s,k,day,item.close)
+        journeyRepairs({...item,symbol:k,meta:reply.meta,through:day},x)
+        if(!x.days.at(-1).repair||!x.days.some(d=>d.day===at&&d.repair))throw Error('行情已变动')
+        return x
+      }
+      try{
+        const days=item.recent.map(([day,close])=>({day,close,events:[]}))
+        const x=check({symbol:k,meta:reply.meta,days,weeks:{},preview:true})
+        open(k,{journey:x,at,name:s.stocks[k].name,fromList:true,load:()=>request('journey'+query+'&symbol='+k).then(check)})
+      }catch{
+        retry()
+      }
+    }
+  }).catch(retry)
 }

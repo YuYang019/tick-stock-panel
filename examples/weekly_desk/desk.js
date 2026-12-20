@@ -311,7 +311,14 @@ function mountDesk(el,ctx){
     target.replaceChildren()
   }
   function miniCharts(){
-    if(viewer&&ui.view===0&&!ui.stock&&!ui.replay)journeyList(body,ctx,ui,data)
+    if(viewer&&ui.view===0&&!ui.stock&&!ui.replay){
+      journeyList(body,ctx,ui,data)
+      repairBoard(body,ctx,ui,data,(k,anchor)=>{
+        if(disposed||ui.stock||ui.replay||ui.view!==0||!data?.stocks[k])return
+        ui.replayAt=anchor
+        go('wpReplay:'+k)
+      })
+    }
     releaseCharts?.()
     const rows=Array.from(body.querySelectorAll('[data-plot]'),el=>{
       const symbol=el.dataset.plot
@@ -863,7 +870,10 @@ function mountDesk(el,ctx){
       main.focus({preventScroll:true})
       return
     }
-    else if(a==='endReplay'){ui.weeklyReplay=false;ui.replay='';ui.replayAt=null;y=ui.replayScroll||0}
+    else if(a==='endReplay'){
+      if(ui.replayAt?.fromList)ui.returnRepair=ui.replay
+      ui.weeklyReplay=false;ui.replay='';ui.replayAt=null;y=ui.replayScroll||0
+    }
     else if(a==='rules'){
       const old=ui.rules
       releaseSheet=wdEditRules(drawer('交易规则',''),old,next=>{

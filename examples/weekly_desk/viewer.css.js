@@ -212,6 +212,18 @@ main.vw-active .foot{display:none}
 }
 
 .jr-pin{font-size:10px;vertical-align:middle;margin-left:4px}
+.jr-board{display:flex;align-items:center;gap:7px 14px;flex-wrap:wrap;border-top:var(--sep);padding:7px 14px;font-size:12px}
+.jr-board:empty,.jr-check:empty{display:none}
+.jr-check{color:var(--dim);font-size:12px;white-space:nowrap}
+@container(max-width:900px){.jr-check{order:6;font-size:11px}}
+.jr-board>small:last-child{margin-left:auto}
+.jr-signals{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--blue)}
+.jr-signals b{margin-right:4px;font-size:13px}
+.jr-signals button{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;padding:5px 9px;background:var(--tint);border-radius:6px;color:inherit;font-size:13px}
+.jr-signals button small{margin:0;color:inherit;font:11px var(--mono)}
+.jr-signals button:hover,.jr-signals button:focus-visible{outline:1px solid currentColor}
+.jr-failed{color:var(--amber)}
+.jr-failed button{background:color-mix(in srgb,var(--amber) 9%,var(--bg))}
 .jr-review{padding:9px 13px;border-block:var(--sep);background:color-mix(in srgb,var(--amber) 7%,var(--bg));font-size:12px;gap:8px}
 .jr-review[hidden],.wm-card .jr-away{display:none}
 .jr-review .btn{padding:4px 9px;font-size:12px}

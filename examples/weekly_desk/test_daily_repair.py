@@ -128,3 +128,96 @@ def test_breadth_uses_only_listed_non_st_members_active_on_that_date(tmp_path):
     names, median = _market(day, (prior, today), (status, members), ())
     assert names == {"A", "B"}
     assert median == pytest.approx(0.02)
+
+
+def test_recent_entries_cross_week_deduplicate_and_keep_cooldown():
+    from examples.weekly_desk.backend import daily_repair as dr
+
+    days, _ = sample()
+
+    def frame(*keys):
+        return dict(version=dr.priority_snapshot.VERSION, selected=keys)
+
+    frames = {
+        days[-15]: frame("expired", "repeat"),
+        days[-14]: frame("last", "repeat"),
+        days[-11]: None,
+        days[-6]: frame("repeat"),
+        days[-2]: dict(version="priority-2", selected=["old"]),
+        days[-1]: frame("today"),
+    }
+    keys, missing = dr._entries(days, frames, None)
+    assert keys == {"last": [113], "repeat": [112, 113, 121]}
+    assert missing == 2
+    assert dr._entries(days, frames, "expired")[0] == {"expired": [112]}
+
+
+def test_batch_is_one_price_scan_and_matches_individual_days(tmp_path, monkeypatch):
+    import polars as pl
+    from types import SimpleNamespace
+    from examples.weekly_desk.backend import daily_repair as dr
+
+    days, bars = sample()
+    sessions = [date.fromisoformat(d) for d in days]
+    a, b, c = "000837.SZ", "601798.SH", "600000.SH"
+    frame = dict(
+        version=dr.priority_snapshot.VERSION, selected=[a, b, c], revision="board"
+    )
+
+    def frames(view, span):
+        return {days[114]: frame, view.day: dict(frame, selected=["unrelated"])}
+
+    monkeypatch.setattr(dr.lifecycle, "archive", frames)
+    monkeypatch.setattr(dr.priority_snapshot, "read", lambda view: frame)
+    monkeypatch.setattr(dr.ext, "archive_paths", lambda *args: [tmp_path])
+    monkeypatch.setattr(dr.ext, "check_dates", lambda *args, **kwargs: None)
+    monkeypatch.setattr(dr.ext, "_stamp", lambda paths: tuple(paths))
+    monkeypatch.setattr(
+        dr.ext,
+        "calendar",
+        lambda root, through, count: [
+            [(d, tmp_path / str(d))] for d in sessions if d <= through
+        ],
+    )
+    monkeypatch.setattr(dr, "_market", lambda *args: ({a, b, c}, 0.012))
+    calls = []
+
+    def prices(files, fields):
+        calls.append(len(files))
+        n = len(files)
+        stable = bars[:n].copy()
+        stable[121:, 2:4] = [10.0, 11.0]
+        values = np.vstack([stable, bars[:n]])
+        return pl.DataFrame(
+            dict(
+                symbol=[a] * n + [b] * n,
+                date=sessions[:n] * 2,
+                **dict(zip(fields, values.T, strict=True)),
+            )
+        ).lazy()
+
+    monkeypatch.setattr(dr.ext, "_quotes", prices)
+
+    def view(t):
+        return SimpleNamespace(
+            day=days[t],
+            request_day=sessions[t],
+            root=tmp_path,
+            stocks={a: {}, b: {}, c: {}},
+            reply=lambda **kw: kw,
+        )
+
+    result = dr.summary(view(121), sessions[121])
+    assert calls == [122]
+    assert result["unavailable_count"] == 1
+    assert result["items"][a]["recent"] == list(
+        zip(days[78:122], bars[78:121, 3].tolist() + [11.0], strict=True)
+    )
+    assert set(result["items"]) == {a, b}
+    assert result["items"][a]["repairs"][days[121]]["lost"] is None
+    assert result["items"][b]["repairs"][days[121]]["lost"] == days[121]
+    for code, item in result["items"].items():
+        assert item["repairs"] == dr.read(view(121), code, sessions[121])["repairs"]
+    assert dr.summary(view(118), sessions[118])["items"] == {}
+    assert dr.summary(view(123), sessions[123])["items"] == {}
+    assert dr.summary(view(121), sessions[122])["unavailable"]
