@@ -15,7 +15,7 @@
 ```bash
 export PYTHONPATH=.:backend:scripts
 PY=backend/.venv/bin/python
-"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.21.0.zip
+"$PY" examples/weekly_desk/build.py /tmp/weekly-desk-v5.22.1.zip
 "$PY" examples/weekly_desk/library/build_library.py /tmp/weekly-resources.zip
 "$PY" -m pytest -q examples/weekly_desk backend/tests/test_extension_packages.py backend/tests/test_ext_pages.py backend/tests/test_resource_bundle.py
 node --test examples/weekly_desk/*.test.mjs

@@ -1,6 +1,13 @@
 # 周线观察台工作约定
 
-先遵循[项目入口](../../AGENTS.md)。用[扩展清单](extension.yaml)核对源码版本，按[现行使用说明](../../docs/research/weekly-desk.md)和实现确认入口。评分和交易规则见[研究口径](../../docs/research/weekly-desk-56.md)，产品取舍见[产品原则](../../docs/product/principles.md)和用户最近确认的变更。
+先遵循[项目入口](../../AGENTS.md)。**观察台提供价格证据和待核实问题，金融 Agent 在外部运行。** 没有额外数据、外部客户端或研究回填时，保留现有数据能支持的功能。
+
+| 当前任务 | 先核对什么 |
+| --- | --- |
+| 提方案、研究产业主线、补数据 | 先读[产品原则](../../docs/product/principles.md)和[演进计划](../../docs/product/stock-roadmap.md)的本轮决定、第六至八节。区分当前可用、缺失和仍待验证的证据 |
+| 判断功能是否已有 | 查[扩展清单](extension.yaml)、[使用说明](../../docs/research/weekly-desk.md)和实现。询问线上行为时另查实际安装版本与数据日期 |
+| 对接外部研究 | 查[交接方式和数据前提](../../docs/research/weekly-agent.md)。先看复制问题、公开文件或只读接口能否满足需求，归档另行授权 |
+| 解释评分或交易规则 | 从[基础口径](../../docs/research/weekly-desk-56.md)出发，对照当前版本实现和用户已确认的变更 |
 
 ## 改之前
 

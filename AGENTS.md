@@ -1,10 +1,20 @@
 # AI 开发入口
 
+## 先确认 Stock 的职责
+
+**Stock 是 A 股研究的数据基座。** 本地提供可核对的行情、信号和变化记录。产业核实与未来情景推演交给外部金融 Agent，投资者做决定。周线观察台不内置金融 Agent，不依赖研究回填，不自动下单。
+
+- 讨论产品定位、数据建设、主线推演或 Agent 协作时，即使只写方案，也先读[产品原则](docs/product/principles.md)和[演进计划](docs/product/stock-roadmap.md)的「本轮决定与下一步」及第六至八节。先核实用户实际有哪些数据，再提方案。
+- 涉及周线观察台，从仓库根启动也要读[扩展约定](examples/weekly_desk/AGENTS.md)。接口存在、示例有数据、用户环境可用，三者分别核实。
+- 交付研究方案前，用“只有部分 K 线、没有外部研究回填”检验一遍。说清 Stock 仍能提供哪些证据，哪些问题留给外部核实，哪些结论暂时无法判断。
+
+## 开发前
+
 修改、调试或审查本仓库前，必须完整阅读并遵循 [CONTRIBUTING.md](CONTRIBUTING.md)。先理解调用链和测试，只改相关部分，保留工作区已有修改。
 
 涉及二次开发、前端插槽、后端可替换策略、扩展注册或上游升级兼容时，还必须阅读 [二次开发指南](docs/secondary-development.md)。以已实现的接口为准，不把设计示例当成可用 API。
 
-本项目辅助 A 股研究和个人决策，不自动下单。不得把原始对话、凭据或私人交易信息写入仓库。未经授权不对外发布。
+不得把原始对话、凭据或私人交易信息写入仓库。未经授权不对外发布。
 
 ## 按用户目标工作
 
@@ -61,7 +71,7 @@
 | 消费、农业与服务 | [stock-consumer](.agents/skills/stock-consumer/SKILL.md) |
 | 基建、地产与交通 | [stock-assets](.agents/skills/stock-assets/SKILL.md) |
 
-处理周线观察台时，即使从仓库根目录启动，也要读取[扩展局部约定](examples/weekly_desk/AGENTS.md)。新环境的启动、检测与评测方法见[项目指南](docs/product/agent-workflow.md)。
+新环境的启动、检测与评测方法见[项目指南](docs/product/agent-workflow.md)。
 
 ## 质量与交付
 

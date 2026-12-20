@@ -2,9 +2,13 @@
 
 本页对应 `v0.5.1`，收录这一版本的使用与扩展说明。桌面安装包见 [GitHub Releases](https://github.com/shy3130/tick-stock-panel/releases)。
 
-[Stock 新会话与技能自检](./product/agent-workflow.md) · [产品设计原则](./product/principles.md) · [领域词表](./product/glossary.md) · [决策记录](./product/decision-records/README.md)
+## Stock 从哪里读起
 
-[Stock 演进计划 · 从个股转强到产业主线](./product/stock-roadmap.md) · [P0 主线研究与反例](./research/stock-p0-mainline.md) · [逐周行业对照](./research/stock-p0-weeks.csv)
+| 想确认什么 | 阅读顺序 |
+| --- | --- |
+| 系统负责什么，哪些工作交给外部 | [产品原则与数据边界](./product/principles.md) → [外部研究接入](./research/weekly-agent.md) |
+| 下一步做什么，哪些仍在验证 | [演进计划](./product/stock-roadmap.md) → [主线研究与反例](./research/stock-p0-mainline.md) → [逐周行业对照](./research/stock-p0-weeks.csv) |
+| 怎样接手项目和核对旧决定 | [新会话与技能自检](./product/agent-workflow.md) · [领域词表](./product/glossary.md) · [决策记录](./product/decision-records/README.md) |
 
 ## 使用工作台
 

@@ -8,6 +8,18 @@ import check_agent_skills as skills
 import lint_weekly_desk as desk
 
 
+def test_both_stock_entry_points_link_to_product_decisions():
+    # Root sessions do not automatically load the extension's instructions.
+    for folder in (skills.ROOT, skills.ROOT / skills.DESK):
+        guide = folder / "AGENTS.md"
+        targets = {
+            (folder / link.split("#", 1)[0]).resolve()
+            for link in skills.LINK.findall(guide.read_text(encoding="utf-8"))
+        }
+        for name in ("principles.md", "stock-roadmap.md"):
+            assert skills.ROOT / "docs/product" / name in targets, (guide, name)
+
+
 def test_clean_checkout_and_negative_skill_cases(tmp_path):
     assert not skills.check(skills.ROOT)
     folder = tmp_path / ".agents/skills/stock-mode"

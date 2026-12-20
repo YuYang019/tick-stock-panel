@@ -2,14 +2,14 @@
 
 [根规范](../../AGENTS.md)保存长期约束和任务路由。[stock-mode](../../.agents/skills/stock-mode/SKILL.md)按阶段选择技能。跨文件约束由[专项检查](../../scripts/lint_weekly_desk.py)核对，行为由回归测试验证。设计取舍和模型行为仍需评审。
 
-接手已有需求时，先看[协作复盘与版本演进](collaboration-retrospective.md)，再按问题查[决策记录](decision-records/README.md)。当前行为用已安装版本和对应代码核实。
+接手产品或研究方案时，先读[产品分工](principles.md)和[演进计划](stock-roadmap.md)的本轮决定、第六至八节。复查旧取舍再看[协作复盘](collaboration-retrospective.md)和[决策记录](decision-records/README.md)。当前行为用实际安装版本和数据核实。
 
 ## 新项目或重新初始化
 
 把 Git 仓库作为工作目录打开。若终端在仓库父目录，可运行 `codex --cd ./tick-stock-panel`。进入项目后也可用 `$stock-mode` 显式选择。技能正文按需读取。不要在父目录的会话中假设子仓库已被扫描。已开会话发现指令过期时，在目标目录新建会话。不能更改启动目录的客户端，先让它读仓库中的 AGENTS.md 并按链接加载所需内容。
 
 - [Codex 项目指令](https://developers.openai.com/codex/guides/agents-md/)沿项目根到启动目录的路径加载。根目录启动时不自动注入所有子目录的指令，因此根规范也显式指向[观察台约定](../../examples/weekly_desk/AGENTS.md)。
-- [Codex 技能](https://developers.openai.com/codex/skills/)按目录发现。这里的 10 个技能均位于仓库根的 `.agents/skills/`。其他客户端从 [CLAUDE.md](../../CLAUDE.md) 或根规范进入。无需安装第三方工作流，不写入个人全局偏好。
+- [Codex 技能](https://developers.openai.com/codex/skills/)按目录发现。开发与投研技能均位于仓库根的 `.agents/skills/`。其他客户端从 [CLAUDE.md](../../CLAUDE.md) 或根规范进入。无需安装第三方工作流，不写入个人全局偏好。
 - 如果找不到，依次核对仓库根、文件是否已跟踪、目录名称和大小写、指令覆盖文件、可见上下文上限、客户端版本、技能是否禁用及同名冲突。在受信任的项目中验证，避免用全局配置掩盖仓库问题。
 
 ## 本地检查
