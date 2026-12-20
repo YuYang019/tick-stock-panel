@@ -329,7 +329,10 @@ function mountDesk(el,ctx){
     return mountWeeklyChart(target,ctx,{symbol:k,stock:r,day:data.day,market:data.market,
       relativeHost,session:relativeHost?portal:null,live:ui.live,
       breakoutLevel:ui.live&&move?.kind==='突破'?move.level:null,
-      attachEvents:workbench&&data.insights&&$('[data-life]')?update=>lifeMount($('[data-life]'),ctx,data,k,update,ui):undefined,
+      attachEvents:workbench&&data.insights&&$('[data-life]')?update=>journeyAttach(body,ctx,data,k,ui,update,anchor=>{
+        ui.replayAt=anchor
+        go('wpReplay:'+k)
+      }):undefined,
       revision:data.model.revision,series,entry,period:ui.period,lead:r.lead,latest:ui.live?wdTracking(ui.tape,data,k):null})
   }
   function controlsForWeek(){
@@ -376,7 +379,9 @@ function mountDesk(el,ctx){
     }
     const screens=data&&weeklyScreens(ui,data)
     body.setAttribute('aria-busy',String(!data&&!weekError))
-    if(ui.replay&&data){
+    if(ui.replay&&data&&ui.replayAt?.journey){
+      releasePage=journeyReplay(body,target,ctx,ui.replay,ui.replayAt,ui.hideLifeMarkers)
+    }else if(ui.replay&&data){
       body.innerHTML='<section class="panel pad"><div id="wp-replay">正在读取历史行情…</div><div class="chartwrap mt"><slot name="native-chart"></slot></div></section>'
       releasePage=(ui.weeklyReplay?lifeReplay:wdTimeline)($('#wp-replay'),target,ctx,data,ui.replay,ui.replayAt)
     }else if(ui.stock&&data){
@@ -674,6 +679,10 @@ function mountDesk(el,ctx){
     const [a,v]=action.split(':')
     let y=0
     const sectorY=$('.wp-sectors')?.scrollTop
+    if(viewer&&ui.stock&&!ui.replay&&a==='jrPeer'&&data?.stocks[v]){
+      if(ui.source.includes(v))return go('vwPick:'+v)
+      return diagnose(v)
+    }
     if(viewer&&ui.stock&&a==='vwPane'){
       ui.pane=Number(v)
       for(const pane of body.querySelectorAll('[data-vw-pane]'))pane.hidden=pane.dataset.vwPane!==v

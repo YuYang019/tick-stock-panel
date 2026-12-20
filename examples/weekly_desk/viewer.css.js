@@ -159,4 +159,44 @@ main.vw-active .foot{display:none}
  .vw-title h2,.vw-title b{font-size:15px}
  .vw-tools .link{font-size:11px}
 }
+
+.jr-track{padding:8px 12px;border-top:var(--sep);font-size:12px;flex:none}
+.jr-track .row{gap:5px}
+.jr-track .link{font-size:12px}
+.jr-nodes{display:flex;align-items:start}
+.jr-nodes button{position:relative;flex:1;min-width:0;padding:6px 0 0;text-align:center;font-size:12px}
+.jr-nodes i{display:block;width:10px;height:10px;border-radius:50%;border:2px solid var(--action);background:var(--bg);margin:0 auto 5px;position:relative}
+.jr-nodes button:before{content:'';position:absolute;left:0;right:0;top:10px;height:2px;background:var(--bd)}
+.jr-nodes button:first-child:before{left:50%}
+.jr-nodes button:last-child:before{right:50%}
+.jr-nodes small{display:block;font:11px var(--mono);margin-top:3px}
+.jr-nodes button[aria-pressed=true],.jr-nodes button:hover{color:var(--blue)}
+.jr-nodes button[aria-pressed=true] i,.jr-nodes button:hover i{background:var(--action);box-shadow:0 0 0 3px var(--tint)}
+.jr-facts{padding:12px 14px;border-bottom:var(--sep);font-size:13px;line-height:1.6}
+.jr-facts h3{font-size:16px}
+.jr-facts .row{gap:6px;flex-wrap:wrap;margin:5px 0}
+.jr-facts p{margin:4px 0}
+.jr-facts .jr-head{border-top:var(--sep);margin:11px 0 6px;padding-top:10px}
+.jr-facts .jr-next{color:var(--amber);background:color-mix(in srgb,var(--amber) 8%,var(--bg));border-radius:6px;margin:8px 0;padding:8px 10px}
+.jr-facts summary{color:var(--blue);cursor:pointer}
+.jr-facts .link{font-size:13px;padding:0}
+.jr-facts details{font-size:12px;color:var(--mut)}
+.jr-slider{display:flex;align-items:center;gap:6px;margin-top:10px}
+.jr-slider input{flex:1;min-width:28px;accent-color:var(--action)}
+.jr-slider button{font-size:12px;padding:5px}
+.jr-replay .vw-shell{height:max(590px,calc(100dvh - 200px))}
+.jr-replay .vw-center .chartwrap{min-height:400px}
+@container(max-width:805px){
+ .jr-replay .vw-shell{height:auto;display:flex;flex-direction:column}
+ .jr-replay .vw-center{height:600px;flex:none}
+ .jr-replay .vw-right{flex:none}
+ .jr-replay .vw-pane{overflow:visible}
+ .vw-shell>.vw-center{height:auto;flex:none}
+ .vw-center .chartwrap{height:535px;flex:none}
+}
+@container(max-width:420px){
+ .jr-track{padding-inline:5px}
+ .jr-nodes button{font-size:11px;white-space:normal}
+ .jr-nodes small{font-size:10px}
+}
 `
