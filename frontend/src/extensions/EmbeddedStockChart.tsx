@@ -96,6 +96,8 @@ function DetailChart({ options }: { options: Detail }) {
   const last = rows.at(-1)
   const mismatch = query.data && (query.data.symbol !== symbol || (last?.date === asOf &&
     options.expectedClose != null && Math.abs(last.close - options.expectedClose) > 0.005))
+  const support = options.support
+  const showSupport = support && support.date <= asOf && Number.isFinite(support.value) && support.value > 0
   const controls = <div className="flex flex-wrap items-center gap-1 mr-2" aria-label="图表周期">
     {periods.map(p => <button type="button" key={p.id} aria-pressed={choice === p.id}
       className={choice === p.id ? 'px-2 py-1 font-semibold text-accent bg-accent/10 rounded' : 'px-2 py-1 text-secondary hover:text-foreground'}
@@ -108,9 +110,15 @@ function DetailChart({ options }: { options: Detail }) {
   </div>
   const outer = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(450)
+  const [supportGutter, setSupportGutter] = useState(88)
   useLayoutEffect(() => {
     if (!outer.current || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => setHeight(Math.max(400, Math.floor(entry.contentRect.height))))
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      setHeight(Math.max(400, Math.floor(contentRect.height)))
+      // Keep room for the price label without pushing 44 candles past the
+      // native 60-bar threshold that collapses text to dots on narrow plots.
+      setSupportGutter(Math.min(88, Math.max(32, Math.floor((contentRect.width - 72) * 0.24))))
+    })
     observer.observe(outer.current)
     return () => observer.disconnect()
   }, [])
@@ -124,9 +132,11 @@ function DetailChart({ options }: { options: Detail }) {
     </> : <StockDailyKChart key={symbol + choice + asOf + full} logarithmic={logarithmic} renderer="lightweight" customIndicators fitHeight
       symbol={symbol} period={period} timeframe={timeframe} dateRange={range} visibleBars={full ? 'all' : visibleBars}
       externalRows={rows} externalState={{ revision: query.dataUpdatedAt, stockInfo: query.data?.stock_info, assetType: query.data?.asset_type }}
-      rangeControl={controls} height={height} rightOffsetPixels={marked ? 20 : undefined}
+      rangeControl={controls} height={height} rightOffsetPixels={showSupport ? supportGutter : marked ? 20 : undefined}
       markers={annotations}
-      priceLines={level && level > 0 ? [{ value: level, label: '前高 ' + level.toFixed(2), color: '#d99b33' }] : []}
+      priceLines={showSupport
+        ? [{ value: support.value, label: '前低 ' + support.value.toFixed(2), color: '#d99b33' }]
+        : level && level > 0 ? [{ value: level, label: '前高 ' + level.toFixed(2), color: '#d99b33' }] : []}
     />}
   </div>
 }

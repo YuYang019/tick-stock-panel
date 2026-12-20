@@ -116,3 +116,16 @@ it('maps lifecycle events to a single bar without leaking later dates', async ()
     { date: stock.asOf, label: '达标·前百', above: false, kind: 'neutral' },
   ])
 })
+
+it('labels the confirmed support separately from a prior high and hides it before confirmation', async () => {
+  vi.spyOn(api, 'klineDaily').mockResolvedValue({ symbol: stock.symbol, rows: [bar, later] })
+  const options: StockChartOptions = {
+    ...stock, mode: 'detail', period: 'daily', support: { date: later.date, value: 25 },
+  }
+  const { chart } = await mount(options)
+  await ready(() => expect(received.mock.lastCall?.[0].priceLines).toEqual([]))
+  act(() => chart.update({ ...options, asOf: later.date }))
+  await ready(() => expect(received.mock.lastCall?.[0]).toMatchObject({
+    priceLines: [{ label: '前低 25.00', value: 25 }], rightOffsetPixels: 88,
+  }))
+})

@@ -10,7 +10,7 @@ export type StockChartOptions = {
   markers?: readonly { date: string; label: string; above?: boolean }[]
 } & (
   | { mode: 'mini'; rows: (KlineRow | null)[]; compact?: boolean; labelLevel?: boolean }
-  | { mode: 'detail'; period?: 'daily' | 'weekly' | 'monthly'; visibleBars?: number; expectedClose?: number }
+  | { mode: 'detail'; period?: 'daily' | 'weekly' | 'monthly'; visibleBars?: number; expectedClose?: number; support?: { date: string; value: number } }
 )
 export type MountStockChart = (target: HTMLElement, options: StockChartOptions) => {
   update: (options: StockChartOptions) => void

@@ -286,6 +286,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
       ${interactive&&!mid&&typeof wmTrackLink==='function'?wmTrackLink(ui,s):''}
       ${wdMidweek(ui,s,latest)}
       <div class="flex wrap wm-actions">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
+      <div class="jr-review row wrap" data-jr-review hidden></div>
       ${mid?wmSection(ui,s,spark):`
       ${ten?wdHomeTable(ui,s):`${wdWeekTools(ui,s,comparison)}
       <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>

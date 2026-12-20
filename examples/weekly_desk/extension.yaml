@@ -3,7 +3,7 @@ format_version: 1
 id: research.weekly-desk
 display_name: 周线观察台
 description: 周线评分榜、日周走势与盘后预警、持仓压力与利润保护、成交归因及金融 Agent 研究证据。
-version: 5.23.0
+version: 5.25.0
 extension_api_version: 1
 backend: backend.extension
 frontend: frontend/extension.mjs
