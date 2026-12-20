@@ -30,3 +30,27 @@ test('narrow charts keep weekly labels, while the strip keeps every node',()=>{
   assert.equal(combine(weekly,daily,900).at(-1).label,'回撤')
   assert.equal(daily.length,2)
 })
+
+test('a later repair may not leak through a round into an earlier frame',()=>{
+  const earlier={...first,rounds:[{dip:first.day,back:day}]}
+  assert.throws(()=>check({...x,days:[earlier,x.days[1]]},s,symbol,day,32))
+})
+test('distinguishes the move back to the peak from the decline since the peak',()=>{
+  const review=Function('weeklyUI','esc',js+';return journeyReview')({
+    num:v=>v.toFixed(2),pct:v=>(100*v).toFixed(2)+'%',ret:v=>(100*v).toFixed(2)+'%',ratio:(a,b)=>a/b-1,
+  },String)
+  const r={...first,state:'深度回撤',priority:true,close:80,gain:0.6,draw:-0.2,
+    events:[{day:'2023-03-01',price:50}],rounds:[{number:2,high:100,deep:first.day}]}
+  const text=review(r,{ma10:70})
+  for(const expected of ['优先复核','60.00%','25.00%','-20.00%','-12.50%'])assert.ok(text.includes(expected))
+  assert.doesNotMatch(review({...r,priority:false},{ma10:70}),/jrEvidence/)
+})
+test('batch cutoff follows covered quotes, never an unrelated tape or mixed dates',()=>{
+  const quotes=Function('wdTracking',js+';return journeyQuotes')((t,s,k)=>t?.rows?.[k])
+  const snap={day,stocks:{A:{close:12},B:{close:15}}}
+  const ui={tape:{tracking:{day:'2023-06-30'},rows:{}}}
+  assert.deepEqual(quotes(snap,ui,['A','B'],false),{day,prices:[12,15]})
+  ui.tape.rows.A={day:'2023-06-05',close:14}
+  assert.deepEqual(quotes(snap,ui,['A','B'],false),{day:'2023-06-05',prices:[14,null]})
+  assert.deepEqual(quotes(snap,ui,['A','B'],true),{day,prices:[12,15]})
+})

@@ -63,3 +63,99 @@ def test_a_missing_close_is_not_a_repair_or_zero_drawdown():
     assert rows[-1]["incomplete"]
     assert rows[-1]["events"][-1]["kind"] == "recover"
     assert rows[-1]["elapsed"] == 2
+
+
+def test_repeat_rounds_keep_their_high_and_recheck_after_recovery():
+    p = [100] * 120 + [
+        130,
+        160,
+        144,
+        130,
+        160,
+        200,
+        240,
+        216,
+        192,
+        193,
+        241,
+        239,
+        216,
+        215,
+        250,
+    ]
+    rows = frames(p)
+    assert len(rows[124]["rounds"]) == 1
+    assert rows[124]["rounds"][0]["duration"] == 2
+    assert rows[127]["rounds"][-1]["high"] == 240
+    assert not rows[127]["priority"]
+    assert rows[128]["priority"] and rows[129]["priority"]
+    assert rows[130]["elapsed"] == 2 and not rows[130]["priority"]
+    assert rows[130]["rounds"][-1]["duration"] == 3
+    assert rows[131]["state"] == "跌回线下"
+    assert rows[132]["rounds"][1]["lost"] is None  # exactly 90%
+    assert rows[133]["rounds"][1]["lost"] == rows[133]["day"]
+    assert len(rows[-1]["rounds"]) == 3
+    assert rows[-1]["rounds"][0]["high"] == 160
+    for i in range(120, len(p)):
+        assert rows[i] == frames(p[: i + 1])[-1]
+
+
+def test_retest_window_and_missing_closes():
+    prefix = [100] * 120 + [130, 200, 155, 201]
+    assert frames(prefix + [205] * 19 + [179])[-1]["rounds"][0]["lost"]
+    assert not frames(prefix + [205] * 20 + [179])[-1]["rounds"][0]["lost"]
+    assert frames(prefix + [205] * 20)[-1]["rounds"][0]["held"]
+    assert not frames(prefix + [np.nan] + [205] * 19)[-1]["rounds"][0]["held"]
+    assert frames(prefix[:-1] + [np.nan])[-1]["priority"] is None
+
+
+def test_summary_is_batched_and_matches_each_replay(monkeypatch, tmp_path):
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+    import polars as pl
+    from examples.weekly_desk.backend import journey
+
+    sessions = [date(2023, 1, 1) + timedelta(days=i) for i in range(125)]
+    a, b = "300502.SZ", "300308.SZ"
+    data = {
+        a: [100.0] * 120 + [130, 200, 155, 150, 159],
+        b: [100.0] * 120 + [130, 200, 155, 150, 201],
+    }
+    weeks = [[(d, tmp_path / str(d))] for d in sessions]
+    calls = []
+
+    def read(paths, cols):
+        calls.append(len(paths))
+        return pl.DataFrame(
+            dict(
+                date=sessions * 2,
+                symbol=[a] * 125 + [b] * 125,
+                close=data[a] + data[b],
+                volume=[10.0] * 250,
+            )
+        ).lazy()
+
+    monkeypatch.setattr(journey.ext, "_quotes", read)
+    monkeypatch.setattr(journey.ext, "calendar", lambda *args, **kw: weeks)
+    monkeypatch.setattr(journey.ext, "_stamp", lambda paths: tuple(paths))
+    monkeypatch.setattr(journey.ext, "check_dates", lambda *a, **k: None)
+    monkeypatch.setattr(journey, "_weekly", lambda *args: [])
+    last = sessions[-1]
+    view = SimpleNamespace(
+        stocks=data,
+        root=tmp_path,
+        day=str(last),
+        request_day=last,
+        cut=last,
+        stamp=1,
+        reply=lambda **k: k,
+    )
+    result = journey.summary(view, [a, b], last)
+    assert result == journey.summary(view, [b, a], last)
+    assert calls == [125]
+    assert result["flags"][a]["priority"] is True
+    assert result["flags"][b]["priority"] is False
+    for symbol, flag in result["flags"].items():
+        item = journey.read(view, symbol, last)["days"][-1]
+        assert flag == {field: item[field] for field in ["close", "priority"]}
+    assert journey.summary(view, [a, b], last + timedelta(days=1))["unavailable"]

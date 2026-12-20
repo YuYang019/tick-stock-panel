@@ -1,8 +1,8 @@
 // Only the selected stock loads this research projection. Every replay step
 // owns its own round and uses the last week completed on or before that step.
-const journeyLabels={start:'首次转强',dip:'首次回撤',recover:'收复前高',double:'低点翻倍',deep:'深度回撤',back:'再度收复'}
+const journeyLabels={start:'首次转强',dip:'首次回撤',recover:'收复前高',double:'低点翻倍',deep:'深度回撤',back:'再度收复',below:'跌回线下',lost:'再次失守'}
 function journeyMarkers(row){
-  return row.events.map(e=>({date:e.day,label:journeyLabels[e.kind],above:['dip','deep'].includes(e.kind)}))
+  return row.events.map(e=>({date:e.day,label:journeyLabels[e.kind],above:['dip','deep','below','lost'].includes(e.kind)}))
 }
 // Keep the original weekly and fill markers. All daily nodes stay on the strip
 // even when the chart does not have room for another label.
@@ -20,41 +20,91 @@ function journeyCheck(x,s,k,day,price){
     !Array.isArray(x.days)||!x.days.length||x.days.at(-1).day!==day||
     (price!=null&&(x.days.at(-1).close==null||Math.abs(x.days.at(-1).close-price)>.005))||
     x.days.some((r,i)=>!swingValidDay(r.day)||i&&r.day<=x.days[i-1].day||
+      r.rounds?.some(q=>['high_day','dip','deep','back','below','lost'].some(key=>q[key]&&(!swingValidDay(q[key])||q[key]>r.day)))||
       r.events.some(e=>!Object.hasOwn(journeyLabels,e.kind)||!swingValidDay(e.day)||e.day>r.day))||
     Object.keys(x.weeks).some(w=>!swingValidDay(w)||w>s.day))throw Error('走势与当前行情不一致')
   return x
 }
+function journeyEventLabel(e){
+  return e.kind==='dip'&&e.number>1?'第'+e.number+'次回撤':journeyLabels[e.kind]
+}
 function journeyStrip(x,r){
   const visible=r.events.filter(e=>e.day>=x.days[0].day)
-  return '<div class="jr-nodes">'+visible.map(e=>
-    '<button data-jump="'+e.day+'" aria-pressed="'+(e.day===r.day)+'"><i></i>'+journeyLabels[e.kind]+'<small>'+e.day.slice(5)+'</small></button>'
-  ).join('')+'</div>'
+  const node=e=>'<button data-jump="'+e.day+'" aria-pressed="'+(e.day===r.day)+'"><i></i>'+journeyEventLabel(e)+'<small>'+e.day.slice(5)+'</small></button>'
+  const log=visible.map(e=>'<button class="row link" data-jump="'+e.day+'"><span>'+e.day+'</span><span>'+journeyEventLabel(e)+'</span><span>'+weeklyUI.num(e.price)+' 元</span></button>').join('')
+  return '<div class="jr-nodes">'+visible.slice(-6).map(node).join('')+'</div>'+
+    (visible.length?'<details class="jr-log"><summary>全部节点 · '+visible.length+'</summary>'+log+'</details>':'')
+}
+function journeyEvidence(){
+  return '<p>同样从高点回撤两成，比较此前已经翻倍与尚未翻倍的行情。</p>'+
+    '<h3 class="mt">随后 60 个交易日内，再跌两成的比例</h3>'+
+    [['翻倍前',13.98],['翻倍后',26.88]].map(([label,p],i)=>
+      '<div class="jr-bar"><span>'+label+'</span><i style="width:'+p*3+'%;background:var(--'+(i?'amber':'action')+')"></i><b>'+p+'%</b></div>').join('')+
+    '<div class="hint amber mt">翻倍后高出 12.90 个百分点。提醒复核，不触发卖出。</div>'+
+    '<p class="sm mt">事后研究 · 截至 2026-12-18。按 120 日低点反弹三成时的固定低点判断翻倍。186 对同周、申万三级同行，匹配波动率、距 60 日线的偏离与回撤深度，以触及回撤两成当日的收盘为基准。两组收复前高的比例差异不明确。</p>'+
+    '<p class="sm mt">样本有限，不能据此判断单只股票的概率。此统计不参与当日节点、排名或买卖判断。</p>'
+}
+function journeyPath(x,r,q){
+  const prices=x.days.filter(a=>a.day>=q.high_day&&a.day<=(q.back||r.day)).map(a=>a.close)
+  if(prices.length<2||prices.some(v=>!(v>0)))return '—'
+  const lo=Math.min(...prices),spread=Math.max(...prices)-lo
+  if(!spread)return '—'
+  const points=prices.map((v,i)=>(2+i*90/(prices.length-1)).toFixed(1)+','+(23-19*(v-lo)/spread).toFixed(1))
+  return '<svg aria-hidden="true" viewBox="0 0 94 26"><polyline fill="none" stroke="var(--'+(q.back?'action':'amber')+')" stroke-width="1.8" points="'+points.join(' ')+'"/></svg>'
+}
+function journeyRounds(x,r){
+  if(!r.rounds?.length)return ''
+  const jump=(day,text)=>!day?'—':day<x.days[0].day?text:'<button class="link" data-jump="'+day+'">'+text+'</button>'
+  const items=r.rounds.map(q=>{
+    const status=!q.back?(q.deep?'深度回撤':'未收复'):q.lost?'再次失守':q.below?'曾跌回线下':q.gap?'有缺价':q.held?'守稳 20 日':q.back===r.day?'当日收复':'跟踪中'
+    const date=q.lost||q.below||q.deep||q.back||q.dip
+    return '<div class="jr-round"><span>'+jump(q.dip,q.number+' · '+q.dip.slice(5))+'</span><span>'+journeyPath(x,r,q)+'</span>'+
+      '<span>'+weeklyUI.ret(q.worst,2)+'</span><span>'+jump(q.back,q.back?.slice(5))+'</span><span>'+(q.back?'':'已过 ')+q.duration+' 日</span>'+
+      '<span class="'+(!q.back||q.below?'amber':'quiet')+'">'+jump(date,status)+'</span></div>'
+  })
+  return '<div class="jr-rounds"><div class="row"><b>历次回撤与修复</b><small>最近 '+items.length+' 次 · 从首次跌一成计时</small></div>'+
+    '<div class="jr-round quiet"><span>首次跌一成</span><span>走势</span><span>最大回撤</span><span>收复日期</span><span>修复用时</span><span>后续表现</span></div>'+items.join('')+'</div>'
+}
+function journeyReview(r,w){
+  const {num,ret,pct,ratio}=weeklyUI,q=r.rounds?.at(-1),ma=w?.ma10,p=r.close
+  const gap=ratio(p,ma),ref=q?.high||ma
+  const status=r.priority?(r.draw<=-.2?'翻倍后回撤达到两成':'深度回撤后尚未收复'):
+    r.reclaimed?'已收复，继续看能否守住':r.state
+  const price=q?.high??r.peak
+  const next=!p?'当日缺少有效收盘，暂不判断。':
+    r.priority&&ma?'周收能否'+(p<ma?'收回':'守住')+'十周线 '+num(ma)+' 元。':
+    r.reclaimed?'下一次收盘看能否守住 '+num(r.reclaimed)+' 元。':
+    price&&p<price?'收盘能否重新站上 '+num(price)+' 元。':
+    ma?'下次周收核对十周线 '+num(ma)+' 元。':'等待完整周线。'
+  const link=r.priority?'<button class="link" data-a="jrEvidence">为什么优先复核？</button>':''
+  return '<div class="jr-brief'+(r.priority?' jr-urgent':'')+'">'+
+    '<div class="row"><h3>'+esc(status)+'</h3><small>'+r.day+' · 日收 '+num(p)+'</small></div>'+
+    (r.priority?'<p>优先复核 · 第 '+q.number+' 次回撤，'+q.deep.slice(5)+' 触及两成，前高 '+num(q.high)+' 元。</p>':'')+
+    (r.reclaimed?'<p>从回撤一成算起用 '+q.duration+' 个交易日收复 '+num(r.reclaimed)+' 元。'+(q.deep?'距触及两成 '+r.elapsed+' 日。':'')+'</p>':'')+
+    '<div class="jr-next"><b>走势复核</b>　'+next+
+      (gap>=.30?' 高出十周线 '+pct(gap,1,false)+'，追高风险较大。':gap<0?' 低于十周线，留意周收风险。':'')+'</div>'+link+'</div>'+
+    (r.incomplete?'<small>本轮有缺价，仅按可见收盘统计。</small>':'')+
+    (r.gain!=null?'<div class="jr-two"><div><small>首次转强以来</small><b>'+ret(r.gain,2)+'</b><small>'+r.events[0].day.slice(5)+' · '+num(r.events[0].price)+' 元</small></div>'+
+      '<div><small>'+(q?(ref>p?'回到前高还需涨':'回到原前高'):'回到十周线')+'</small><b>'+pct(ratio(ref,p),2)+'</b><small>'+num(p)+' → '+num(ref)+' 元</small></div></div>'+
+      '<div class="row"><span>距本轮最高收盘</span>'+ret(r.draw,2)+'</div>'+
+      (q?'<div class="row"><span>若回到十周线</span>'+ret(ratio(ma,p),2)+'</div>':'')+
+      '<small>按当前价格测算，不代表持仓收益。</small>':'<small>近 240 个交易日暂无可确认的本轮起点。</small>')
 }
 function journeyFacts(x,r,k,s){
-  const {num,pct,ret,ratio}=weeklyUI
+  const {pct,ret}=weeklyUI
   const week=Object.keys(x.weeks).filter(w=>w<=r.day).sort().at(-1)
-  const w=x.weeks[week],gap=ratio(r.close,w?.ma10)
+  const w=x.weeks[week]
   const name=(symbol,dated)=>esc(dated||s?.stocks[symbol]?.name||symbol)
   const change=(label,key)=>'<div class="row"><span>'+label+'</span><b>'+[r.before,r.now].map(a=>pct(a?.[key],2,false)).join('　→　')+'</b></div>'
-  const level=r.level??(r.draw<0?r.peak:null)
   const peer=p=>{
     const label=name(p.symbol,p.name)
     return p.symbol!==k&&s?.stocks[p.symbol]?
       '<button class="link" data-a="jrPeer:'+esc(p.symbol)+'">'+label+'</button>':label
   }
-  const next=!r.close?'当日缺少有效收盘，暂不判断。':
-    level?'前高为 '+num(level)+' 元，观察收盘能否收回。':
-    r.reclaimed?'下一次收盘看能否守住 '+num(r.reclaimed)+' 元。':
-    w?.ma10?'下次周收核对十周线 '+num(w.ma10)+' 元。':'等待完整周线。'
   const old=w?.old?'<small>四周前领涨 · '+name(w.old,w.old_name)+(w.old===w.leaders[0].symbol?'，仍居首位':'')+'</small>':''
-  return '<section class="jr-facts"><div class="row"><h3>'+esc(r.state)+'</h3><small>'+r.day+' · 日收 '+num(r.close)+'</small></div>'+
-    (r.reclaimed?'<p>用 '+r.elapsed+' 个交易日收复 '+num(r.reclaimed)+' 元。</p>':'')+
-    '<div class="jr-next"><b>走势复核</b>　'+next+
-      (gap>=.30?' 高出十周线 '+pct(gap,1,false)+'，追高风险较大。':gap<0?' 低于十周线，留意周收风险。':'')+'</div>'+
-    (r.incomplete?'<small>本轮有缺价，仅按可见收盘统计。</small>':'')+
-    (r.gain!=null?'<div class="row"><span>从 '+r.events[0].day.slice(5)+' 转强至今</span>'+ret(r.gain,2)+'</div><div class="row"><span>距本轮最高收盘</span>'+ret(r.draw,2)+'</div>':'<small>近 240 个交易日暂无可确认的本轮起点。</small>')+
+  return '<section class="jr-facts">'+journeyReview(r,w)+
     '<div class="row jr-head"><b>股性变化</b><small>前 20 日　→　近 20 日</small></div>'+change('最大回撤','draw')+change('三日修复率','repair')+
-    '<details><summary>怎么算的？</summary>收盘较 120 日最低收盘首次反弹三成，记为转强。每轮跟踪 240 个交易日，按本轮最高收盘记录首次回撤一成、翻倍后回撤两成及收复。最大回撤按收盘计算。下跌后三日收回跌前价格算修复，只统计已走满三日的下跌。'+
+    '<details><summary>怎么算的？</summary>收盘较 120 日最低收盘首次反弹三成，记为转强。每轮跟踪 240 个交易日，按本轮最高收盘每次回撤一成时固定前高，收回后重新计次。翻倍后回撤两成且未收复时提示优先复核。收复后跟踪 20 日，收盘跌回前高下方单列，低于前高九成标记再次失守。最大回撤按收盘计算。下跌后三日收回跌前价格算修复，只统计已走满三日的下跌。'+
     (r.now?'近段修复 '+r.now.repaired+' / '+r.now.drops+' 次。':'')+'资料不足显示 —。仅供研究，不改变原有交易规则。</details>'+
     '<div class="row jr-head"><b>同行对比</b><small>'+(week||'—')+' · 13 周涨幅</small></div>'+
     (w?.rank?'<div class="row"><span>'+esc(w.sector)+'</span><b>第 '+w.rank+' / '+w.count+' 名</b></div>'+
@@ -86,7 +136,7 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
       }
       const x=journeyCheck(reply,s,k,day,live?.close??s.stocks[k].close),r=x.days.at(-1)
       facts.innerHTML=journeyFacts(x,r,k,s)
-      slot.innerHTML='<div class="row"><b>走势回放</b><small>点节点看当日</small><button class="link" data-jump="'+day+'">逐日查看</button></div>'+journeyStrip(x,r)
+      slot.innerHTML=journeyRounds(x,r)+'<div class="row"><b>走势回放</b><small>点节点看当日</small><button class="link" data-jump="'+day+'">逐日查看</button></div>'+journeyStrip(x,r)
       slot.onclick=e=>{
         const at=e.target.closest('[data-jump]')?.dataset.jump
         if(at)open({journey:x,at})
@@ -124,11 +174,11 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
     slider.value=i
     const w=Object.keys(x.weeks).filter(d=>d<=r.day).sort().at(-1)
     box.querySelector('[data-jr-title]').textContent=(x.weeks[w]?.name||k)+' · 走势回放'
-    box.querySelector('[data-steps]').innerHTML='<b>'+r.day+' · 前复权</b>'+journeyStrip(x,r)
+    box.querySelector('[data-steps]').innerHTML=journeyRounds(x,r)+'<b>'+r.day+' · 前复权</b>'+journeyStrip(x,r)
     box.querySelector('[data-journey-facts]').innerHTML=journeyFacts(x,r,k)
     for(const b of box.querySelectorAll('[data-step]'))b.disabled=b.dataset.step==='-1'?i===0:i===days.length-1
     const opts={mode:'detail',symbol:k,period:'daily',asOf:r.day,visibleBars:110,
-      expectedClose:r.close??undefined,markers:hideMarkers?[]:journeyMarkers(r)}
+      expectedClose:r.close??undefined,level:r.rounds?.at(-1)?.high,markers:hideMarkers?[]:journeyMarkers(r)}
     if(chart)chart.update(opts)
     else chart=ctx.ui?.mountStockChart?.(host,opts)
     if(!chart)host.textContent='请更新主程序以启用内嵌行情图'
@@ -141,4 +191,88 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
   }
   paint(days.findIndex(r=>r.day===at))
   return ()=>{if(footer)footer.hidden=false;chart?.unmount()}
+}
+
+// The batch is limited to the visible page. The original selection, ranks,
+// pagination and scoring data are never mutated by this view-only filter.
+const journeyBatches=new WeakMap()
+function journeySummary(ctx,s,day,keys){
+  let cache=journeyBatches.get(s)
+  if(!cache){cache=new Map();journeyBatches.set(s,cache)}
+  const query=new URLSearchParams({as_of:day>s.day?day:friday(s.day),through:day})
+  for(const k of [...keys].sort())query.append('symbols',k)
+  const url='journey-summary?'+query
+  if(!cache.has(url)){
+    if(cache.size>=16)cache.delete(cache.keys().next().value)
+    const pending=ctx.api.extensionRequest('research.weekly-desk',url,{timeoutMs:120000,quiet:true}).then(x=>{
+      if(x.unavailable||x.meta?.day!==s.day||x.meta.source_id!==s.insights.source_id||
+        x.through!==day||!x.flags||keys.some(k=>!Object.hasOwn(x.flags,k)))throw Error('复核日期不一致')
+      return x.flags
+    })
+    cache.set(url,pending)
+    pending.catch(()=>{if(cache.get(url)===pending)cache.delete(url)})
+  }
+  return cache.get(url)
+}
+function journeyQuotes(s,ui,keys,rail){
+  // Follow the quotes actually shown. A tape from another week may be present
+  // on the device even though no item has a matching daily close.
+  const quotes=keys.map(k=>(!rail||ui.live)&&wdTracking(ui.tape,s,k))
+  const day=quotes.find(q=>q?.day)?.day||s.day
+  const prices=keys.map((k,i)=>day===s.day?s.stocks[k]?.close:
+    quotes[i]?.day===day?quotes[i].close:null)
+  return {day,prices}
+}
+function journeyList(root,ctx,ui,s,rail=false){
+  const panel=root.querySelector(rail?'.vw-codes':'.wm-card')
+  if(!panel||!s?.insights)return
+  const rows=Array.from(panel.querySelectorAll(rail?'button[data-a^="vwPick:"]':'.recap-row[data-source],.wm-row[data-a^="midStock:"]'))
+  const keys=rows.map(row=>row.dataset.a.split(':')[1])
+  const slot=panel.querySelector('[data-jr-review]')
+  if(!rail&&!slot)return
+  const {day,prices}=journeyQuotes(s,ui,keys,rail)
+  const signature=[day,ui.recap,rows[0]?.dataset.a,keys.join(',')].join('/')
+  if(slot){slot.replaceChildren();slot.hidden=true;slot.onclick=null}
+  if(!keys.length||keys.length>10)return
+  const alive=()=>panel.isConnected&&rows.every(row=>row.isConnected)
+  journeySummary(ctx,s,day,keys).then(flags=>{
+    if(!alive())return
+    let missing=0
+    const matches=keys.map((k,i)=>{
+      const item=flags[k]
+      if(!Number.isFinite(prices[i])||!Number.isFinite(item.close)||
+          Math.abs(prices[i]-item.close)>.005||typeof item.priority!=='boolean'){
+        missing++;return false
+      }
+      return item.priority
+    })
+    const count=matches.filter(Boolean).length
+    for(const [i,row] of rows.entries()){
+      row.classList.toggle('jr-priority',matches[i])
+      row.querySelector('.jr-pin')?.remove()
+      if(matches[i])row.querySelector('b')?.insertAdjacentHTML('afterend',
+        '<span class="jr-pin amber" title="翻倍后触及两成回撤，尚未收复前高" aria-label="优先复核">●</span>')
+    }
+    if(!slot)return
+    function paint(filtered){
+      rows.forEach((row,i)=>row.classList.toggle('jr-away',filtered&&!matches[i]))
+      slot.hidden=!count&&!missing
+      slot.innerHTML='<div class="flex wrap"><b class="amber">优先复核 · '+count+' 只</b>'+
+        '<span>翻倍后回撤触及两成，尚未收复前高</span><small>'+day+' · 本页 '+keys.length+' 只'+
+        (missing?' · '+missing+' 只资料不足':'')+'</small></div>'+
+        (count?'<button class="btn" aria-pressed="'+filtered+'">'+(filtered?'恢复原榜':'只看待复核')+'</button>':'')
+      slot.onclick=e=>{
+        if(!e.target.closest('button'))return
+        ui.jrFilter=filtered?'':signature
+        paint(!filtered)
+      }
+    }
+    paint(!!count&&ui.jrFilter===signature)
+  }).catch(()=>{
+    if(!alive()||!slot)return
+    rows.forEach(row=>row.classList.remove('jr-away'))
+    slot.hidden=false
+    slot.innerHTML='<small>本页回撤数据待核对，保留原名单。</small><button class="link">重试</button>'
+    slot.onclick=()=>journeyList(root,ctx,ui,s)
+  })
 }

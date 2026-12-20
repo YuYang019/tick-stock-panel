@@ -1,8 +1,8 @@
 # Stock 演进计划 · 从个股转强到产业主线
 
-**5.23.0 已完成个股走势回放。** 下一轮优先验证提前发现的价值，保留现有榜单和交易规则。详见[研究结果与反例](../research/weekly-journey-study.md)、[实施与验收](decision-records/005-journey.md)、[当前操作](../research/weekly-desk.md)。
+**5.24.0 已完成历次回撤和风险复核。** [第二轮历史复核与验收](../research/weekly-journey-risk.md)已核对 456 周原十只和重复分歧。下一步用新增行情独立验证并行名单，保留现有榜单和交易规则。详见[研究结果与反例](../research/weekly-journey-study.md)、[实施与验收](decision-records/005-journey.md)、[当前操作](../research/weekly-desk.md)。
 
-## 5.23 后续 TODO
+## 5.23 起的验证计划与待办
 
 | 优先级 | 要解决的问题 | 完成时交付什么 |
 | --- | --- | --- |

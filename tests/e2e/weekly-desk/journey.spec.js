@@ -39,3 +39,35 @@ test('转强节点按当日回放，回到详情保留原图与原有诊断', as
   await click('back')
   await expect(app.locator('[data-journey]')).toHaveCount(0)
 })
+
+test('优先复核只过滤当前观察名单，返回和恢复不改原顺序',async ({desk,page})=>{
+  const {app,click,capture}=desk
+  const selector='.wm-card .recap-row[data-source]'
+  const visible=app.locator(selector+':visible')
+  const order=()=>visible.evaluateAll(nodes=>nodes.map(n=>n.dataset.a))
+  // Keep real coverage and quote validation. Force two flags to exercise the
+  // filter even in weeks with no natural post-double drawdowns.
+  await page.route('**/journey-summary?*',async route=>{
+    const res=await route.fetch()
+    const json=await res.json()
+    if(json.flags)Object.values(json.flags).forEach((r,i)=>{r.priority=i<2})
+    await route.fulfill({response:res,json})
+  })
+  await click('recap:focus')
+  await expect(visible).toHaveCount(5)
+  const before=await order()
+  const bar=app.locator('[data-jr-review]')
+  await expect(bar).toContainText('优先复核 · 2 只')
+  await bar.getByRole('button').click()
+  await expect(visible).toHaveCount(2)
+  const filtered=await order()
+  expect(filtered).toEqual(before.filter(x=>filtered.includes(x)))
+  await capture('review-list',app.locator('.wm-card'))
+  await visible.first().click()
+  await nativeChart(page)
+  await expect(app.locator('.vw-codes button')).toHaveCount(2)
+  await click('back')
+  await expect(visible).toHaveCount(2)
+  await bar.getByRole('button').click()
+  expect(await order()).toEqual(before)
+})

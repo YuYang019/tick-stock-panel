@@ -1,4 +1,4 @@
-"""Point-in-time reading aids for the detail viewer only. No strategy inputs."""
+"""Point-in-time evidence for the observation list and detail viewer. No strategy inputs."""
 
 from datetime import date
 from functools import lru_cache
@@ -27,16 +27,17 @@ def traits(x):
     )
 
 
-def trace(days, prices):
-    """Walk forwards once. A later extension of the series cannot move an anchor."""
+def trace(days, prices, *, latest_only=False):
+    """Freeze each peak at the first 10% dip, then observe another 20 closes after recovery."""
     start = -SPAN
-    events = []
     rows = []
-    peak = level = floor = None
-    dip = deep = doubled = None
+    events, rounds = [], []
+    active = None
     for i, (day, x) in enumerate(zip(days, prices, strict=True)):
+        valid = bool(np.isfinite(x) and x > 0)
         if i - start >= SPAN:
-            events = []
+            events, rounds = [], []
+            active = None
             if i >= 120 and day >= START:
                 window = prices[i - 120 : i + 1]
                 if (
@@ -45,69 +46,132 @@ def trace(days, prices):
                     and window[-2] < 1.3 * window[:-1].min()
                     and x >= 1.3 * window[1:].min()
                 ):
-                    start = i
-                    peak = x
-                    floor = window[1:].min()
-                    dip = deep = doubled = level = None
+                    start, peak_day, peak, floor = i, day, x, window[1:].min()
+                    doubled = False
+                    incomplete = False
                     events = [dict(day=day, index=i, kind="start", price=float(x))]
-        valid = bool(np.isfinite(x) and x > 0)
         row = dict(
             day=day,
             close=float(x) if valid else None,
             state="观察中" if valid else "缺少行情",
+            priority=False if valid else None,
         )
+        if events:
+            incomplete |= not valid
+            for q in reversed(rounds):
+                if q["back"] is None:
+                    continue
+                if i - q["back_index"] > 20:
+                    break
+                if not valid:
+                    q["gap"] = True
+                    continue
+                for field, threshold in (("below", 1), ("lost", 0.9)):
+                    if q[field] is None and x < q["high"] * threshold:
+                        q[field] = day
+                        events.append(
+                            dict(
+                                day=day,
+                                index=i,
+                                kind=field,
+                                price=float(x),
+                                number=q["number"],
+                            )
+                        )
+                q["held"] = (
+                    i - q["back_index"] == 20 and not q["gap"] and not q["below"]
+                )
         if events and valid:
-            peak = max(peak, x)
-            draw = x / peak - 1
-            state = "继续走强" if x >= peak else "整理中"
+            if x >= peak:
+                peak, peak_day = x, day
+            state = "继续走强" if x == peak else "整理中"
 
             def add(kind):
-                events.append(dict(day=day, index=i, kind=kind, price=float(x)))
+                events.append(
+                    dict(
+                        day=day, index=i, kind=kind, price=float(x), number=len(rounds)
+                    )
+                )
 
-            if dip is None and x <= peak * 0.9:
-                dip = i
-                level = peak
-                add("dip")
-            if doubled is None and x >= floor * 2:
-                doubled = i
+            if not doubled and x >= floor * 2:
+                doubled = True
                 add("double")
-            if doubled is not None and deep is None and x <= peak * 0.8:
-                deep = i
-                level = peak
-                add("deep")
-            if level is not None:
-                if x >= level:
+            if active is None and x <= peak * 0.90:
+                active = dict(
+                    number=len(rounds) + 1,
+                    high=float(peak),
+                    high_day=peak_day,
+                    dip=day,
+                    dip_index=i,
+                    deep=None,
+                    back=None,
+                    below=None,
+                    lost=None,
+                    worst=0.0,
+                    gap=False,
+                    held=False,
+                )
+                rounds.append(active)
+                if not (doubled and x <= peak * 0.8):
+                    add("dip")
+            if active is not None:
+                q = active
+                q["duration"] = i - q["dip_index"]
+                q["worst"] = min(q["worst"], float(x / q["high"] - 1))
+                if doubled and q["deep"] is None and x <= q["high"] * 0.8:
+                    q.update(deep=day, deep_index=i)
+                    add("deep")
+                if x >= q["high"]:
+                    q.update(back=day, back_index=i)
                     row.update(
-                        elapsed=i - (deep if deep is not None else dip),
-                        reclaimed=float(level),
+                        elapsed=i - q.get("deep_index", q["dip_index"]),
+                        reclaimed=q["high"],
                     )
                     state = "收复前高"
-                    add("back" if deep is not None else "recover")
-                    level = None
+                    add("back" if q["deep"] else "recover")
+                    active = None
                 else:
-                    state = "修复中"
-            if x <= peak * 0.9:
-                state = "深度回撤" if x <= peak * 0.8 else "回撤中"
+                    state = (
+                        "深度回撤"
+                        if x <= peak * 0.8
+                        else "回撤中"
+                        if x <= peak * 0.9
+                        else "修复中"
+                    )
+            elif rounds and i - rounds[-1]["back_index"] <= 20:
+                q = rounds[-1]
+                if x < q["high"]:
+                    state = "再次失守" if x < q["high"] * 0.9 else "跌回线下"
+                else:
+                    state = (
+                        "守住前高" if not q["gap"] and not q["below"] else "站上前高"
+                    )
             if i == start:
                 state = "首次转强"
-            missing = not np.isfinite(prices[start : i + 1]).all()
             row.update(
                 state=state,
                 gain=float(x / prices[start] - 1),
-                draw=float(draw),
+                draw=float(x / peak - 1),
                 peak=float(peak),
-                level=float(level) if level is not None else None,
-                incomplete=missing,
+                level=active["high"] if active else None,
+                priority=bool(active and active["deep"]),
+                incomplete=incomplete,
             )
-        # Keep immutable snapshots for the last round, including on missing days.
+        elif active:
+            active["gap"] = True
+            active["duration"] = i - active["dip_index"]
+        if latest_only:
+            continue
+        # Never share mutable follow-up fields with a preceding replay day.
+        row["rounds"] = [q.copy() for q in rounds[-3:]]
         row["events"] = events.copy()
         if i >= len(days) - SPAN:
             row.update(
-                before=traits(prices[max(0, i - 40) : i - 19]) if i >= 40 else None,
+                before=traits(prices[i - 40 : i - 19]) if i >= 40 else None,
                 now=traits(prices[max(0, i - 20) : i + 1]),
             )
         rows.append(row)
-    return rows
+    return row if latest_only else rows
 
 
 @lru_cache(maxsize=2)
@@ -180,7 +244,16 @@ def peers(frames, symbol):
 
 
 def read(view, symbol, through):
-    if symbol not in view.stocks:
+    return _project(view, (symbol,), through, False)
+
+
+def summary(view, symbols, through):
+    return _project(view, tuple(sorted(set(symbols))), through, True)
+
+
+def _project(view, symbols, through, batch):
+    symbol = symbols[0]
+    if not all(k in view.stocks for k in symbols):
         raise HTTPException(404, "当前截面无此股票")
     if through < date.fromisoformat(view.day):
         raise HTTPException(422, "走势截止日与观察日期不符")
@@ -199,16 +272,29 @@ def read(view, symbol, through):
         prices = (
             ext._quotes(files, ["close"])
             .filter(
-                (pl.col("symbol") == symbol)
+                pl.col("symbol").is_in(symbols)
                 & (pl.col("volume") > 0)
                 & (pl.col("close") > 0)
             )
-            .select("date", "close")
+            .select("symbol", "date", "close")
             .collect()
         )
-        if prices["date"].n_unique() != prices.height:
+        if prices.n_unique(["date", "symbol"]) != prices.height:
             raise HTTPException(409, "日线重复")
-        values = dict(prices.iter_rows())
+        values_by_symbol = {k: {} for k in symbols}
+        for key, session, price in prices.iter_rows():
+            values_by_symbol[key][session] = price
+        if batch:
+            flags = {}
+            days = list(map(str, dates))
+            for key, series in values_by_symbol.items():
+                line = np.array([series.get(d, np.nan) for d in dates])
+                latest = trace(days, line, latest_only=True)
+                flags[key] = dict(close=latest["close"], priority=latest["priority"])
+            if ext._stamp(files) != stamp:
+                raise HTTPException(409, "行情已更新，请重试")
+            return dict(through=str(through), flags=flags)
+        values = values_by_symbol[symbol]
         close = np.array([values.get(d, np.nan) for d in dates])
         rows = trace([str(d) for d in dates], close)[-SPAN:]
         weekly = [w for w in weeks if w[-1][0] <= view.cut]
@@ -232,5 +318,7 @@ def read(view, symbol, through):
         return dict(symbol=symbol, days=rows, weeks=complete)
 
     return view.reply(
-        **ext._singleflight(("journey", symbol, view.cut, view.stamp, stamp), compute)
+        **ext._singleflight(
+            ("journey", batch, symbols, view.cut, view.stamp, stamp), compute
+        )
     )
