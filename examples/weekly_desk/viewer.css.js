@@ -212,7 +212,11 @@ main.vw-active .foot{display:none}
 }
 
 .jr-pin{font-size:10px;vertical-align:middle;margin-left:4px}
-.pt-board:empty,.pt-detail:empty{display:none}
+.pt-board:empty,.pt-detail:empty,.pt-records[hidden],.jr-replay [data-overlay-toggle][hidden]{display:none}
+.pt-records{display:contents}
+.pt-heading .pt-toggle{font-size:12px;padding:3px 5px}
+.jr-replay [data-overlay-toggle]{font-size:13px;padding:6px 10px}
+@container(max-width:590px){.jr-replay .vw-top .flex:has([data-overlay-toggle]:not([hidden])) small{display:none}}
 .pt-board,.pt-detail{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:9px 14px;font-size:13px;background:var(--bg);border-bottom:var(--sep)}
 .pt-board .pt-heading,.pt-detail .pt-heading{display:flex;align-items:center;gap:8px}
 .pt-detail .pt-heading,.pt-detail details,.pt-board details[open]{width:100%}

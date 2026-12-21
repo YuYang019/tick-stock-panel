@@ -215,7 +215,8 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
   host.style.height='100%'
   target.replaceChildren(host)
   body.innerHTML='<section class="jr-replay"><div class="row wrap vw-top">'+weeklyUI.btn('endReplay',anchor.fromList?'返回本周观察':'返回'+(anchor.origin||'详情'),'back')+
-    '<h2 data-jr-title></h2><small>仅显示当日可见信息</small></div>'+
+    '<h2 data-jr-title></h2><div class="flex wrap"><small>仅显示当日可见信息</small>'+
+    '<button type="button" class="btn" data-overlay-toggle hidden></button></div></div>'+
     '<div class="vw-shell vw-wide"><div class="panel vw-center"><div class="chartwrap"><slot name="native-chart"></slot></div>'+
     '<div class="jr-track"><div data-steps></div><div class="jr-slider"><button class="btn" data-step="-1">前一天</button>'+
     '<input type="range" aria-label="走势回放日期" min="0" max="'+(days.length-1)+'"><button class="btn" data-step="1">后一天</button>'+
@@ -224,7 +225,20 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
   const box=body.querySelector('.jr-replay'),slider=box.querySelector('input')
   const footer=body.parentElement.querySelector('.foot')
   if(footer)footer.hidden=true
-  let chart
+  let chart,options,overlayHidden
+  const toggle=box.querySelector('[data-overlay-toggle]')
+  function updateChart(){
+    if(!options)return
+    const opts=overlayHidden&&!toggle.hidden?
+      {...options,markers:[],pattern:undefined,support:undefined}:options
+    if(chart)chart.update(opts)
+    else chart=ctx.ui?.mountStockChart?.(host,opts)
+    if(!chart)host.textContent='请更新主程序以启用内嵌行情图'
+  }
+  ptVisibility(toggle,'overlay','标注',hidden=>{
+    overlayHidden=hidden
+    updateChart()
+  })
   function paint(i){
     const r=days[i]
     if(!r)return
@@ -258,9 +272,9 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
       }
       box.querySelector('[data-steps]').insertAdjacentHTML('afterbegin','<div class="jr-key">'+caption+'</div>')
     }
-    if(chart)chart.update(opts)
-    else chart=ctx.ui?.mountStockChart?.(host,opts)
-    if(!chart)host.textContent='请更新主程序以启用内嵌行情图'
+    toggle.hidden=!focused
+    options=opts
+    updateChart()
   }
   slider.oninput=()=>paint(+slider.value)
   box.onclick=e=>{

@@ -33,3 +33,29 @@ test('VCP 按实际收缩次数显示，分段计算跌幅及成交量',()=>{
   assert.match(proof(v,x),/1.80 倍/)
   assert.ok(!check({...v,depths:[.2,.1,.05]},d(7)))
 })
+
+test('列表和诊断独立记忆，浏览器禁用存储时仍能开关',()=>{
+  const saved=new Map()
+  const create=store=>Function('localStorage',src+';return ptVisibility')(store)
+  const store={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)}
+  const toggle={setAttribute(k,v){this[k]=v}}
+  let hidden
+  const mount=(use,part)=>use(toggle,part,'形态',v=>{hidden=v})
+  const use=create(store)
+  mount(use,'board')
+  assert.equal(hidden,false)
+  toggle.onclick()
+  assert.equal(toggle.textContent,'显示形态')
+  assert.equal(toggle['aria-expanded'],'false')
+  mount(use,'detail')
+  assert.equal(hidden,false)
+  mount(create(store),'board')
+  assert.equal(hidden,true)
+  const fallback=create(null)
+  mount(fallback,'overlay')
+  toggle.onclick()
+  mount(fallback,'overlay')
+  assert.equal(hidden,true)
+  toggle.onclick()
+  assert.equal(hidden,false)
+})

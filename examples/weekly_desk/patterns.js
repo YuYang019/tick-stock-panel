@@ -109,6 +109,27 @@ function ptRead(ctx,s,day,k){
   }
   return cache.get(url)
 }
+// Display preferences only. A disabled browser store must not block a toggle.
+const ptHidden=new Map()
+function ptVisibility(button,part,label,apply){
+  const key='weekly-desk.visibility.'+part
+  if(!ptHidden.has(key)){
+    try{ptHidden.set(key,localStorage.getItem(key)==='hidden')}catch{ptHidden.set(key,false)}
+  }
+  function sync(){
+    const hidden=ptHidden.get(key)
+    button.textContent=(hidden?'显示':'隐藏')+label
+    button.setAttribute('aria-expanded',String(!hidden))
+    apply(hidden)
+  }
+  button.onclick=()=>{
+    ptHidden.set(key,!ptHidden.get(key))
+    try{localStorage.setItem(key,ptHidden.get(key)?'hidden':'shown')}catch{}
+    sync()
+  }
+  sync()
+}
+
 function ptMount(slot,ctx,s,day,k,open,origin){
   if(!slot||slot.dataset.through===day)return
   slot.dataset.through=day
@@ -138,10 +159,14 @@ function ptMount(slot,ctx,s,day,k,open,origin){
       seen.add(key)
     })
     if(!rows.length&&!k&&!incomplete){slot.replaceChildren();return}
-    slot.innerHTML='<div class="pt-heading"><b>日线形态</b><small>'+(k?'近 240 日':'近期入榜 · 近 5 日')+'</small></div>'+
-      (rows.length?active.join(''):'<small>'+(incomplete?'资料未齐':'暂无确认记录')+'</small>')+
-      (older.length?'<details><summary>更多记录 · '+older.length+'</summary>'+older.join('')+'</details>':'')+
+    const toggle=rows.length?'<button type="button" class="link pt-toggle" data-pt-toggle></button>':''
+    slot.innerHTML='<div class="pt-heading"><b>日线形态</b><small>'+(k?'近 240 日':'近期入榜 · 近 5 日')+'</small>'+toggle+'</div>'+
+      '<div class="pt-records">'+(rows.length?active.join(''):'<small>'+(incomplete?'资料未齐':'暂无确认记录')+'</small>')+
+      (older.length?'<details><summary>更多记录 · '+older.length+'</summary>'+older.join('')+'</details>':'')+'</div>'+
       (incomplete&&rows.length?'<small>部分资料未齐</small>':'')
+    if(toggle)ptVisibility(slot.querySelector('[data-pt-toggle]'),k?'detail':'board','形态',hidden=>{
+      slot.querySelector('.pt-records').hidden=hidden
+    })
     slot.onclick=event=>{
       const btn=event.target.closest('[data-pt]')
       if(!btn)return
