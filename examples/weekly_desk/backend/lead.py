@@ -117,7 +117,8 @@ def read_index(files):
         return {}
     try:
         rows = (
-            pl.scan_parquet(files)
+            # Newer index partitions can include optional fields such as quote_ts.
+            pl.scan_parquet(files, extra_columns="ignore")
             .filter(pl.col("symbol").is_in(["000985.CSI", "000985.SH"]))
             .select("date", "symbol", "close")
             .collect()

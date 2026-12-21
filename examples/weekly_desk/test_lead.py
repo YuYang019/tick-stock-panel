@@ -110,3 +110,16 @@ def test_quarter_freezes_origin_and_does_not_hide_a_loss():
     marks[-10] = {}
     assert lead.observe(frames, marks)["quarter"]["strength"][0]["worst"] is None
     assert lead.observe(frames[:-1], marks[:-1])["quarter"] is None
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_index_optional_fields_do_not_hide_divergence(tmp_path, extra):
+    files = []
+    for i, symbol in enumerate(["000985.CSI", "000985.SH"]):
+        day = date(2026, 12, 11) + timedelta(weeks=i)
+        row = {"date": day, "symbol": symbol, "close": 100.0 + i}
+        if i == extra:
+            row["quote_ts"] = 1
+        files.append(tmp_path / f"{i}.parquet")
+        pl.DataFrame([row]).write_parquet(files[-1])
+    assert lead.read_index(files) == {"2026-12-11": 100.0, "2026-12-18": 101.0}

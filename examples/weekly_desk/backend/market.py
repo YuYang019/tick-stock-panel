@@ -20,8 +20,13 @@ def _daily(root, weeks):
     # Polars returns forward slashes even when Windows supplied backslashes.
     expected = dict(zip(files, (d for week in weeks[-24:] for d, _ in week), strict=True))
     rows = (
+        # Archived and newly synced days may differ in optional fields such as quote_ts.
         pl.scan_parquet(
-            files, include_file_paths="_source", glob=False, hive_partitioning=False
+            files,
+            include_file_paths="_source",
+            glob=False,
+            hive_partitioning=False,
+            extra_columns="ignore",
         )
         .filter(pl.col("symbol").is_in(["000985.CSI", "000985.SH"]))
         .select("_source", "date", "symbol", "close", "amount")

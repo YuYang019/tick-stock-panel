@@ -63,6 +63,15 @@ def calendar(tmp_path):
     return weeks
 
 
+@pytest.mark.parametrize("index", [0, -2, -1])
+def test_optional_quote_timestamp_does_not_change_market_state(tmp_path, calendar, index):
+    expected = market.market_state(tmp_path, calendar)
+    path = market.index_paths(tmp_path, calendar)[index]
+    quotes = pl.read_parquet(path).with_columns(quote_ts=pl.lit(1, dtype=pl.Int64))
+    quotes.write_parquet(path)
+    assert market.market_state(tmp_path, calendar) == expected
+
+
 def test_holiday_week_alias_priority_and_equal_week_weights(tmp_path, calendar):
     files = market.index_paths(tmp_path, calendar)
     assert len(files) == 25 and all(p.is_file() for p in files)

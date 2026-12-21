@@ -139,6 +139,7 @@ def test_summary_is_batched_and_matches_each_replay(monkeypatch, tmp_path):
     monkeypatch.setattr(journey.ext, "calendar", lambda *args, **kw: weeks)
     monkeypatch.setattr(journey.ext, "_stamp", lambda paths: tuple(paths))
     monkeypatch.setattr(journey.ext, "check_dates", lambda *a, **k: None)
+    monkeypatch.setattr(journey.ext, "archive_paths", lambda root, day: [root])
     monkeypatch.setattr(journey, "_weekly", lambda *args: [])
     last = sessions[-1]
     view = SimpleNamespace(
@@ -159,3 +160,35 @@ def test_summary_is_batched_and_matches_each_replay(monkeypatch, tmp_path):
         item = journey.read(view, symbol, last)["days"][-1]
         assert flag == {field: item[field] for field in ["close", "priority"]}
     assert journey.summary(view, [a, b], last + timedelta(days=1))["unavailable"]
+
+
+def test_midweek_review_waits_for_daily_archive(monkeypatch, tmp_path):
+    from datetime import date
+    from types import SimpleNamespace
+    from examples.weekly_desk.backend import journey
+
+    monday = date(2026, 12, 21)
+    symbol = "600256.SH"
+    view = SimpleNamespace(
+        day="2026-12-18",
+        root=tmp_path,
+        request_day=monday,
+        stocks={symbol: {}},
+        reply=lambda **values: values,
+        cut=date(2026, 12, 18),
+        stamp=1,
+    )
+    monkeypatch.setattr(
+        journey.ext, "calendar", lambda *a, **kw: [[(monday, tmp_path)]]
+    )
+    monkeypatch.setattr(
+        journey.ext,
+        "archive_paths",
+        lambda root, day: [root] if day == "20261218" else [],
+    )
+    for result in (
+        journey.read(view, symbol, monday),
+        journey.summary(view, [symbol], monday),
+    ):
+        assert result["unavailable"] and result["reason"] == "archive_pending"
+        assert "flags" not in result and "days" not in result

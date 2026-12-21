@@ -172,7 +172,9 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
       const reply=await request('journey')
       if(closed||!slot.isConnected)return
       if(reply.unavailable){
-        slot.innerHTML='<small>截止日行情尚未齐备，请回看周收或更新后重试。</small>'
+        slot.innerHTML=reply.reason==='archive_pending'
+          ?'<small>当日研究数据尚未同步，切回周收可查看已完成周的走势。</small>'
+          :'<small>截止日行情尚未齐备，请回看周收或更新后重试。</small>'
         return
       }
       const x=journeyCheck(reply,s,k,day,live?.close??s.stocks[k].close),r=x.days.at(-1)
@@ -316,12 +318,14 @@ function journeySummary(ctx,s,day,keys){
   if(!cache.has(url)){
     if(cache.size>=16)cache.delete(cache.keys().next().value)
     const pending=ctx.api.extensionRequest('research.weekly-desk',url,{timeoutMs:120000,quiet:true}).then(x=>{
+      if(x.unavailable&&x.reason==='archive_pending')return null
       if(x.unavailable||x.meta?.day!==s.day||x.meta.source_id!==s.insights.source_id||
         x.through!==day||!x.flags||keys.some(k=>!Object.hasOwn(x.flags,k)))throw Error('复核日期不一致')
       return x.flags
     })
     cache.set(url,pending)
-    pending.catch(()=>{if(cache.get(url)===pending)cache.delete(url)})
+    const forget=()=>{if(cache.get(url)===pending)cache.delete(url)}
+    pending.then(flags=>{if(!flags)forget()},forget)
   }
   return cache.get(url)
 }
@@ -348,6 +352,15 @@ function journeyList(root,ctx,ui,s,rail=false){
   const alive=()=>panel.isConnected&&rows.every(row=>row.isConnected)
   journeySummary(ctx,s,day,keys).then(flags=>{
     if(!alive())return
+    if(!flags){
+      rows.forEach(row=>{row.classList.remove('jr-away','jr-priority');row.querySelector('.jr-pin')?.remove()})
+      if(slot){
+        slot.hidden=false
+        slot.innerHTML='<small>当日研究数据尚未同步，暂不标记回撤风险。</small><button class="link">重试</button>'
+        slot.onclick=()=>journeyList(root,ctx,ui,s)
+      }
+      return
+    }
     let missing=0
     const matches=keys.map((k,i)=>{
       const item=flags[k]

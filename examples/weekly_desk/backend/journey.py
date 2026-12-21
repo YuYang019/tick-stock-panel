@@ -262,12 +262,14 @@ def _project(view, symbols, through, batch):
     weeks = ext.calendar(view.root, through, count=10000)
     if weeks[-1][-1][0] != through:
         return view.reply(symbol=symbol, unavailable=True)
+    paths = ext.archive_paths(view.root, through.strftime("%Y%m%d"))
+    if not paths:
+        return view.reply(unavailable=True, reason="archive_pending")
     files = [p for week in weeks for _, p in week]
     stamp = ext._stamp(files)
     dates = [d for week in weeks for d, _ in week]
 
     def compute():
-        paths = ext.archive_paths(view.root, view.day.replace("-", ""))
         ext.check_dates(view.root, paths, weeks, through, daily=True)
         prices = (
             ext._quotes(files, ["close"])

@@ -83,3 +83,17 @@ test('跨名单的前低收回与再次失守分开列出，拒绝错误版本�
   assert.throws(()=>group({...reply,items:{'000837.SZ':item(9,'2023-06-05')}},state,day))
   assert.throws(()=>group({...reply,items:{'000837.SZ':item(10,null)}},state,day))
 })
+
+test('周中研究数据未到时不缓存缺失结果，重试恢复真实标记', async()=>{
+  const summary=Function('friday',js+';return journeySummary')(x=>x)
+  let calls=0
+  const flags={[symbol]:{close:10,priority:true}}
+  const ctx={api:{extensionRequest:async()=>++calls===1
+    ?{unavailable:true,reason:'archive_pending'}
+    :{meta:{day,source_id:'frozen'},through:'2023-06-05',flags}}}
+  const read=()=>summary(ctx,s,'2023-06-05',[symbol])
+  assert.equal(await read(),null)
+  assert.deepEqual(await read(),flags)
+  assert.deepEqual(await read(),flags)
+  assert.equal(calls,2)
+})
