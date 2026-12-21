@@ -1013,7 +1013,7 @@ function mountDesk(el,ctx){
     else if(a==='qsHome'){reset(1,4);ui.qSector=true}
     else if(a==='quality'){reset(1,6);ui.filter=v;if(v==='near')ui.ord='gap'}
     else if(a==='qwatch'){ui.qWatch=!ui.qWatch;ui.page=0}
-    else if(a==='qhelp')return drawer('趋势质量怎么打分',wdQualityRules())
+    else if(a==='qhelp')return drawer('综合研究分与趋势指标',wdQualityRules())
     else if(a==='qtrail'||a==='blind')return qualityReview(a==='qtrail'?v:null)
     else if(a==='qs'){ui.qSector=v==='quality';ui.group=0}
     else if(a==='qgroup'){

@@ -237,7 +237,7 @@ function wdDiagnosis(ui,s,k){
     (price>level?'回踩时看能否守住前四周高点 ':'关注周收能否突破前四周高点 ')+num(level)+' 元。':'前四周高点暂缺。'
   const next=below?'先看周收能否重新站上 '+(cycle?cycleText:trendText)+'。':r.reversal_rank&&available(cycleLine)?'观察回踩时能否守住 '+cycleText+'。':challenge
   const strength=[Number.isFinite(r.rps)?'13 周相对强度 '+num(r.rps,1)+'/100':'相对强度暂无',
-    x?.peer!=null?'行业前 '+pct(x.peer,1,false):'同行样本不足',q?.rank?'趋势质量 '+num(q.score,1)+' 分（'+q.rank+'/'+q.total+'）':''].filter(Boolean).join(' · ')
+    x?.peer!=null?'行业前 '+pct(x.peer,1,false):'同行样本不足',q?.rank?'守住上行十周线 '+q.hold+'/26 周':''].filter(Boolean).join(' · ')
   const stage=x?'周线 '+x.weekly.stage+' · 日线 '+x.daily.stage+(x.monthly?' · 月线 '+x.monthly:''):'结构数据不足，参考下方已完成周证据。'
   const warning=risk.length?risk.slice(0,3).join('、'):!x||!x.complete?'量价数据不全，风险尚不能排除。':'留意跌破支撑或放量冲高回落。'
   const rows=[['趋势强度',strength],['所处阶段',stage],['入场条件',marketNames[state]?.[0]+' · '+entry],

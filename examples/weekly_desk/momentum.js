@@ -197,7 +197,7 @@ function wmProof(ui,s,k){
     return stop<0?n:stop
   }
   return `<section class="pad cut" data-wm-evidence><h3>持续走强 · ${v?'首次提示 '+esc(v.day):esc(f.day)+' 进入前二'}</h3>
-  ${replaced?'<p class="sm mt">替换近四个交易日已展示的 '+esc(s.stocks[replaced]?.name||replaced)+' · 原异动分不变</p>':''}
+  ${replaced?'<p class="sm mt">替换近四个交易日已展示的 '+esc(s.stocks[replaced]?.name||replaced)+'</p>':''}
   <p class="sm mt">收盘 ${num(x.close)} 元 · 五日 ${ret(x.gain,2)}，市场中位数 ${ret(x.market,2)}，领先 ${num(x.spread*100,2)} 个百分点。</p>
   <p class="sm">五日前强于 ${num(x.percentile*100,2)}% 的股票，随后五天逐日上涨并跑赢市场。日均成交 ${num(x.amount/1e8,2)} 亿元。</p>
   ${daily&&level>0&&ten>0?'<p class="sm">本周连续收于前高 '+num(level)+' 上方 '+held(level)+' 天 · 十周线 '+num(ten)+' 上方 '+held(ten)+' 天</p>':''}

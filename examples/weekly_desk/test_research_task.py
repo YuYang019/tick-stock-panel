@@ -145,3 +145,22 @@ def test_disclosure_calendar_excludes_same_day_future_and_missing(tmp_path):
     assert v["reports"] == {CODE: "2026-04-02"}
     assert v["coverage"]["income"] == "missing"
     assert "earnings" not in str(v)
+
+
+def test_research_task_has_one_score_and_preserves_horizon_evidence():
+    view, study = source()
+    study["rows"][CODE]["scores"] = {"general": {"total": 73.1}, "push": {"total": 88}}
+    view.snap["quality_v1"]["rows"][CODE].update(
+        score=80,
+        legacy_score=85,
+        legacy_rank=9,
+        residual=0.1,
+        burst={"score": 98, "gain1": 0.13, "gain4": 0.21, "pct1": 98},
+    )
+    subject = lab.build(view, CODE, study=study)["subjects"][0]
+    assert subject["research_score"] == 73.1
+    assert "quality_score" not in subject
+    path = subject["quality_path"]
+    assert {"score", "legacy_score", "legacy_rank", "residual"}.isdisjoint(path)
+    assert "score" not in path["burst"]
+    assert path["burst"]["gain4"] == 0.21

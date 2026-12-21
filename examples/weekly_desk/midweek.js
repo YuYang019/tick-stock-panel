@@ -71,7 +71,8 @@ function wmRows(ui,s,board){
   const rows=pool.filter(r=>(ui.midScope!=='star'||ui.watches.has(r.k))&&(!ui.midKind||(ui.midKind==='持续'?r.leader:r.kind===ui.midKind))&&
     (!needle||[r.k,r.industry,s.stocks[r.k].name].some(v=>v?.toLowerCase().includes(needle))))
   if(ui.midSort)rows.sort((a,b)=>{
-    const x=a[ui.midSort],y=b[ui.midSort]
+    const value=r=>ui.midSort==='score'?s.insights.rows[r.k].scores.general.total:r[ui.midSort]
+    const x=value(a),y=value(b)
     return x==null?Number(y!=null):y==null?-1:(x-y)*ui.midDir
   })
   return rows
@@ -87,12 +88,8 @@ function wmExplain(){
   <p class="mt">沿用研究偏好，在周中上涨并触发日线异动、越过前高或收复十周线的公司中排序。已持仓与周线精选保留在全表，不重复占位。</p>
   <h3 class="gap">持续走强 · 每天最多换一只</h3>
   <p>五天前的 65 日涨幅处于市场前 20%，五天逐日上涨且跑赢市场中位数，累计至少涨 10% 并领先至少 10 个百分点，没有开盘涨停。按日均成交额取前二，先看高于 50 日线不足三成的，再优先昨日未在前二的。</p>
-  <p>先排原十只。满额只换近四个交易日已展示的股票，保留前两名、修复位和至少一个异动位。没有合适位置就保留原榜。高偏离不主动换入。原分与周线规则不变。</p>
-  <h3 class="gap">按分数选十只 · 对照</h3><p>不预留名额，按异动分依次选择。同一细分行业最多两只。两种排序都保留周选、持仓和资料不足的排除规则。</p>
-  <h3 class="gap">综合六只 · 修复两只 · 异动两只</h3>
-  <p class="mt">先按分数选六只。从剩余收复十周线的公司补两只。再从量比至少 1.5 倍且站上三条日均线的公司按周中涨幅选两只。同一细分行业最多两只，缺额按分数补，仍不足就留空。</p>
-  <h3 class="gap">分数只决定阅读顺序</h3>
-  <p class="mt">上周综合研究分 × 45%。连续两个周内收盘站上同一前高或十周线得 25 分，其他触发得 12 分。站上 5、10、20 日均线各 5 分。五日量比 × 10，最多 15 分。周分覆盖不足 80% 或缺量比的标的仅在全表展示。周线交易条件不变。</p>`
+  <p>先排原十只。满额只换近四个交易日已展示的股票，保留前两名、修复位和至少一个异动位。没有合适位置就保留原榜。高偏离不主动换入。周线规则不变。</p>
+  <h3 class="gap">周中阅读顺序</h3><p>结合已完成周的综合研究分、日线守位、均线与量能排序。先取六只，再各留两只给修复和异动，同一细分行业最多两只。切换到异动优先时取消预留名额。表内综合分始终取已完成周。</p>`
 }
 function wmSection(ui,s,spark){
   const {btn}=weeklyUI
@@ -105,7 +102,7 @@ function wmSection(ui,s,spark){
     <div class="row wrap wm-head"><div class="flex wrap"><div class="recap-tabs">${link('pick','优先 '+board.picks.length)+link('all','全部 '+board.all.length)+link('star','已星标')}</div>
     ${typeof wmTrackLink==='function'?wmTrackLink(ui,s):''}
     ${board.original?btn('wmOriginal',ui.midOriginal?'恢复动态十只':'对照原十只'+(board.add?' · 换 1 只':''),'','link'):''}
-    <button class="link" data-a="wmCompare"  aria-pressed="${!!ui.midByScore}">${ui.midByScore?'按分数选十只 · 恢复原榜':'对照分数前十'}</button>
+    <button class="link" data-a="wmCompare"  aria-pressed="${!!ui.midByScore}">${ui.midByScore?'恢复默认十只':'异动优先'}</button>
     ${btn('wmHelp','怎么选的？','help','link')}</div>
     <div class="flex wrap"><select class="select" aria-label="异动类型" id="wm-kind">${options}</select><input class="select" type="search" id="wm-find" aria-label="搜索异动" placeholder="代码、名称或行业" maxlength="50"></div></div>
     ${board.unsaved?'<p class="amber">本机名单未保存</p>':ui.tape?.momentum_ready===false?'<small class="wm-head">连续行情或限价资料待更新，沿用原十只</small>':''}
@@ -126,7 +123,7 @@ function wmTable(ui,s,board,spark){
      <span class="quiet">${i+1+start}</span>
      <span class="clip"><b>${esc(r.name)}</b><small class="clip">${k.slice(0,6)} · ${esc(item.industry)}</small></span>
      <span>${spark(path,path.at(-1)>=path[0]?'var(--red)':'var(--green)',115,35)}</span>
-     <span class="end"><b class="blue">${num(score,1)}</b><small>${rank?'全池 #'+rank:item.leader&&score!=null?'持续入池':'资料不足'}</small></span>
+     <span class="end"><b class="blue">${num(x.scores.general.total,1)}</b><small>${rank?'异动 #'+rank:item.leader&&score!=null?'持续入池':'资料不足'}</small></span>
      <span class="end"><b>${num(d.close)}</b><small>${ret(d.change,2)}</small></span>
      <span class="end"><b>${ret(change,2)}</b><small>量比 ${num(d.ratio5)}×</small></span>
      <span>${item.leader?tag('持续走强','blue')+' 五日 '+ret(item.leader.gain,2)+'<small>领先市场 '+num(item.leader.spread*100,2)+' 个百分点</small>':tag(origin,slot==='异动'?'amber':slot==='修复'?'violet':'blue')+' '+esc(trigger)+'<small>'+(steady?'连续两日守住 · ':'')+esc(d.state)+'</small>'}</span>
@@ -134,9 +131,9 @@ function wmTable(ui,s,board,spark){
      <span>${level?(kind==='突破'?'前高 ':'十周线 ')+num(level):'看量价'}<small>${esc(warning)}</small></span>
      ${btn('watch:'+k,'','star',ui.watches.has(k)?'star on':'star','星标'+esc(r.name))}</article>`
   }).join('')
-  return `<div class="wm-row wm-label"><span>#</span><span>股票 / 行业</span><span>近期日收</span><span class="end">${sort('score','异动分')}</span><span class="end">日收 / 涨跌</span><span class="end">${sort('change','周中涨幅')}</span><span>为什么看</span><span>上周结构</span><span>观察位 / 风险</span><span>关注</span></div>
+  return `<div class="wm-row wm-label"><span>#</span><span>股票 / 行业</span><span>近期日收</span><span class="end">${sort('score','周综合分')}</span><span class="end">日收 / 涨跌</span><span class="end">${sort('change','周中涨幅')}</span><span>为什么看</span><span>上周结构</span><span>观察位 / 风险</span><span>关注</span></div>
     ${list||'<div class="empty">当前范围内暂无匹配的异动</div>'}
-    <div class="row wrap wm-head"><small>共 ${rows.length} 只 · 每页 10 只 · 分数用于试排</small><div class="flex">
+    <div class="row wrap wm-head"><small>共 ${rows.length} 只 · 每页 10 只 · 综合分取已完成周</small><div class="flex">
      ${start?btn('wmPage:'+(ui.midPage-1),'上一页','prev'):''}<span>${ui.midPage+1} / ${Math.max(1,Math.ceil(rows.length/10))}</span>${start+10<rows.length?btn('wmPage:'+(ui.midPage+1),'下一页','next'):''}
      ${list?btn('midStock:'+rows[start].k,'逐只看图','next','btn primary'):''}</div></div>`
 }

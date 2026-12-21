@@ -91,12 +91,11 @@ test('诊断按本周默认榜解释变化，补足行业数据，未入榜和�
   row.previous_score={total:68.6,coverage:100,parts:[24,20.7,8,12.9,3]}
   s.stocks[k].l3_name='洗护用品'
   s.stocks[k].l2_name='个护用品'
-  s.quality={rows:{[k]:{residual:-.04587}}}
   s.insights.rows={[k]:{above:2,peers:4,breadth_source:'l2',industry_breadth:.45,
     breadth_fill:{weight:.2,above:2,peers:8}}}
   s.shortlist=check(s,raw)
   const html=story(s,k)
-  for(const phrase of ['上升80 名','当前结构 +12.0 分','区间整理 → 主升推进','洗护用品 2/4','个护用品其余 2/8','45.0%','4.59%'])assert.ok(html.includes(phrase),phrase)
+  for(const phrase of ['上升80 名','当前结构 +12.0 分','区间整理 → 主升推进','洗护用品 2/4','个护用品其余 2/8','45.0%'])assert.ok(html.includes(phrase),phrase)
   assert.match(story(s,key(201)),/未进入本周综合榜/)
   row.previous=null
   row.previous_score=null

@@ -13,16 +13,9 @@ function vwSummary(ui,s,k,item){
     ${d?`<small>${esc(d.day)} ${d.stale?'上次日收':esc(d.state)}　周中 ${ret(d.close/r.close-1,2)}</small>`:''}
   </section>`
 }
-function vwScore(item){
+function vwSignal(item){
   if(!item)return ''
-  const {num}=weeklyUI
-  if(item.score===null)return '<p class="pad quiet">资料不全，未计异动分。</p>'
-  return `<section class="vw-grade">
-    <div class="row"><h3>异动分 · ${item.rank?'全池 #'+item.rank:'持续入池'}</h3><b class="blue">${num(item.score,1)} / 100</b></div>
-    ${['周线基础','站稳观察位','日线强度','量能确认'].map((label,i)=>{
-      const max=[45,25,15,15][i]
-      return `<div class="vw-factor"><span>${label}</span><i><i style="width:${item.parts[i]*100/max}%"></i></i><small>${num(item.parts[i],1)} / ${max}</small></div>`
-    }).join('')}</section>`
+  return '<section class="vw-grade"><b>周中异动</b>　'+esc(item.slot||item.kind)+' · '+(item.steady?'连续两日守住':'待确认')+'</section>'
 }
 function vwRail(ui,s){
   const {num,ret}=weeklyUI
@@ -33,7 +26,7 @@ function vwRail(ui,s){
     const r=s.stocks[k],x=s.insights.rows[k],item=ui.moveGroup?.get(k)
     const quote=ui.live&&wdTracking(ui.tape,s,k)
     const change=quote?quote.close/r.close-1:weeklyUI.ratio(r.close,r.prev_close)
-    const label=item?(item.slot||item.kind)+' · '+num(item.score,1):x.weekly.stage
+    const label=item?(item.slot||item.kind):x.weekly.stage
     return `<button data-a="vwPick:${k}" aria-pressed="${k===ui.stock}">
       <span class="row"><b class="clip">${esc(r.name)}</b>${ret(change,1)}</span>
       <small class="clip">${k.slice(0,6)}　${esc(label)}</small></button>`
@@ -63,9 +56,9 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
   if(alert)basics.push([s.settings.alert_weeks+' 周涨幅',ret(r.alert_return)],[s.settings.alert_weeks+' 周 RPS',num(r.alert_rps,1)])
   const context='<div class="vw-basics">'+basics.map(([n,v])=>'<span>'+n+'　<b>'+v+'</b></span>').join('')+'</div>'
   const panes=[
-    ['诊断','<div class="pt-detail" data-pt-detail></div><div data-journey-facts></div>'+(typeof wmProof==='function'?wmProof(ui,s,k):'')+vwScore(item)+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div><div data-rank-for="${k}">${wdRankStory(s,k)}</div>`+wdDiagnosis(ui,s,k)+'<div data-dx-note></div>'+wdWaveDetail(ui,s,k)+
+    ['诊断','<div class="pt-detail" data-pt-detail></div><div data-journey-facts></div>'+(typeof wmProof==='function'?wmProof(ui,s,k):'')+vwSignal(item)+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div><div data-rank-for="${k}">${wdRankStory(s,k)}</div>`+wdDiagnosis(ui,s,k)+'<div data-dx-note></div>'+wdWaveDetail(ui,s,k)+
       '<details class="vw-more"><summary>本周证据 · 名单与风险</summary>'+notes+evidence+'</details>'],
-    ['趋势质量','<div data-vw-rs></div>'+context+wdQualityDetail(s.quality?.rows[k],r)+
+    ['趋势质量','<div data-vw-rs></div>'+context+wdQualityDetail(s.quality?.rows[k],r,x.scores.general.total)+
       '<details class="vw-more"><summary>评分、月线与量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>'],
     ['节点',(typeof wmProof==='function'?wmProof(ui,s,k):'')+'<section data-life class="life-box"></section>'+btn('past:'+k,'查往期趋势','history','link pad')+
       '<div class="pad">'+(ui.watches.has(k)?link('v:2','查看买卖与仓位建议'):'加入星标后，在我的投资查看仓位建议。')+'</div>'],

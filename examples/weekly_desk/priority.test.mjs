@@ -25,7 +25,7 @@ test('order all results first, retain ties, put missing last, never change forma
 
 
 test('research lists deduplicate independent routes and ignore raw local lows',()=>{
-  const {pools,model}=Function('wdPullback','weeklyAlert',source[1]+';return {pools:wdPools,model:wdRankModel}')(()=>false,()=>false)
+  const {pools,risk}=Function('wdPullback','weeklyAlert',source[1]+';return {pools:wdPools,risk:wdRiskGroup}')(()=>false,()=>false)
   const a='000001.SZ',b='000002.SZ',c='000003.SZ'
   const fixture={stocks:{[a]:{trend_rank:1,plan_trend:true,rps:95},[b]:{rps:12},[c]:{rps:98}},top:[a],
     insights:{rows:{
@@ -40,8 +40,8 @@ test('research lists deduplicate independent routes and ignore raw local lows',(
   assert.ok(!lists.daily.includes(b))
   assert.deepEqual(lists.volume,[c])
   assert.deepEqual(lists.weakness,[c])
-  assert.equal(model('volume'),'risk')
-  assert.equal(model('cycle'),'repair')
+  assert.equal(risk('volume'),true)
+  assert.equal(risk('cycle'),false)
   assert.deepEqual(fixture.top,[a])
 })
 test('old saved preferences survive the first advanced save and rollback',()=>{
@@ -83,4 +83,23 @@ test('public research cannot override a verified exit, market pause or account l
   assert.equal(decide(ui,s,k)[0],'建仓候选')
   s.insights.rows[k].scores.general.total=0
   assert.equal(decide(ui,s,k)[0],'建仓候选')
+})
+
+test('只编辑综合研究分，导入的其他参数可原样保存',()=>{
+  const {markup,fields}=Function(source[1]+';return {markup:wdRuleExtra,fields:wdOptionFields}')()
+  const ui=markup()
+  assert.equal((ui.match(/name="general[0-4]"/g)||[]).length,5)
+  assert.doesNotMatch(ui,/name="(push|pull|start|risk|repair)[0-4]"/)
+  const rules=load()
+  rules.advanced=settings(rules)
+  rules.advanced.weights.push=[40,20,10,10,20]
+  const elements={}
+  const form={elements:{namedItem:k=>elements[k]??=( {get valueAsNumber(){return Number(this.value)}} )}}
+  fields(form,rules)
+  elements.general0.value=30
+  elements.general1.value=20
+  const next=fields(form)
+  assert.deepEqual(next.weights.general,[30,20,20,15,15])
+  assert.deepEqual(next.weights.push,rules.advanced.weights.push)
+  assert.deepEqual(rules.advanced.weights.general,[25,25,20,15,15])
 })

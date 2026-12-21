@@ -100,7 +100,7 @@ function mlResearch(s,index){
     reason:k?mlLabels[k]:'指定行业',direction:g,
     companies:(g.comparison||[]).map(code=>{
       const r=s.stocks[code],q=s.quality.rows[code]
-      return {symbol:code,name:r.name,gain4:r.r4,gain13:r.r13,quality:q.score,burst:q.burst}
+      return {symbol:code,name:r.name,gain4:r.r4,gain13:r.r13,research_score:s.insights?.rows?.[code]?.scores?.general?.total,burst:q.burst?pickFacts(q.burst,'gain1 gain4 pct1 pct4 total'):null}
     })
   }))
   const lines=items.map(({direction:g,companies,reason})=>

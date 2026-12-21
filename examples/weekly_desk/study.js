@@ -41,13 +41,13 @@ const rdStudyResults={
     [-0.09397919, 0.20081281, 0.74229022],
   ]},
 }
-const rdMethods=['现综合分','RPS 13','52 周跳过近 4 周','距 52 周高点','方向效率 ER 26','26 周波调动量','双周期波调','年化趋势斜率 × R²','行业相对收益','26 周涨幅','4 周涨幅']
+const rdMethods=['综合研究分','RPS 13','52 周跳过近 4 周','距 52 周高点','方向效率 ER 26','26 周波调动量','双周期波调','年化趋势斜率 × R²','行业相对收益','26 周涨幅','4 周涨幅']
 function rdStudy(node){
   const {table,ret,pct}=weeklyUI
   function show(h){
     const sample=rdStudyResults[h]
     node.innerHTML=`<div class="row wrap"><b>历史样本 · 截至 2026-12-18</b><div class="flex wrap">${[4,13,26].map(n=>'<button data-rd-h="'+n+'" class="ch '+(h===n?'on':'')+'">'+n+' 周</button>').join('')}</div></div>
-    <p class="sm mt">5.23 默认综合分 · 从 2017-12-29 起，${sample.weeks} 个到期周。每周只取 11 种方法均可计算的候选，各排前十。独立研究报告，与所选周及个人参数无关。</p>
+    <p class="sm mt">历史固定权重 · 从 2017-12-29 起，${sample.weeks} 个到期周。每周只取 11 种方法均可计算的候选，各排前十。独立研究报告，与所选周及个人参数无关。</p>
     <div class="hint mt">综合前十 ${ret(sample.rows[0][0],2)}　RPS 前十 ${ret(sample.rows[1][0],2)}　同池全体 ${ret(sample.mean,2)}</div>
     ${table(['排序方法','期末均值','曾涨 ≥50%','曾跌 ≥20%'],sample.rows.map(([end,up,down],i)=>'<tr><td class="left">'+rdMethods[i]+'</td><td>'+ret(end,2)+'</td><td>'+pct(up,2,false)+'</td><td>'+pct(down,2,false)+'</td></tr>').join(''))}
     <p class="sm mt">按周等权，期间极值看周收，涨跌可同时发生。信号周有重叠。首页另有预警和去重，实际账户还受成交条件影响。</p>

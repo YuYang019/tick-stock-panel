@@ -93,7 +93,7 @@ function rdPrior(b){
 function rdDetail(q,r){
   const x=q.reading
   if(!x)return ''
-  const {num,pct,ret,ratio,kv}=weeklyUI
+  const {num,ret,ratio,kv}=weeklyUI
   const grade=rdEfficiency(x)
   return `<div class="rd-quality mt" data-rd-quality>
     <div class="row wrap"><b>上涨效率</b><b class="${grade==='高'?'blue':['低','净下行'].includes(grade)?'amber':''}">${grade}</b></div>
@@ -107,7 +107,7 @@ function rdDetail(q,r){
     ${Number.isFinite(x.er)?`<p>每累计波动 1 元，净${x.er>=0?'涨':'跌'} ${num(Math.abs(x.er),3)} 元。</p>`:''}
     <p>近 26 周净价差除以每周绝对价差之和。净上涨股票按当周效率分三档，单边上涨直接记高。${x.er_total?'共 '+x.er_total+' 只，分位 '+num(x.er_pct,1)+'。':''}</p>
     <p>路径排名只看流畅度和守住上行十周线的周数，两项分位等权。各项在上行组内分三档。效率不加分。</p>
-    ${q.burst?kv('此前三周累计',pct(rdPrior(q.burst),2)):''}</details></div>`
+</details></div>`
 }
 function rdCompare(ui,s){
   const {ret,pct,num,ratio,btn}=weeklyUI,keys=ui.rdCodes
@@ -119,6 +119,7 @@ function rdCompare(ui,s){
   return `<div class="rd-compare" style="--rd-n:${keys.length}">
     <div class="row wrap mb rd-actions"><b>${esc(s.day)} 周收</b><div class="flex wrap">${btn('rdReview:compare','复核这几只','history')}${btn('rdBrief','外部研究问题','','btn primary')}</div></div>
     ${row('公司',(r,q,x,k)=>cell(btn('rdStock:'+k,esc(r.name||k),'','link'),esc(r.l3_name||r.l1_name||k)),'rd-em')}
+    ${row('综合研究分',(r,q,x,k)=>'<b>'+num(s.insights.rows[k].scores.general.total,1)+'</b>','rd-em')}
     ${row('综合原榜',(r,q,x,k,a)=>cell(a?'#'+a.rank:'榜外',({top:'综合前五',alert:'独立启动',fill:'综合递补'})[a?.reason]||k))}
     ${row('近 26 周',(r,q,x,k)=>'<span class="plot mini" data-mode="mini" data-bars="26" data-plot="'+k+'"></span>')}
     ${row('本周',(r,q)=>cell(ret(q.burst?.gain1??ratio(r.close,r.prev_close),2),'分位 '+num(q.burst?.pct1,1)),'rd-em')}

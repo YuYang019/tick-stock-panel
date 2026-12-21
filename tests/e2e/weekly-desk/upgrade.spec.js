@@ -24,7 +24,7 @@ test('优先研究在全池排序，前百第二页看图和历史返回保持�
   await expect(story).toContainText('综合 #12')
   await story.locator('summary').click()
   await expect(story).toContainText('行业广度')
-  await expect(story).toContainText('默认研究分')
+  await expect(story).toContainText('综合研究分')
   await capture('priority-detail')
   await page.goBack()
   await expect(app.locator('.ws-row.wp-read')).toHaveAttribute('data-a', before[1])

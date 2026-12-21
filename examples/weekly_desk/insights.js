@@ -13,9 +13,9 @@ function wdCheckInsights(x,s){
 }
 function wdExportEvidence(s,k){
   const x=s.insights,v=x.rows[k]
-  const keep=pickFacts(v,'daily weekly ma20 ma20_prior month monthly ma_month anchors h4 peer above peers industry_breadth breadth_source breadth_fill power defensive declining location from_high complete scores signals events')
+  const keep=pickFacts(v,'daily weekly ma20 ma20_prior month monthly ma_month anchors h4 peer above peers industry_breadth breadth_source breadth_fill power defensive declining location from_high complete signals events')
   return {...keep,version:x.version,revision:x.revision,day:x.day,price_basis:x.price_basis,
-    thresholds:x.thresholds,weights:x.weights,breadth:x.breadth,role:'research_only',
+    thresholds:x.thresholds,scores:{general:v.scores?.general},weights:{general:x.weights?.general},breadth:x.breadth,role:'research_only',
     labels:Object.fromEntries(v.signals.map(id=>[id,x.labels[id]])),
     support:v.support??[v.signals.includes('leader')?'价格持续领先':null,s.stocks[k].trend_rank?'进入原趋势榜':null].filter(Boolean),
     counter:v.counter??[s.stocks[k].close<s.stocks[k].m10?'十周线失守':null,...v.signals.filter(t=>['failure','dowrisk','blade','lowerhigh','stall','climax','high'].includes(t)).map(t=>x.labels[t])].filter(Boolean),
@@ -100,7 +100,7 @@ function wdEvidenceDetail(ui,s,k){
     kv('近五日阳 / 阴', (d.positive??'—')+' / '+(d.negative??'—')+' · 平均实体 '+pct(d.red,2,false)+' / '+pct(d.green,2,false))+
     '<div class="flex wrap mt">'+flags+'</div>'+
     '<p class="sm mt">'+(r.close<r.m10?'周收低于十周线，不能用局部反弹确认反转。':d.lower?'收破下沿复核风险，收复上沿看延续。':'价格领先还需核实订单、盈利和产业地位。')+'</p>'+
-    '<details class="mt"><summary>评分与原始数据</summary>'+wdRankDetails(s,k,ui.mode===7?wdRankModel(ui.category):'general')+'</details>'+
+    '<details class="mt"><summary>评分与原始数据</summary>'+wdRankDetails(s,k)+'</details>'+
     '<h3 class="mt">日线预警与周末复核</h3>'+(!x.complete?'<small>日线覆盖不全，不跨缺口推断。</small>':'')+
     (logs||'<small>本周没有新确认的日线结构。</small>')+
     ['h2','l2'].map((id,i)=>anchor[id+'_t']?kv(i?'前谷':'前峰',num(anchor[id])+' · '+esc(anchor[id+'_t'][0])+' 发生 / '+esc(anchor[id+'_t'][1])+' 确认'):'').join('')+

@@ -173,15 +173,10 @@ def subject(v, k, study, plan, ranked):
         industry_breadth=row.get("industry_breadth"),
         breadth_source=row.get("breadth_source"),
         breadth_fill=row.get("breadth_fill"),
+        research_score=row.get("scores", {}).get("general", {}).get("total"),
         quality_path={
             name: quality.get(name)
             for name in (
-                "score",
-                "rank",
-                "legacy_score",
-                "legacy_rank",
-                "burst",
-                "residual",
                 "consecutive",
                 "drawdown",
                 "weekly_rate",
@@ -189,6 +184,14 @@ def subject(v, k, study, plan, ranked):
                 "reading",
                 "best_weeks",
             )
+        }
+        | {
+            "burst": {
+                name: quality["burst"].get(name)
+                for name in ("gain1", "gain4", "pct1", "pct4", "total")
+            }
+            if quality.get("burst")
+            else None
         },
         peer=row.get("peer"),
         weekly=row["weekly"]["stage"],
@@ -197,7 +200,6 @@ def subject(v, k, study, plan, ranked):
         first_trend=ranked.get("first_trend"),
         trend_pick=ranked.get("pick"),
         focus_eight=ranked.get("focus"),
-        quality_score=quality.get("score"),
         trend_signal=trigger,
         early_alert=alert,
         suggested_mode=scenario(s, row, alert, trigger),
@@ -331,7 +333,7 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
             "严格区分事实、推断与待核实事项。找不到可信来源时返回证据不足，不编造数字或引用。不可用事后涨跌证明当初判断。",
             "只给研究优先级，不下单、不改变正式规则。按返回模板仅输出一个 JSON 对象，覆盖全部标的。",
         ],
-        definitions="industry_breadth 为用于评分的行业广度，少于五家时按 breadth_fill 的比例补入上级行业其余股票或中性值。quality_path.reading 仅供研究，rank 是流畅度与上行守线等权的路径名次，er 是 26 周方向效率，er_pct 仅比较净上涨样本，high52 为含本周的 52 周最高价，up/peers 为同业剔除自身本周上涨家数/有效家数。quality_path 的质量分等权使用流畅度、上行守线周数、完整半年涨幅的百分位。legacy_score 和 residual 仅为旧口径对照。burst 取正收益的 1、4 周涨幅百分位较大者，两期均非正时为零。relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、质量分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
+        definitions="industry_breadth 为用于评分的行业广度，少于五家时按 breadth_fill 的比例补入上级行业其余股票或中性值。quality_path.reading 仅供研究，rank 是流畅度与上行守线等权的路径名次，er 是 26 周方向效率，er_pct 仅比较净上涨样本，high52 为含本周的 52 周最高价，up/peers 为同业剔除自身本周上涨家数/有效家数。research_score 是综合研究分。burst 分列本周和四周涨跌及各自分位。relative_windows 对照最近和此前各四周，gain 为个股涨幅，median 为当周同一细分行业剔除自身后完整周收盘路径的中位涨幅，至少四家，spread 为两者之差，均为小数。只描述价格。强度、综合研究分按 0–100，涨幅及同行分位为小数。trend_pick 是趋势精选三只，focus_eight 是独立八只，都不等同首页十只。首个趋势日按当时可重建范围计算。市场及个股限制使用默认规则，不含私人账户。",
     )
     content["definitions"] += (
         " valuation 取观察日估值，total_mv、circ_mv 单位为亿元，pe 静态，pe_ttm、ps_ttm 为滚动口径，dv_ttm 单位为百分数。"

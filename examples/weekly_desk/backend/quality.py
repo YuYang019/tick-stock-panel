@@ -189,14 +189,9 @@ def score(close, symbols, only=None, *, with_burst=True):
     above = p[1:] > ma[1:] * (1 + EPS)
     streak = np.cumprod(above[::-1], axis=0).sum(0)
     weekly_rate = np.expm1(slope[up] / (time @ time))
-    gains = np.maximum(np.diff(y, axis=0), 0)
-    residual = y[-1] - y[0] - np.sort(gains, axis=0)[-3:].sum(0)
     drawdown = (p / np.maximum.accumulate(p, axis=0) - 1).min(0)
     full_gain = p[-1] / p[0] - 1
     parts = np.stack([percentile(x) for x in (fit, hold, full_gain)])
-    legacy = (parts[0] + parts[1] + percentile(residual)) / 3
-    former = np.lexsort((np.asarray(symbols)[indexes], -legacy))
-    old_ranks = np.argsort(former) + 1
     values = parts.mean(0)
     order = np.lexsort((np.asarray(symbols)[indexes], -values))
     for rank, j in enumerate(order, 1):
@@ -207,15 +202,12 @@ def score(close, symbols, only=None, *, with_burst=True):
             rank=rank,
             total=len(order),
             score=float(values[j]),
-            legacy_score=float(legacy[j]),
-            legacy_rank=int(old_ranks[j]),
             gain26=float(full_gain[j]),
             burst=burst.get(key),
             fit=float(fit[j]),
             hold=int(hold[j]),
             consecutive=int(streak[j]),
             weekly_rate=float(weekly_rate[j]),
-            residual=float(np.expm1(residual[j])),
             percentiles=parts[:, j].tolist(),
             drawdown=float(drawdown[j]),
             gap=float(p[-1, j] / ma[-1, j] - 1),

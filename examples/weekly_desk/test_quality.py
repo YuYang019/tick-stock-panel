@@ -20,7 +20,8 @@ def test_equal_rank_slope_gaps_and_drawdown():
     assert q["score"] == pytest.approx(75)
     assert q["consecutive"] == 26
     assert q["weekly_rate"] == pytest.approx(0.02)
-    assert q["residual"] == pytest.approx(1.02**23 - 1)
+    assert q["gain26"] == pytest.approx(1.02**26 - 1)
+    assert {"residual","legacy_rank","legacy_score"}.isdisjoint(q)
     assert q["drawdown"] == 0
     assert rows["D"]["reason"] == "direction"
     assert rows["D"]["weekly_rate"] < 0

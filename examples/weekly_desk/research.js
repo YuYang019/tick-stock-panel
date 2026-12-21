@@ -176,7 +176,7 @@ function weeklyScreens(ui, s) {
       stat('周量比', num(r.vol) + '×') +
       stat(cr ? 'RPS' : '强势周数', cr ? num(r.rps, 1) : num(r.strong_weeks, 0) + ' / 13') +
       (s.quality?.rows[k]?.rank && !peer
-        ? stat('趋势质量',num(s.quality.rows[k].score,1))
+        ? stat('守上行线',s.quality.rows[k].hold+' / 26 周')
         : stat(rc || rev(k) ? '距 24 周线' : '距前高', pct(ratio(r.close, rc || rev(k) ? r.m24 : r.h4), 1))) +
       '</div></article>'
     )
@@ -806,7 +806,7 @@ function weeklyScreens(ui, s) {
         ? link('v:2', '查看买卖与仓位建议')
         : '加入星标后，在「我的投资」查看买卖与仓位建议。') +
       '</div></section>' +
-      '<section class="panel dx-side-body">'+wdQualityDetail(s.quality?.rows[k],r)+'</section>'+
+      '<section class="panel dx-side-body">'+wdQualityDetail(s.quality?.rows[k],r,s.insights?.rows[k]?.scores?.general?.total)+'</section>'+
       '<section class="panel dx-side-body">'+
       block('本周证据', tag(day), 'cut') + notes() +
       (s.insights?'<details class="dx-evidence"><summary>查看评分、月线和量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>':'')+

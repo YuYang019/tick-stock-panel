@@ -106,7 +106,11 @@ function deskPublicTask(data,keys,event){
     if(data.conceptDay&&stock.concepts?.length){
       r.concepts={source:'东财概念板块',day:data.conceptDay,names:[...stock.concepts]}
     }
-    if(data.quality?.rows[symbol])r.quality=data.quality.rows[symbol]
+    const q=data.quality?.rows[symbol]
+    if(q){
+      r.quality=pickFacts(q,'rank total reason gain26 fit hold consecutive weekly_rate drawdown gap intact broken best_weeks reading candle')
+      if(q.burst)r.quality.burst=pickFacts(q.burst,'gain1 gain4 pct1 pct4 total')
+    }
     if(data.context?.facts[symbol])r.context=data.context.facts[symbol]
     if(stock.lead)r.divergence=pickFacts(stock.lead,'low1_day low2_day price_change rs_change share4 prior_share4')
     if(weeklyAlert(data,stock)){
@@ -117,7 +121,7 @@ function deskPublicTask(data,keys,event){
   })
   if(data.quality){
     task.quality=pickFacts(data.quality,'version day total watch_only')
-    task.definitions+=' quality 为 26 周路径质量，保留原始名次。candle 上下影比例按周振幅，heavy 为日均量比至少 1.5。仅供研究。'
+    task.definitions+=' scores.general 是综合研究分，quality 为 26 周走势证据，保留原始名次。candle 上下影比例按周振幅，heavy 为日均量比至少 1.5。仅供研究。'
     if(task.candidates.some(x=>x.quality?.candle?.heavy&&x.quality.candle.long_upper))task.questions.push('本周放量长上影后，哪些证据可以解释分歧？')
     if(task.candidates.some(x=>x.quality?.candle?.long_lower))task.questions.push('下影线附近的支撑能否延续？')
   }

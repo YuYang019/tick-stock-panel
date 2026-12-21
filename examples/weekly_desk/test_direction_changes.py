@@ -102,7 +102,7 @@ def test_full_gain_and_burst_have_independent_windows():
     c[-5:, 3] = [100, 100, 100, 100, 160]
     rows = quality.score(c, list("ABCD"))
     assert rows["B"]["percentiles"][2] > rows["A"]["percentiles"][2]
-    assert rows["B"]["score"] > rows["B"]["legacy_score"]
+    assert rows["B"]["score"] == pytest.approx(np.mean(rows["B"]["percentiles"]))
     assert rows["D"]["reason"] == "history" and rows["D"]["burst"]["rank"] == 1
     assert rows["C"]["reason"] == "direction" and rows["C"]["burst"]["score"] > 0
     assert quality.score(c, list("ABCD"), {"B"})["B"] == rows["B"]
