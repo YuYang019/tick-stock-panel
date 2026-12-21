@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task, journey
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.26.0"
+VERSION = "5.27.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -349,6 +349,14 @@ def register(parent, context):
     def stock_journey(symbol: advice.Symbol, through: date, v: View = Depends(view)):
         return journey.read(v, symbol, through)
 
+    @internal.get("/daily-patterns", include_in_schema=False)
+    def daily_patterns(
+        through: date, symbol: advice.Symbol | None = None, v: View = Depends(view)
+    ):
+        from . import patterns
+
+        return patterns.read(v, through, symbol)
+
     @internal.get("/daily-repair-list", include_in_schema=False)
     def daily_repair_list(through: date, v: View = Depends(view)):
         from . import daily_repair
@@ -356,7 +364,9 @@ def register(parent, context):
         return daily_repair.summary(v, through)
 
     @internal.get("/daily-repair", include_in_schema=False)
-    def daily_repair_view(symbol: advice.Symbol, through: date, v: View = Depends(view)):
+    def daily_repair_view(
+        symbol: advice.Symbol, through: date, v: View = Depends(view)
+    ):
         from . import daily_repair
 
         return daily_repair.read(v, symbol, through)

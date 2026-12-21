@@ -220,7 +220,7 @@ function wdShortView(ui,s,mini){
   function find(){
     const intro={mine:'长期观察、星标、判断与未到期的旧仓',market:'含未入榜股票，原始综合名次保留',picks:'综合前五 ＋ 近期未展示的启动股',original:'按原综合名次保留前十',extra:'未进正式突破或收复榜，按综合分排序',scan:'比较当周名次及变化'}
     const market=marketNames[s.market.state]||marketNames.missing
-    return wdShortSwitch(ui,s)+'<section class="panel ws-panel" data-short-pane>'+
+    return wdShortSwitch(ui,s)+(tab==='picks'?'<div class="pt-board" data-pt-board></div>':'')+'<section class="panel ws-panel" data-short-pane>'+
       (!v?'<div class="pad sm" role="status">'+wdShortPending(s)+'　'+btn('short:all','先看全部分类','next','link')+'</div>':
         '<div class="row wrap ws-top"><div class="flex wrap"><h2>'+(tab==='picks'?'本周优先研究':wdShortTabs[tab])+'</h2>'+
         tag(esc(market[0])+' · '+esc(market[1]),'amber')+'<small>'+esc(intro[tab]||'')+'</small></div>'+

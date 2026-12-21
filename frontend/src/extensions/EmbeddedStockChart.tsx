@@ -96,6 +96,12 @@ function DetailChart({ options }: { options: Detail }) {
   const last = rows.at(-1)
   const mismatch = query.data && (query.data.symbol !== symbol || (last?.date === asOf &&
     options.expectedClose != null && Math.abs(last.close - options.expectedClose) > 0.005))
+  const p = options.pattern
+  const pattern = p && choice === 'daily' && p.day <= asOf && Number.isFinite(p.level) && p.level > 0 &&
+    Array.isArray(p.points) && p.points.length <= 64 && p.points.every((pt, i) =>
+      pt.date <= p.day && (!i || pt.date > p.points[i - 1].date) && Number.isFinite(pt.value) && pt.value > 0) &&
+    (!p.zone || (p.zone.from <= p.zone.to && p.zone.to <= p.day && Number.isFinite(p.zone.high) &&
+      p.zone.high > p.zone.low && p.zone.low > 0)) ? p : undefined
   const support = options.support
   const showSupport = support && support.date <= asOf && Number.isFinite(support.value) && support.value > 0
   const controls = <div className="flex flex-wrap items-center gap-1 mr-2" aria-label="图表周期">
@@ -132,9 +138,11 @@ function DetailChart({ options }: { options: Detail }) {
     </> : <StockDailyKChart key={symbol + choice + asOf + full} logarithmic={logarithmic} renderer="lightweight" customIndicators fitHeight
       symbol={symbol} period={period} timeframe={timeframe} dateRange={range} visibleBars={full ? 'all' : visibleBars}
       externalRows={rows} externalState={{ revision: query.dataUpdatedAt, stockInfo: query.data?.stock_info, assetType: query.data?.asset_type }}
-      rangeControl={controls} height={height} rightOffsetPixels={showSupport ? supportGutter : marked ? 20 : undefined}
-      markers={annotations}
-      priceLines={showSupport
+      rangeControl={controls} height={height} rightOffsetPixels={pattern || showSupport ? supportGutter : marked ? 20 : undefined}
+      markers={options.pattern && !pattern ? [] : annotations}
+      pattern={pattern}
+      priceLines={pattern ? [{ value: pattern.level, label: pattern.label + ' ' + pattern.level.toFixed(2), color: '#d99b33' }]
+        : showSupport
         ? [{ value: support.value, label: '前低 ' + support.value.toFixed(2), color: '#d99b33' }]
         : level && level > 0 ? [{ value: level, label: '前高 ' + level.toFixed(2), color: '#d99b33' }] : []}
     />}

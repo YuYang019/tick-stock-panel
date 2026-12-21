@@ -38,6 +38,7 @@ def page():
             "midweek",
             "momentum",
             "journey",
+            "patterns",
             "viewer",
             "viewer.css",
             "narrative",
@@ -81,6 +82,7 @@ def build(dest):
             "backend/lifecycle.py",
             "backend/journey.py",
             "backend/daily_repair.py",
+            "backend/patterns.py",
             "backend/priority_snapshot.py",
             "backend/review_decision.py",
             "backend/portfolio_risk.py",
@@ -110,6 +112,8 @@ def build(dest):
             "backend/stock_lead.py",
         ):
             z.write(BASE / path, path)
+        for module in sorted((BASE / "backend/chan_core").rglob("*.py")):
+            z.write(module, module.relative_to(BASE).as_posix())
         z.writestr("frontend/extension.mjs", page())
 
 

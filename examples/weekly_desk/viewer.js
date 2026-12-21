@@ -63,7 +63,7 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
   if(alert)basics.push([s.settings.alert_weeks+' 周涨幅',ret(r.alert_return)],[s.settings.alert_weeks+' 周 RPS',num(r.alert_rps,1)])
   const context='<div class="vw-basics">'+basics.map(([n,v])=>'<span>'+n+'　<b>'+v+'</b></span>').join('')+'</div>'
   const panes=[
-    ['诊断','<div data-journey-facts></div>'+(typeof wmProof==='function'?wmProof(ui,s,k):'')+vwScore(item)+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div><div data-rank-for="${k}">${wdRankStory(s,k)}</div>`+wdDiagnosis(ui,s,k)+'<div data-dx-note></div>'+wdWaveDetail(ui,s,k)+
+    ['诊断','<div class="pt-detail" data-pt-detail></div><div data-journey-facts></div>'+(typeof wmProof==='function'?wmProof(ui,s,k):'')+vwScore(item)+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div><div data-rank-for="${k}">${wdRankStory(s,k)}</div>`+wdDiagnosis(ui,s,k)+'<div data-dx-note></div>'+wdWaveDetail(ui,s,k)+
       '<details class="vw-more"><summary>本周证据 · 名单与风险</summary>'+notes+evidence+'</details>'],
     ['趋势质量','<div data-vw-rs></div>'+context+wdQualityDetail(s.quality?.rows[k],r)+
       '<details class="vw-more"><summary>评分、月线与量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>'],

@@ -319,6 +319,14 @@ function mountDesk(el,ctx){
         go('wpReplay:'+k)
       })
     }
+    if(viewer&&ui.view<=1&&!ui.stock&&!ui.replay&&data?.insights&&data.priority){
+      const origin=ui.view
+      ptMount(body.querySelector('[data-pt-board]'),ctx,data,wmFresh(ui,data)?ui.tape.tracking.day:data.day,null,(k,anchor)=>{
+        if(disposed||ui.stock||ui.replay||ui.view!==origin||!data?.stocks[k])return
+        ui.replayAt=anchor
+        go('wpReplay:'+k)
+      },origin===1?'机会发现':'本周观察')
+    }
     releaseCharts?.()
     const rows=Array.from(body.querySelectorAll('[data-plot]'),el=>{
       const symbol=el.dataset.plot

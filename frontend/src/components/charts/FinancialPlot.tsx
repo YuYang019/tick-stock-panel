@@ -14,7 +14,7 @@ import type { PlotDrawing } from '@/lib/custom-chart-indicators'
 
 const PRICE_MARGINS = { daily: { top: 0.08, bottom: 0.06 }, intraday: { top: 0, bottom: 0 } }
 const markersForView = (markers: SeriesMarker<Time>[] = [], compact: boolean) => compact
-  ? markers.map(marker => marker.shape === 'arrowUp' || marker.shape === 'arrowDown' ? marker
+  ? markers.map(marker => marker.shape === 'arrowUp' || marker.shape === 'arrowDown' || marker.id?.startsWith('pattern:') ? marker
     : { ...marker, text: '', shape: 'circle' as const, size: marker.size === 0 ? 0.5 : Math.min(marker.size ?? 0.65, 0.65) })
   : markers
 

@@ -30,7 +30,7 @@ import {
   type OHLC,
   type VolumeCompareConfig,
 } from '@/components/EChartsCandlestick'
-import type { ChartRenderer, DailyMarkerStyle } from '@/lib/chart-types'
+import type { ChartPattern, ChartRenderer, DailyMarkerStyle } from '@/lib/chart-types'
 import { CHART_LAYOUT, dailyChartHeight } from '@/lib/chart-layout'
 import { ChartPill, KlineInversionToggle } from '@/components/charts/ChartPill'
 import { PanelRightClose, PanelRightOpen } from 'lucide-react'
@@ -89,6 +89,7 @@ interface Props {
   strategyDate?: string
   ranges?: ChartRange[]
   priceLines?: ChartPriceLine[]
+  pattern?: ChartPattern
   showLimitMarkers?: boolean
   /** 只在用户还没选择过异动显示方式时生效。 */
   defaultMarkerStyle?: DailyMarkerStyle
@@ -324,6 +325,7 @@ export function StockDailyKChart({
   strategyDate,
   ranges,
   priceLines,
+  pattern,
   showLimitMarkers = true,
   defaultMarkerStyle = 'label',
   showIndicatorControls = true,
@@ -714,6 +716,7 @@ export function StockDailyKChart({
           strategyDate={mappedStrategyDate}
           ranges={ranges}
           priceLines={priceLines}
+          pattern={pattern}
           height={chartHeight - (renderer === 'lightweight' ? CHART_LAYOUT.toolbar : 22)}
           showMA={showMA}
           maLines={maLines}

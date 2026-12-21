@@ -288,6 +288,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
       <small class="jr-check" data-repair-status role="status"></small>
       <div class="flex wrap wm-actions">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
       <div class="jr-board" data-repair-board aria-live="polite"></div>
+      <div class="pt-board" data-pt-board></div>
       <div class="jr-review row wrap" data-jr-review hidden></div>
       ${mid?wmSection(ui,s,spark):`
       ${ten?wdHomeTable(ui,s):`${wdWeekTools(ui,s,comparison)}

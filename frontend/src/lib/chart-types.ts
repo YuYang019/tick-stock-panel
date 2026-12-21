@@ -54,6 +54,15 @@ export interface ChartRange {
   color?: string
 }
 
+/** Dated daily price evidence. Coordinates belong to the native candle series. */
+export interface ChartPattern {
+  day: string
+  points: { date: string; value: number }[]
+  zone?: { from: string; to: string; low: number; high: number; label: string }
+  level: number
+  label: string
+}
+
 export interface ChartPriceLine {
   value: number
   label?: string
@@ -94,6 +103,7 @@ export interface DailyChartProps {
   strategyDate?: string
   ranges?: ChartRange[]
   priceLines?: ChartPriceLine[]
+  pattern?: ChartPattern
   height?: number
   /** 等待自定义副图评估期间在画布下方预留的像素高度（不拉伸主图） */
   reservedBottomSpace?: number

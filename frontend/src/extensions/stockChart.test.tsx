@@ -129,3 +129,23 @@ it('labels the confirmed support separately from a prior high and hides it befor
     priceLines: [{ label: '前低 25.00', value: 25 }], rightOffsetPixels: 88,
   }))
 })
+
+it('keeps swing lines and the price zone on the confirmed daily view only', async () => {
+  const data = { symbol: stock.symbol, rows: [bar, later] }
+  vi.spyOn(api, 'klineDaily').mockResolvedValue(data)
+  vi.spyOn(api, 'klinePeriod').mockResolvedValue(data)
+  const pattern = {
+    day: later.date, label: '中枢上沿', level: 27,
+    points: [{ date: bar.date, value: 25 }, { date: later.date, value: 29 }],
+    zone: { from: bar.date, to: later.date, low: 25, high: 27, label: '中枢' },
+  }
+  const options: StockChartOptions = { ...stock, mode: 'detail', period: 'daily', pattern, markers: [{ date: bar.date, label: '低点' }] }
+  const { chart, host } = await mount(options)
+  await ready(() => expect(received.mock.lastCall?.[0]).toMatchObject({ markers: [], priceLines: [], pattern: undefined }))
+  act(() => chart.update({ ...options, asOf: later.date }))
+  await ready(() => expect(received.mock.lastCall?.[0]).toMatchObject({
+    pattern, priceLines: [{ label: '中枢上沿 27.00', value: 27 }],
+  }))
+  act(() => Array.from(host.querySelectorAll('button')).find(b => b.textContent === '周K')!.click())
+  await ready(() => expect(received.mock.lastCall?.[0]).toMatchObject({ markers: [], priceLines: [], pattern: undefined, timeframe: '1w' }))
+})

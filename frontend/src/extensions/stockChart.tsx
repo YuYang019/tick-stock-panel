@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { KlineRow } from '@/lib/api'
 
+import type { ChartPattern } from '@/lib/chart-types'
+
 export type StockChartOptions = {
   symbol: string
   asOf: string
@@ -10,7 +12,7 @@ export type StockChartOptions = {
   markers?: readonly { date: string; label: string; above?: boolean }[]
 } & (
   | { mode: 'mini'; rows: (KlineRow | null)[]; compact?: boolean; labelLevel?: boolean }
-  | { mode: 'detail'; period?: 'daily' | 'weekly' | 'monthly'; visibleBars?: number; expectedClose?: number; support?: { date: string; value: number } }
+  | { mode: 'detail'; period?: 'daily' | 'weekly' | 'monthly'; visibleBars?: number; expectedClose?: number; pattern?: ChartPattern; support?: { date: string; value: number } }
 )
 export type MountStockChart = (target: HTMLElement, options: StockChartOptions) => {
   update: (options: StockChartOptions) => void

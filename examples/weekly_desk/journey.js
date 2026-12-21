@@ -163,6 +163,7 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
   const stop=lifeMount(root.querySelector('[data-life]'),ctx,s,k,markers=>{weekly=markers;paint()},ui)
   const live=ui.live&&wdTracking(ui.tape,s,k)
   const day=live?.day||s.day,asOf=day>s.day?day:friday(s.day)
+  ptMount(root.querySelector('[data-pt-detail]'),ctx,s,day,k,(_,anchor)=>open(anchor),'详情')
   async function read(){
     slot.innerHTML='<small>正在核对转强、回撤与修复…</small>'
     try{
@@ -213,7 +214,7 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
   const host=target.ownerDocument.createElement('div')
   host.style.height='100%'
   target.replaceChildren(host)
-  body.innerHTML='<section class="jr-replay"><div class="row wrap vw-top">'+weeklyUI.btn('endReplay',anchor.fromList?'返回本周观察':'返回详情','back')+
+  body.innerHTML='<section class="jr-replay"><div class="row wrap vw-top">'+weeklyUI.btn('endReplay',anchor.fromList?'返回本周观察':'返回'+(anchor.origin||'详情'),'back')+
     '<h2 data-jr-title></h2><small>仅显示当日可见信息</small></div>'+
     '<div class="vw-shell vw-wide"><div class="panel vw-center"><div class="chartwrap"><slot name="native-chart"></slot></div>'+
     '<div class="jr-track"><div data-steps></div><div class="jr-slider"><button class="btn" data-step="-1">前一天</button>'+
@@ -236,14 +237,26 @@ function journeyReplay(body,target,ctx,k,anchor,hideMarkers){
     for(const b of box.querySelectorAll('[data-step]'))b.disabled=b.dataset.step==='-1'?i===0:i===days.length-1
     const opts={mode:'detail',symbol:k,period:'daily',asOf:r.day,visibleBars:110,
       expectedClose:r.close??undefined,level:r.rounds?.at(-1)?.high,markers:hideMarkers?[]:journeyMarkers(r)}
-    box.classList.toggle('jr-focus',!!r.repair)
-    target.style.height=r.repair?'100%':previousHeight
-    if(r.repair){
+    const pattern=anchor.pattern&&r.day>=anchor.pattern.day?anchor.pattern:null
+    const focused=!!(pattern||r.repair)
+    box.classList.toggle('jr-focus',focused)
+    target.style.height=focused?'100%':previousHeight
+    if(focused){
       delete opts.level
       const rounds=box.querySelector('.jr-rounds')
       if(rounds)rounds.outerHTML='<details class="jr-log"><summary>历次回撤与修复</summary>'+rounds.outerHTML+'</details>'
-      Object.assign(opts,journeyRepairChart(r.repair))
-      box.querySelector('[data-steps]').insertAdjacentHTML('afterbegin','<div class="jr-key"><b>40 日前低 '+weeklyUI.num(r.repair.level)+'</b>　'+r.repair.day.slice(5)+' 跌破后收回'+(r.repair.lost?'　'+r.repair.lost.slice(5)+' 再次失守':'')+'</div>')
+      let caption
+      if(pattern){
+        const chart=ptChart(pattern,days,i)
+        Object.assign(opts,chart.options)
+        box.querySelector('[data-journey-facts]').insertAdjacentHTML('afterbegin',ptProof(pattern,chart))
+        caption='<b>'+chart.source+' · '+chart.title+'</b>　'+pattern.day+' 确认　'+chart.label+' '+weeklyUI.num(pattern.level)+
+          (chart.lost?'　'+chart.lost.day.slice(5)+' 失守':'')
+      }else{
+        Object.assign(opts,journeyRepairChart(r.repair))
+        caption='<b>40 日前低 '+weeklyUI.num(r.repair.level)+'</b>　'+r.repair.day.slice(5)+' 跌破后收回'+(r.repair.lost?'　'+r.repair.lost.slice(5)+' 再次失守':'')
+      }
+      box.querySelector('[data-steps]').insertAdjacentHTML('afterbegin','<div class="jr-key">'+caption+'</div>')
     }
     if(chart)chart.update(opts)
     else chart=ctx.ui?.mountStockChart?.(host,opts)

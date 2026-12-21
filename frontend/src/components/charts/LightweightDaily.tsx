@@ -63,7 +63,7 @@ type Props = DailyChartProps & { overlays?: readonly IndicatorOverlay[] }
 const EMPTY_MARKERS: ChartMarker[] = []
 
 export function LightweightDaily({ data, assetType, symbol = '', height = 480, activeIndicators = [], showMA = true, showInfoBar = true, logarithmic, invertPriceScale,
-  markers = EMPTY_MARKERS, ranges, priceLines, showMarkers = true, markerStyle = 'label', showGaps = false, volumeCompare = { enabled: true, days: 1 }, addedDate, strategyDate,
+  markers = EMPTY_MARKERS, ranges, priceLines, pattern, showMarkers = true, markerStyle = 'label', showGaps = false, volumeCompare = { enabled: true, days: 1 }, addedDate, strategyDate,
   linkedPrice, onPriceHover, focusDate, deriveMovingAverages = false, onDateClick, onPriceDoubleClick, visibleBars, stockInfo,
   customIndicatorValues, customVolumeCompare, alignedLayout = false, mainTimeAxis = false, reservedBottomSpace, rightOffsetPixels, timeMode = 'daily', periodCode, overlays, maLines = DEFAULT_MA_LINES }: Props) {
   const rows = useMemo(() => {
@@ -181,12 +181,13 @@ export function LightweightDaily({ data, assetType, symbol = '', height = 480, a
         ? { shape: 'circle', size: 0 }
         : { shape: m.kind === 'neutral' ? 'circle' : m.kind === 'buy' ? 'arrowUp' : 'arrowDown' }
       return {
+        ...(pattern && !isEvent(m) ? { id: 'pattern:' + m.date } : {}),
         time: chartBarTime(m.date, timeMode), position: m.above || (m.kind === 'sell' && m.event !== 'limit_down' && m.event !== 'limit_down_recovery') ? 'aboveBar' : 'belowBar',
         color: isEvent(m) && (!m.color || m.color === EVENT_COLORS[m.event].body.dark)
           ? EVENT_COLORS[m.event].label[theme] : m.color ?? (m.kind === 'buy' ? C.up : m.kind === 'sell' ? C.down : '#F59E0B'),
         text: m.label ?? '', ...appearance,
       }
-    }) : [], [markers, showMarkers, rows, markerStyle, theme, timeMode])
+    }) : [], [markers, showMarkers, rows, markerStyle, theme, timeMode, pattern])
   const paneDrawings = useMemo(() => indicatorPaneDrawings(customIndicatorValues, timeMode, selected.length + 1, timeMode === 'minute'), [customIndicatorValues, timeMode, selected.length])
   const unfilledGaps = useMemo(
     () => (showGaps ? computeUnfilledGaps(rows) : []),
@@ -225,8 +226,19 @@ export function LightweightDaily({ data, assetType, symbol = '', height = 480, a
       high: gap.high,
       ...GAP_COLORS[gap.direction][theme],
     }))
-    return { dates, ranges, priceLines, tradeMarkers, ...(priceZones.length ? { priceZones } : {}), drawings: paneDrawings[0], verticals }
-  }, [rows, ranges, priceLines, addedDate, markedDate, focusedBar, focusDate, paneDrawings, timeMode, unfilledGaps, theme,
+    const drawings = [...(paneDrawings[0] ?? [])]
+    if (pattern && timeMode === 'daily' && dates.includes(pattern.day)) {
+      const zone = pattern.zone
+      if (zone) priceZones.push({
+        startDate: zone.from, endDate: zone.to, low: zone.low, high: zone.high,
+        label: zone.label, fillColor: 'rgba(59,130,246,0.14)', labelColor: theme === 'dark' ? '#93c5fd' : '#1d4ed8',
+      })
+      const points = pattern.points.map(p => ({ time: chartBarTime(p.date, timeMode), value: p.value }))
+      const color = theme === 'dark' ? '#7dd3fc' : '#1261c9'
+      drawings.push({ kind: 'line', points, color, line_width: 2 }, { kind: 'circles', points, color, line_width: 2 })
+    }
+    return { dates, ranges, priceLines, tradeMarkers, ...(priceZones.length ? { priceZones } : {}), drawings, verticals }
+  }, [rows, ranges, priceLines, pattern, addedDate, markedDate, focusedBar, focusDate, paneDrawings, timeMode, unfilledGaps, theme,
     showMarkers, markers, events, markerStyle])
   const volumeLabels = useMemo(() => selected.includes('vol') && volumeCompare.enabled ? rows.flatMap((row, idx) => {
     const ratio = volumeRatioAt(rows, idx, volumeCompare.days)
