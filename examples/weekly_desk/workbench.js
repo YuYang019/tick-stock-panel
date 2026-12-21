@@ -260,7 +260,8 @@ function wdOpportunity(ui,s){
   if(!board)return []
   const tab=ui.shortView||'picks'
   let keys
-  if(tab==='mine')keys=wdFollowKeys(ui,s)
+  if(tab==='ranked')keys=board.items.map(r=>r.symbol)
+  else if(tab==='mine')keys=wdFollowKeys(ui,s)
   else if(tab==='market')keys=Object.keys(s.stocks).sort((a,b)=>(board.rows.get(a)?.rank||1e6)-(board.rows.get(b)?.rank||1e6))
   else if(tab==='picks'){
     const old=[...(ui.activeRounds?.values()||[])].filter(a=>a.alert).map(a=>a.symbol)
@@ -380,20 +381,20 @@ function wdHomeTable(ui,s){
   const {btn,tag,pct,ratio,ret,num,ic}=weeklyUI
   const board=s.shortlist
   if(!board)return '<section data-short-home>'+wdWeekTools(ui,s,'')+'<div class="pad sm" role="status">'+wdShortPending(s)+'</div>'+(s.shortError?'':wdLoadingRows())+'</section>'
-  const rows=wdWeekPicks(ui,s)
+  const original=wdWeekPicks(ui,s),rows=rdRows(ui,s,original)
   const moves=typeof wmFresh==='function'&&wmFresh(ui,s)?wmBoard(ui,s).byKey:null
   const row=r=>{
     const k=r.symbol,q=s.stocks[k],x=s.insights.rows[k],d=wdTracking(ui.tape,s,k)
-    const move=moves?.get(k)
+    const move=moves?.get(k),facts=rdFacts(ui,s,k)
     const via=['trend','quality','near','cycle','leaders','alert'].find(key=>r.ranks[key])
     const why=r.reason==='alert'?wdPickTag('alert','启动预警'):via?wdPickTag(via,wdLabels[via]):tag(esc(r.stage),'blue')
     return `<div class="recap-row" data-source="priority" tabindex="0" role="button" data-a="stk:${k}">
-     <span class="clip"><b>${esc(q.name||k)}</b><small class="clip">${esc(q.l3_name||k)}</small></span>
+     <span><span class="flex">${rdToggle(ui,k,q)}<b>${esc(q.name||k)}</b></span><small>${esc(q.l3_name||k)}</small></span>
      <span><span data-bars="26" class="plot mini" data-mode="mini" data-plot="${k}"></span></span>
      <span class="end wm-quote">${wdObservationQuote(ui,s,k)}</span>
-     <span class="pick-cell">${why}${move?tag(move.kind==='日线'?esc(move.reason):'周中'+move.kind,'blue'):''}<small>原榜 #${r.rank} · ${num(r.score.total,1)} 分</small></span>
-     <span data-strength-label="${k}">${esc(wdStrengthStage(s,k))} · 强度 ${num(q.rps,1)}<small>13 周 ${ret(q.r13)} · 量比 ${num(q.vol)}</small></span>
-     <span>${wdNextLevel(s,k)}${wdPosition(x)}<small>${d?esc(d.day.slice(5)+' '+(d.stale?'待更新':d.state)):esc(wdConclusion(ui,s,k)[0])}</small></span>
+     <span class="pick-cell">${why}${move?tag(move.kind==='日线'?esc(move.reason):'周中'+move.kind,'blue'):''}<small>原榜 #${r.rank} · ${r.previous?"上周 #"+r.previous:board.previous_day?"上周榜外":"上周待补"}</small>${wdPosition(x)}</span>
+     <span data-strength-label="${k}">${facts[0]}<small>${esc(wdStrengthStage(s,k))} · 量比 ${num(q.vol)}</small></span>
+     <span>${facts[1]}<small>${wdNextLevel(s,k)}</small><small>${d?esc(d.day.slice(5)+' '+(d.stale?'待更新':d.state)):esc(wdConclusion(ui,s,k)[0])}</small></span>
      <div class="wp-miniactions">${btn('watch:'+k,'','star',ui.watches.has(k)?'star on':'star','星标'+esc(q.name))}${ui.original?'':btn('omit:'+k,'−','','link','少看'+esc(q.name))}</div></div>`
   }
   const rotated=!ui.original&&ui.fresh&&board.rotation_ready
@@ -401,10 +402,11 @@ function wdHomeTable(ui,s){
   const status=ui.original?'原始名单':rotated?(count?'已替换 '+count+' 只':'本周无替换'):'已应用偏好'
   const detail=rotated?`<button class="link wm-changes" data-a="freshInfo" title="查看替换说明">${status}</button>`:status
   const controls=`<div class="row wrap wp-compare">
-    <small title="前五与启动补位">${detail} · ${rows.length} 只</small>
+    <small title="前五与启动补位">${detail} · ${original.length} 只</small>
     ${ui.original?'':lifeRotation(ui,s,true)}
     ${btn('original',ui.original?'应用研究偏好':'对照原始名单','','link')}</div>`
   return `<section data-short-home>${wdWeekTools(ui,s,controls)}
+   ${rdTools(ui,s,original,rows)}
    <div class="recap-row recap-label"><span>股票 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>依据 / 原榜</span><span>趋势与量价</span><span>下一观察位</span></div>
    ${rows.map(row).join('')||'<div class="empty">没有符合条件的标的</div>'}</section>`
 }

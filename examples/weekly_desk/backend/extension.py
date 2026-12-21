@@ -850,7 +850,8 @@ def risk_history(
 
 def snapshot(data, as_of=None):
     cut = complete_friday(as_of)
-    weeks = calendar(data, cut)
+    window = calendar(data, cut, count=52)
+    weeks = window[-50:]  # Preserve every existing signal and snapshot window.
     last = weeks[-1][-1][0]
     day = last.strftime("%Y%m%d")
     manifest = data / "research/p0/current.json"
@@ -862,7 +863,7 @@ def snapshot(data, as_of=None):
         raise HTTPException(
             422, "缺少该日 P0 行业归档。同花顺行业快照仅供最新一周使用。"
         )
-    refs = (paths or [ths]) + [p for w in weeks for _, p in w]
+    refs = (paths or [ths]) + [p for w in window for _, p in w]
     stamps = _stamp(refs)
 
     def index_stamp():
@@ -892,7 +893,19 @@ def snapshot(data, as_of=None):
         symbols = history._axis(pools).sort("symbol")
         axis = {key: i for i, key in enumerate(symbols["symbol"])}
         idx = [axis[s] for s in pool["symbol"]]
-        arrays = list(price_arrays(weeks, symbols, include_low=True, include_open=True))
+        history_window = weeks
+        if paths and len(window) == 52:
+            try:
+                check_dates(data, paths, window, cut)
+                history_window = window
+            except HTTPException as exc:
+                if exc.status_code != 422:
+                    raise
+                # Missing older sessions only suppress the optional annual high.
+        full = list(
+            price_arrays(history_window, symbols, include_low=True, include_open=True)
+        )
+        arrays = [a[-50:] for a in full]
         result = assemble(
             pool,
             [np.ascontiguousarray(x[:, idx]) for x in arrays[:6]],
@@ -921,7 +934,9 @@ def snapshot(data, as_of=None):
                     f"{last} 缺少历史股票池或行业成分，请同步周线研究数据。"
                 )
         if paths:
-            result["quality_v1"] = quality.project(weeks, pools, axis, arrays)
+            result["quality_v1"] = quality.project(
+                weeks, pools, axis, arrays, highs=full[5]
+            )
             result["quality_v1"]["valuations"] = quality.valuations(data, day)
             result["quality_v1"]["directions"] = quality.directions(
                 pool, axis, arrays[0], result["swing"]["market"], weeks

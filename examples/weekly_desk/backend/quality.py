@@ -297,7 +297,9 @@ def sectors(pool, rows):
     }
 
 
-def project(weeks, pools, axis, arrays):
+def project(weeks, pools, axis, arrays, *, highs=None):
+    from . import reading
+
     close, _, volume, _, low, high, opened = arrays
     from . import swing
 
@@ -320,6 +322,13 @@ def project(weeks, pools, axis, arrays):
             previous = {s for s, q in ranked.items() if q.get("top")}
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = volume[-1, idx] / volume[-11:-1, idx].mean(0)
+    lenses = reading.readings(
+        c,
+        (high if highs is None else highs)[:, idx],
+        pool["l3_code"].to_list() if "l3_code" in pool.columns else [None] * len(keys),
+        keys,
+        ranked,
+    )
     shapes = candles(
         opened[-1, idx],
         high[-1, idx],
@@ -341,6 +350,7 @@ def project(weeks, pools, axis, arrays):
                 if move[i] > 0
             ]
 
+        item["reading"] = lenses[key]
         item["candle"] = shapes[j]
         avg = c[-20:, j].mean()
         item["ma20"] = float(avg) if np.isfinite(avg) else None

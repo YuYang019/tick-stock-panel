@@ -60,8 +60,10 @@ function wdQualityDetail(q,r) {
   return `<section class="wq-detail">
     ${risk?'<div class="hint amber"><b>失守十周线 · 查看持仓退出条件</b><div>周收 '+num(r.close)+'，低于十周线 '+num(r.m10)+'。不同仓位类型使用各自的退出线。</div></div>':''}
     <div class="row"><h3>趋势质量 <small>近 26 周</small></h3>${btn('qhelp','怎么看','help','link')}</div>
+    ${typeof rdDetail==='function'?rdDetail(q,r):''}
     ${q.burst?`<div class="hint mt" data-burst>
-      <div class="row wrap"><b>爆发力　${num(q.burst.score,1)} 分</b><small>${q.burst.rank?'第 '+q.burst.rank+' / '+q.burst.total:'两期均未上涨'}</small></div>
+      ${typeof rdSurge==='function'?'<div class="row"><b>'+rdSurge(q.burst)+'</b><small>此前三周 '+pct(rdPrior(q.burst),2)+'</small></div>':''}
+      <div class="row wrap"><b>原爆发力　${num(q.burst.score,1)} 分</b><small>${q.burst.rank?'第 '+q.burst.rank+' / '+q.burst.total:'两期均未上涨'}</small></div>
       ${kv('本周 '+pct(q.burst.gain1,2),'分位 '+num(q.burst.pct1,1))}
       ${kv('四周 '+pct(q.burst.gain4,2),'分位 '+num(q.burst.pct4,1))}
       <small>取正涨幅的较高分位，独立观察，不叠加到综合分。</small></div>`:'<p class="sm mt">爆发力待补 · 需要连续五个周收和同期可比样本。</p>'}

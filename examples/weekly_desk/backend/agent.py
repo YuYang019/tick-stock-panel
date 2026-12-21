@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task, journey
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.27.0"
+VERSION = "5.28.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -344,6 +344,12 @@ def register(parent, context):
             ),
             media_type="application/json",
         )
+
+    @internal.get("/reading-review", include_in_schema=False)
+    def reading_review(v: View = Depends(view)):
+        from . import reading
+
+        return reading.forward(v)
 
     @internal.get("/journey", include_in_schema=False)
     def stock_journey(symbol: advice.Symbol, through: date, v: View = Depends(view)):

@@ -327,6 +327,7 @@ def test_weekly_projection_with_host_authorization(tmp_path, monkeypatch):
             for path in (
                 "../timeline",
                 "../after-close",
+                "../reading-review",
                 "../journey",
                 "../journey-summary",
                 "../daily-repair",

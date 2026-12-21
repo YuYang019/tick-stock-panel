@@ -14,6 +14,7 @@
 | 排序、交易规则 | [分类与顺序](../../examples/weekly_desk/priority.js)、[分值](../../examples/weekly_desk/backend/scores.py)、[规则](../../examples/weekly_desk/rules.js)、[试算](../../examples/weekly_desk/backend/advice.py) | 研究分按全池排序，个人偏好仅作用于目标展示。参考股数遵守资金约束，参数可选范围检查前后端契约 |
 | 优先研究 | [默认队列](../../examples/weekly_desk/backend/priority_snapshot.py)、[跟踪视图](../../examples/weekly_desk/shortlist.js) | 冻结周截面、四周去重，个人偏好仅过滤首页 |
 | 组合风险 | [分项](../../examples/weekly_desk/backend/portfolio_risk.py)、[判断](../../examples/weekly_desk/backend/review_decision.py)、[账户页](../../examples/weekly_desk/portfolio.js) | 缺资金只限制依赖资金的结果。当前仓不写入公共名单或模拟 |
+| 同周研究与后续复核 | [名单与对比](../../examples/weekly_desk/reading.js)、[路径及复核](../../examples/weekly_desk/backend/reading.py)、[固定研究结果](../../examples/weekly_desk/study.js) | 原周快照只含当时可见数据。后续周收独立请求，公开包不含复核结果或私人顺序 |
 | 行业变化、趋势质量与爆发力 | [行业事件](../../examples/weekly_desk/backend/mainlines.py)、[行业视图](../../examples/weekly_desk/mainlines.js)、[评分](../../examples/weekly_desk/backend/quality.py) | 当周市场横截面与启动周固定样本分开。旧版质量只作同周对照，爆发力不重复加分。主线全榜与原轮动接口分别查询 |
 | 金融 Agent 深研 | [公开任务](../../examples/weekly_desk/backend/research_task.py)、[预览和本机档案](../../examples/weekly_desk/deep_research.js)、[同周证据](../../examples/weekly_desk/backend/evidence.py) | 默认公开参数。带回结论时检查任务、公司与时间。档案不进入正式规则和个人交易 |
 | 策略验证 | [运行与发布](../../examples/weekly_desk/backend/validation.py)、[模拟引擎](../../examples/weekly_desk/backend/validation_engine.py)、[对照页](../../examples/weekly_desk/validation.js) | 三组两种名额分开核账，前瞻仅新收盘数据；同一持有期减半至多一次 |

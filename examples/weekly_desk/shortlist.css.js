@@ -72,4 +72,41 @@ const wdShortStyle = `
  .ws-switch>div button {padding-inline:7px}
  .ws-top input {width:100%}
 }
+.rd-tools{padding:10px 14px;border-top:1px solid var(--bd);background:var(--canvas);font-size:12px}
+.rd-tools>.row+.row{margin-top:7px}
+.rd-tools .ch,.rd-history .ch{font-size:12px}
+.rd-toggle{color:var(--blue);border:1px solid var(--bd);border-radius:5px;min-width:23px;height:23px;margin-right:4px;line-height:20px;font-weight:600}
+.rd-toggle[aria-pressed=true],.rd-em{background:var(--tint);color:var(--blue)}
+.rd-toggle[aria-pressed=true]{border-color:var(--blue)}
+.rd-quality{padding:12px;border-radius:7px;background:var(--tint);font-size:12px;line-height:1.65}
+.rd-quality summary{color:var(--blue);margin-top:6px;cursor:pointer}
+.rd-quality p{margin-top:5px;color:var(--mut)}
+.rd-band{display:grid;grid-template-columns:118px repeat(var(--rd-n),minmax(0,1fr));align-items:center;border-top:1px solid var(--bd)}
+.rd-band>div,.rd-band>small{min-width:0;overflow-wrap:anywhere;padding:9px 12px}
+.rd-band>div{border-left:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}
+.rd-band .plot.mini{display:block;width:100%;height:54px;min-width:0}
+.rd-band .link{font-weight:600;padding:0}
+.rd-history{display:grid;grid-template-columns:1.5fr repeat(3,minmax(0,1fr));align-items:center;gap:12px 6px}
+.rd-history small{display:block}
+.rd-text{width:100%;min-height:300px;padding:14px;border:1px solid var(--bd);border-radius:8px;background:var(--lift);color:var(--ink);line-height:1.7}
+@container (min-width:1100px){
+ .wm-card:has(.rd-tools) .recap-top{padding-block:4px}
+ .wm-card:has(.rd-tools) .wm-week-tools{padding-block:4px}
+ .wm-card:has(.rd-tools) .recap-label{min-height:22px;padding-block:2px}
+ .wm-card .rd-tools{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding-block:4px}
+ .wm-card .rd-tools>.row{margin-top:0;gap:10px}
+ .wm-card .rd-tools .flex{gap:6px}
+ .wm-card .rd-tools .ch{padding:4px 8px}
+}
+@container (max-width:740px){
+ .rd-actions{padding-right:22px}
+ .rd-tools{padding:8px}
+ .rd-tools .ch{padding-inline:7px}
+ .rd-band{grid-template-columns:56px repeat(var(--rd-n),minmax(0,1fr));font-size:12px}
+ .rd-band>div,.rd-band>small{padding:7px 4px}
+ .rd-band small{font-size:11px}
+ .rd-band>div{display:block}
+ .rd-band>div small{display:block}
+ .rd-history{font-size:11px;gap:8px 3px}
+}
 `

@@ -52,6 +52,7 @@ function mlDetail(s,g){
    <h3 class="gap">${g.event?'启动周与后续三周':'每周相对表现'}</h3>${mlTrail(g)}
    ${i<0?'<p class="sm mt">当前可比样本不足，原观察仍保留。</p>':`<div class="row wrap gap"><h3>一起查哪三家</h3><small>近 4 周涨跌</small></div>
     ${codes.map((k,j)=>`<div class="ml-company"><small>${labels[j]}</small>${btn('mainStock:'+i+':'+k+':compare',esc(s.stocks[k]?.name||k),'','link')}<b>${weeklyUI.ret(s.stocks[k]?.r4,2)}</b></div>`).join('')}
+    ${g.peers>0?'<p class="sm mt">剔除本期 13 周领涨者后，其余 '+g.peers+' 家中有 '+g.advancing+' 家近四周上涨。</p>':''}
     <p class="sm mt">本期与四周前均取 13 周领涨者。原领涨者重复或不在本期可比池时用当前第二名，另选其余公司中四周最弱者。</p>
     <div class="flex wrap mt">${btn('mainCompare:'+i,'对比 3 家公司','agent','btn primary')}${btn('mainPack:'+i,'复制问题与数据','copy','link')}</div>`}
   `
