@@ -78,3 +78,30 @@ test('重建缺失的起点榜不清空查价结果，失败可重试，旧请�
   close()
   assert.equal(node.onclick,null)
 })
+test('初次进入自动补齐历史公开名单，不替换今天的顺序或读取当前账户',async()=>{
+  const warm=Function('esc','friday',js+';return cwWarm')(String,s=>s)
+  const view=()=>({...s,shortlist:{day,previous_day:start,selected:[c],recent_picks:[]}})
+  const reply={meta:api.meta,recent_picks:[api.public]}
+  let response=reply,requested=0,updates=0
+  const ctx={api:{extensionRequest:async (id,route)=>{
+    assert.equal(route,'recent-picks?as_of='+day)
+    requested++
+    return response
+  }}}
+  const batch=view(),notify=()=>updates++
+  await Promise.all([warm(ctx,batch,()=>true,notify),warm(ctx,batch,()=>true,notify)])
+  assert.equal(requested,1)
+  assert.equal(updates,1)
+  assert.equal(batch.shortlist.cwBusy,false)
+  assert.deepEqual(batch.shortlist.selected,[c])
+  assert.deepEqual(batch.shortlist.previous_picks.selected,[a,b])
+  const abandoned=view()
+  await warm(ctx,abandoned,()=>false,notify)
+  assert.equal(updates,1)
+  assert.deepEqual(abandoned.shortlist.recent_picks,[])
+  response={...reply,meta:{day,source_id:'different'}}
+  const stale=view()
+  await warm(ctx,stale,()=>true,notify)
+  assert.deepEqual(stale.shortlist.recent_picks,[])
+  assert.equal(stale.shortlist.cwBusy,false)
+})

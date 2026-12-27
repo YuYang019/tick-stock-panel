@@ -521,10 +521,7 @@ function mountDesk(el,ctx){
     }
     if(data?.priority&&!ui.replay&&typeof wdShortLoad==='function'&&((ui.view<=1&&!ui.stock)||(ui.cw&&ui.view===2&&ui.sub===1&&!ui.stock&&!data.shortlist)||(ui.stock&&!data.shortlist&&body.querySelector('[data-rank-for]')))){
       const captured=data
-      wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,()=>{
-        refreshCarry()
-        if(ui.cw&&ui.view===2&&ui.sub===1&&!ui.stock&&captured.shortlist)render(box.scrollTop)
-      })
+      wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,boardReady)
     }
     box.scrollTop=y
     if($('#wm-find'))$('#wm-find').value=ui.midSearch
@@ -790,6 +787,22 @@ function mountDesk(el,ctx){
     sheet.classList.add('cw-sheet')
     sheet.scrollTop=scroll
     if(scroll>sheet.scrollTop+1&&(!data.shortlist||!data.waves))sheet.dataset.cwScroll=String(scroll)
+  }
+  function boardReady(){
+    if(!ui.cw||!data?.shortlist)return
+    const board=data.shortlist
+    // A late industry response replaces the view object but retains this
+    // board. Switch weeks, rules or revisions and it is a different board.
+    const current=()=>!disposed&&data?.shortlist===board&&currentWeek()
+    if(current())cwWarm(ctx,data,current,()=>{
+      if(ui.replay)return
+      refreshCarry()
+      if(ui.view===0&&!ui.stock){fcSyncHome(body,ui,data);focusDesk?.sync()}
+      if(ui.view===2&&ui.sub===1&&!ui.stock)render(box.scrollTop)
+      if(ui.view===3&&!ui.stock&&ui.cwReview?.n===1&&body.querySelector('[data-cr-rebuild]')&&board.previous_picks)render(box.scrollTop)
+    })
+    refreshCarry()
+    if(ui.view===2&&ui.sub===1&&!ui.stock)render(box.scrollTop)
   }
   function refreshCarry(){
     if(!ui.cw||!data)return
@@ -1400,7 +1413,7 @@ function mountDesk(el,ctx){
     ui.reportError=!data.leadReady
     if(ui.view===0&&!ui.stock&&!ui.replay&&data.priority){
       const captured=data
-      if(typeof wdShortLoad==='function')wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,refreshCarry)
+      if(typeof wdShortLoad==='function')wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,boardReady)
       return controlsForWeek()
     }
     // Do not tear down a chart, an open form or a read-only account on late arrival.

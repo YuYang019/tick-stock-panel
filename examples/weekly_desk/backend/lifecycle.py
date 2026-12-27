@@ -253,9 +253,51 @@ def _previous_picks(frame, snapshots):
     )
 
 
+def recent_picks(view, snapshots=None):
+    """Return four prior verified lists, without scores, account or outcomes."""
+    if snapshots is None:
+        snapshots = archive(view, 9)
+    days = sorted(d for d in snapshots if d < view.day)[-4:]
+    verified = review_boards(snapshots, days)
+    return [
+        item
+        for day in days
+        if (item := _previous_picks(dict(day=view.day, previous_day=day), verified))
+    ]
+
+
+def fill_recent(view):
+    """Finish a cold watch window after the current list is already visible.
+
+    At most two five-week blocks cover the preceding eight trading weeks.
+    Only request absent raw archives. Never rerank today's list or substitute
+    a later one. A concurrent scheduled job may finish
+    the same work before this call obtains the writer lock.
+    """
+    from .agent import View
+
+    snapshots = archive(view, 9)
+    for _ in range(2):
+        missing = [
+            d
+            for d, row in snapshots.items()
+            if d < view.day and (row or {}).get("version") != priority.VERSION
+        ]
+        if not missing or len(recent_picks(view, snapshots)) == 4:
+            break
+        stamp = max(missing)
+        day = date.fromisoformat(stamp)
+        prior = View(view.root, day + timedelta(days=4 - day.weekday()))
+        if prior.day != stamp:
+            raise HTTPException(409, "交易周发生变化，请重新扫描")
+        priority.read(prior)
+        snapshots = archive(view, 9)
+    return recent_picks(view, snapshots)
+
+
 def reading(view, frame):
     snapshots = archive(view, 53)
-    verified = review_boards(snapshots, list(snapshots)[-5:])
+    verified = recent_picks(view, snapshots)
     past = []
     for day, row in snapshots.items():
         if day == view.day:
@@ -296,15 +338,10 @@ def reading(view, frame):
     return dict(
         rotation=fresh,
         rotation_ready=complete,
-        previous_picks=_previous_picks(frame, verified),
-        recent_picks=[
-            item
-            for day in list(snapshots)[-5:]
-            if day < view.day
-            and (
-                item := _previous_picks(dict(day=view.day, previous_day=day), verified)
-            )
-        ],
+        previous_picks=next(
+            (r for r in verified if r["day"] == frame.get("previous_day")), None
+        ),
+        recent_picks=verified,
         entered100=first100,
         watched100=sorted(seen),
     )

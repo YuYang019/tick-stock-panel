@@ -351,6 +351,12 @@ def register(parent, context):
 
         return reading.forward(v)
 
+    @internal.get("/recent-picks", include_in_schema=False)
+    def recent_picks(v: View = Depends(view)):
+        from . import lifecycle
+
+        return v.reply(recent_picks=lifecycle.fill_recent(v))
+
     @internal.get("/cohort-review", include_in_schema=False)
     def cohort_review(weeks: int, rebuild: bool = False, v: View = Depends(view)):
         from . import continuity

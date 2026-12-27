@@ -9,6 +9,7 @@ const ready=async app=>{
 }
 
 test('自动归档、跨周复核、静默撤销与已读重载，公开跟踪无需手填',async({desk,page})=>{
+  test.setTimeout(210000)
   const {app,click,capture,day}=desk
   await ready(app)
   await expect(app.locator('.wm-actions [data-a=cwOpen]')).toBeVisible()
@@ -21,6 +22,18 @@ test('自动归档、跨周复核、静默撤销与已读重载，公开跟踪�
   const read=app.locator('.fc-event').filter({hasText:'行业方向'}).locator('[data-a^="fcRead:"]')
   await read.click()
   await expect(read).toHaveText('撤销已看')
+  // Reproduce a cold first visit even on a fast machine where scheduled
+  // backfill already finished. Only withhold the initial optional history.
+  let resume
+  const cold=new Promise(resolve=>{resume=resolve})
+  const board=url=>url.pathname.endsWith('/research.weekly-desk/priority')&&url.searchParams.get('view')==='all'
+  await page.route(board,async route=>{
+    const response=await route.fetch()
+    const raw=await response.json()
+    return route.fulfill({response,json:{...raw,previous_picks:null,recent_picks:[]}})
+  })
+  const warm=url=>url.pathname.endsWith('/research.weekly-desk/recent-picks')
+  await page.route(warm,async route=>{await cold;return route.continue()})
   await page.reload({waitUntil:'domcontentloaded'})
   await ready(app)
   await click('fcPanel:changes')
@@ -28,8 +41,14 @@ test('自动归档、跨周复核、静默撤销与已读重载，公开跟踪�
   await capture('changes-read')
   await click('cwOpen')
   const panel=app.locator('[data-cw-key]')
+  try{
+    await expect(panel).toContainText('完成后自动更新')
+    await expect(panel.locator('.cw-item').filter({hasText:'本周记录'}).first()).toBeVisible()
+  }finally{resume()}
+  await page.unroute(board)
   const prior=panel.locator('.cw-item:visible').filter({hasText:'看当时'}).first()
-  await expect(prior).toBeVisible()
+  await expect(prior).toBeVisible({timeout:90000})
+  await page.unroute(warm)
   const id=await prior.getAttribute('data-cw-id')
   const [stamp,symbol]=id.split('|')
   expect(stamp<day).toBe(true)

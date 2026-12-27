@@ -204,3 +204,45 @@ def test_rotation_and_recent_verified_boards_are_independent(monkeypatch):
     assert board["previous_picks"] == board["recent_picks"][-1]
     assert [r["day"] for r in board["recent_picks"]] == days[-5:-1]
     assert all(r["reconstructed"] for r in board["recent_picks"])
+
+
+def test_follow_backfill_only_requests_preceding_gap(monkeypatch):
+    from examples.weekly_desk.backend import agent
+
+    life = continuity.lifecycle
+    days = [str(date(2026, 10, 23) + timedelta(weeks=i)) for i in range(9)]
+    frames = {day: None for day in days}
+    calls = []
+
+    def seed(day):
+        i = days.index(day)
+        keys = [f"{i}-{k}" for k in range(10)]
+        frames[day] = dict(
+            version="priority-3",
+            revision=f"rev-{i}",
+            source_id=f"src-{i}",
+            selected=keys,
+            ranks={k: j + 1 for j, k in enumerate(keys)},
+            alerts=(),
+            recorded=False,
+        )
+
+    def fill(prior):
+        calls.append(prior.day)
+        for d in days[:4]:
+            seed(d)
+
+    for d in days[-5:]:
+        seed(d)
+    view = SimpleNamespace(day=days[-1], root="temporary")
+    monkeypatch.setattr(life, "archive", lambda v, n: frames)
+    monkeypatch.setattr(agent, "View", lambda root, d: SimpleNamespace(day=str(d)))
+    monkeypatch.setattr(life.priority, "read", fill)
+    assert life.recent_picks(view) == []
+    original = frames[days[-1]]
+    picks = life.fill_recent(view)
+    assert [r["day"] for r in picks] == days[-5:-1]
+    assert life.fill_recent(view) == picks
+    assert calls == [days[3]]
+    assert original is frames[days[-1]]
+    assert all(set(row) == {"symbol", "rank"} for r in picks for row in r["items"])

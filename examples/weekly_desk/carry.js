@@ -283,7 +283,7 @@ function cwCount(ui,s,personal=0){
   if(!ui.cw)return ''
   const rows=cwCollect(ui,s).filter(r=>!r.muted)
   const n=cwGroup(rows.filter(r=>r.event)).length
-  return `<button class="link" data-a="cwOpen">${weeklyUI.ic('history',14)}跨周跟踪<span class="cw-totals">${n?'· '+n+' 只变化'+(personal?'（含个人 '+personal+' 只）':''):s.waves&&s.shortlist?'· '+cwGroup(rows).length+' 只':'· 待核对'}</span></button>`
+  return `<button class="link" data-a="cwOpen">${weeklyUI.ic('history',14)}跨周跟踪<span class="cw-totals">${n?'· '+n+' 只变化'+(personal?'（含个人 '+personal+' 只）':''):s.shortlist?.cwBusy?'· 补齐中':s.waves&&s.shortlist?'· '+cwGroup(rows).length+' 只':'· 待核对'}</span></button>`
 }
 function cwSummary(rows){
   const values=rows.map(r=>r.gain).filter(Number.isFinite).sort((a,b)=>a-b),n=values.length
@@ -293,7 +293,7 @@ function cwSummary(rows){
 function cwWatchBanner(ui,s){
   if(!ui.cw)return ''
   const active=cwGroup(cwCollect(ui,s).filter(x=>!x.muted)),changes=active.filter(list=>list.some(x=>x.event))
-  const state=!s.waves?'行情待核对':!s.shortlist?'公开名单待核对':`${active.length} 只跟踪中 · 本周 ${changes.length} 只变化`
+  const state=s.shortlist?.cwBusy?'正在补齐此前四周的公开记录':!s.waves?'行情待核对':!s.shortlist?'公开名单待核对':`${active.length} 只跟踪中 · 本周 ${changes.length} 只变化`
   return `<section class="panel cw-banner row wrap mb">
     <div><h2>跨周自动跟踪　<span class="blue">${state}</span></h2>
     <small>自动核对最近四周的推荐，离榜仍跟。${ui.canFollow?ui.cw.off?'已关闭本机记录。':'本机首页和长期观察同步纳入。':'历史只看当时的公开名单。'}</small></div>
@@ -312,7 +312,7 @@ function cwWatchPanel(ui,s,key=''){
   const startDays=s.waves?.ends?.slice(-5,-1)||[]
   const archives=s.shortlist?.recent_picks||[]
   const count=startDays.filter(d=>archives.some(f=>f.day===d)).length
-  const message=!s.shortlist?'周榜待核对。':!s.waves?'近期周线未取得，请重新扫描。':
+  const message=s.shortlist?.cwBusy?'正在补齐此前四周的公开名单，完成后自动更新。现有记录可先查看。':!s.shortlist?'周榜待核对。':!s.waves?'近期周线未取得，请重新扫描。':
     count<4?`前四周有 ${count} 期同版公开归档，缺少的周次不推断入选历史。`:''
   const row=r=>{
     const name=esc(s.stocks[r.k]?.name||r.k)
@@ -467,5 +467,28 @@ function cwBindTarget(panel,ui,s,saved){
     }
     if(!ui.cw.target(select.value,null)){hint.textContent='未能取消，请核对本机存储。';return}
     saved(select.value,false)
+  }
+}
+// The home screen must not block on a cold archive. One request per view
+// supplies the extra lookback weeks needed to verify all four prior lists.
+async function cwWarm(ctx,s,current,refresh){
+  const board=s.shortlist
+  if(!board||board.cwChecked||board.recent_picks?.length>=4)return
+  board.cwChecked=board.cwBusy=true
+  try{
+    const reply=await ctx.api.extensionRequest('research.weekly-desk','recent-picks?as_of='+friday(s.day),
+      {quiet:true,timeoutMs:600000})
+    if(!current()||s.shortlist!==board)return
+    const rows=reply?.recent_picks
+    if(reply?.meta?.day!==s.day||reply.meta.source_id!==s.insights.source_id||!Array.isArray(rows)||rows.length>4||
+       rows.some((r,i)=>!swingValidDay(r?.day)||i>0&&r.day<=rows[i-1].day))return
+    for(const r of rows)rdPriorRows(s,r.day,r)
+    if((board.recent_picks||[]).some(x=>!rows.some(r=>r.day===x.day&&r.revision===x.revision)))return
+    board.recent_picks=rows
+    board.previous_picks=rows.find(r=>r.day===board.previous_day)||board.previous_picks
+  }catch{/* Keep the available membership. Missing public weeks stay labelled. */}
+  finally{
+    board.cwBusy=false
+    if(current()&&s.shortlist===board)refresh?.(true)
   }
 }
