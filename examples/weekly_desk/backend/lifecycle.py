@@ -117,6 +117,8 @@ def compact(path, revision, stamp, day, version=priority.VERSION):
         return None
     return dict(
         version=version,
+        source_id=frame.get("source_id"),
+        revision=revision,
         ranks={r["symbol"]: r["rank"] for r in frame["rows"]},
         selected=tuple(frame["selected"]),
         alerts=tuple(r["symbol"] for r in frame["rows"] if r["alert"]),
@@ -157,6 +159,35 @@ def archive(view, span=52):
             str(path), revision, (st.st_mtime_ns, st.st_size), day, version
         )
     return result
+
+
+def _previous_picks(frame, snapshots):
+    """Carry just the membership of the verified previous board, never returns."""
+    day = frame.get("previous_day")
+    row = snapshots.get(day)
+    if (
+        not day
+        or day >= frame["day"]
+        or not row
+        or row.get("version") != priority.VERSION
+        or not row.get("source_id")
+        or not row.get("revision")
+    ):
+        return None
+    symbols, ranks = row["selected"], row["ranks"]
+    if any(k not in ranks for k in symbols):
+        return None
+    return dict(
+        day=day,
+        version=priority.VERSION,
+        source_id=row["source_id"],
+        revision=row["revision"],
+        page=1,
+        full=len(ranks),
+        total=len(symbols),
+        selected=list(symbols),
+        items=[dict(symbol=k, rank=ranks[k]) for k in symbols],
+    )
 
 
 def reading(view, frame):
@@ -201,6 +232,7 @@ def reading(view, frame):
     return dict(
         rotation=fresh,
         rotation_ready=complete,
+        previous_picks=_previous_picks(frame, snapshots),
         entered100=first100,
         watched100=sorted(seen),
     )

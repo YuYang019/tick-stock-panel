@@ -131,13 +131,16 @@ function wdConclusion(ui,s,k){
   if(held&&['退出','减仓','待核对'].includes(held.action))return [{退出:'考虑退出',减仓:'考虑减仓',待核对:'补齐持仓资料'}[held.action],held.reason,'amber']
   if(held&&x?.signals.some(t=>['blade','failure','high','climax','stall','upthrust','weekhigh'].includes(t)))return ['留意回落','关注支撑与利润回吐','amber']
   if(held)return [held.action==='持有'?'继续持有':held.action==='加仓'?'考虑加仓':held.action,held.reason,'teal']
-  if(s.market.state!=='up')return ['仅观察',s.market.state==='transition'?'仅空仓时考虑周期反转':'暂停趋势新增','quiet']
+  if(s.market.state!=='up'){
+    const gate=wdMarketPolicy(s.market.state,ui.rules)
+    return ['仅观察',gate.trial&&ui.heldKeys?.length?'已有持仓，不符合空仓试仓条件':gate.label,'quiet']
+  }
   if(r.r13>ui.rules.maxGain)return ['暂不追高','13 周涨幅超过 '+weeklyUI.pct(ui.rules.maxGain,0,false),'amber']
   if(!r.close||!r.plan_ma)return ['待核对','缺少有效价格或均线','quiet']
   if(r.close<r.plan_ma)return ['等待修复','未守住 '+ui.rules.exitWeeks+' 周线','quiet']
   if(r.danger||r.twice)return ['仅观察','已有转弱迹象','amber']
   if(!r.plan_trend)return ['继续跟踪','等待有效突破','quiet']
-  if(ui.accountBlock)return ['暂不新增',ui.accountBlock,'quiet']
+  if(ui.accountBlock)return ['暂不开新仓',ui.accountBlock,'quiet']
   return ['建仓候选','到持仓页核对额度','teal']
 }
 

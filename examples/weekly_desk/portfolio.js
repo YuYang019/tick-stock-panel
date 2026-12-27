@@ -81,13 +81,14 @@ function wdPortfolioHome(ui,s){
   const note=r?.locked?'风险已锁定':r?.paused?'已达到暂停线':scenario?.paused?'同跌 '+scenario.level+'% 将触及暂停线':
     r?.peak?'未触及暂停线':summary.failed?'风险核对失败，保留账户估值':funds?.peak?'正在核对压力情景':r?.partial||summary.partial?'部分持仓待核对':'资金资料可选'
   const value=r?.invested??summary.value
-  return `<section class="panel pad gap pf-audit" data-portfolio-home>
-    <div class="row wrap"><div class="flex wrap"><h2>组合风险</h2>${tag(note,r?.paused||r?.locked||scenario?.paused?'amber':'blue')}</div>
+  const optional=note==='资金资料可选'
+  const stress=value>0?'<span>同跌 '+(scenario?.level||10)+'% <b class="amber">约损失 '+m(scenario?.loss??value*.1)+' 元</b></span>':''
+  return `<section class="panel pad gap pf-audit${optional?' fc-no-funds':''}" data-portfolio-home>
+    <div class="row wrap"><div class="flex wrap"><h2>组合风险</h2><span class="fc-account-state">${tag(note,r?.paused||r?.locked||scenario?.paused||summary.failed?'amber':'blue')}</span>${stress}</div>
     ${btn('portfolio','查看组合风险','next','link')}</div>
-    <div class="pf-strip"><span>${summary.partial?'已估值部分':'持仓市值'} <b>${m(value)} 元</b></span><span>总仓位 <b>${(r?.assets||funds?.assets)?pct(value/(r?.assets||funds.assets),2,false):'待补总资产'}</b></span>
-    <span>同跌 ${scenario?.level||10}% <b class="amber">约损失 ${m(scenario?.loss??value*.1)} 元</b></span>
+    <details class="fc-exposure"><summary>估值与行情日期</summary><div class="pf-strip"><span>${summary.partial?'已估值部分':'持仓市值'} <b>${m(value)} 元</b></span><span>总仓位 <b>${(r?.assets||funds?.assets)?pct(value/(r?.assets||funds.assets),2,false):'待补总资产'}</b></span>
     <span>${r?.space<0?'已超暂停线':'距暂停线'} <b>${r?.peak?m(Math.abs(r.space))+' 元':funds?.peak?(summary.failed?'核对失败':'核对中'):'待补账户高点'}</b></span>
-    <span>全市场预警 <b>${esc(tape?.day||'—')}${!tape?.day||tape.stale||tape.error?' · 待更新':''}</b>　个股日收 ${esc(tape?.tracking?.day||'—')}${tape?.tracking?.stale?' · 待更新':''}</span></div>
+    <span>全市场预警 <b>${esc(tape?.day||'—')}${!tape?.day||tape.stale||tape.error?' · 待更新':''}</b>　个股日收 ${esc(tape?.tracking?.day||'—')}${tape?.tracking?.stale?' · 待更新':''}</span></div></details>
     ${r?.stranded?'<p class="amber">仅持现金无法自行恢复，请检查账户。</p>':''}</section>`
 }
 
@@ -114,7 +115,7 @@ function wdPortfolioDetail(summary,k,tape,s){
   const protect=!h.cycle&&valid&&!broken&&(watch||dailySignal)
   const title=broken?'考虑退出 · 周收失守 '+h.weeks+' 周线':!valid?'资料不足，等待核对':protect?(rebound?'日线走强，留意能否守住支撑':'考虑减仓，保护利润'):early?'守住周线，日线转弱':rebound?'守住周线，日线走强':q.danger?'加速后转弱，留意支撑':pos?.upper?'放量冲高回落，留意支撑':'继续持有，留意支撑'
   const market=s.market?.state
-  const pause=market==='up'?'新增需同时核对仓位和资金。':market==='dry'&&summary.rules.blockDry?'大盘缩量下跌，暂停新增和追加。':'当前持仓暂停新增和追加。'
+  const pause=market==='up'?'开仓仍需核对仓位和资金。':wdMarketPolicy(market,summary.rules).trial?'试仓仅限空仓，已有持仓不能加仓。':'暂不开新仓，不给已有持仓加仓。'
   const note=broken?'日线反弹不能撤销周收破位。':dailySignal?esc(dailySignal.confirmed_on)+' '+(dailySignal.type==='blade'?'日线放量跌穿多条均线。':'放量新高后确认日线顶分型。'):watch?'前周放量触高，本周收低。':q.danger?'周收低于五周线。':''
   const near=x?.daily
   const next=broken?'先核实可卖数量、停牌和限价。退出后收复均线只回到观察。':
@@ -150,7 +151,7 @@ function wdPortfolioRisk(summary,s,plan){
   const stat=(title,n,hint,tone='')=>'<div><small>'+title+'</small><strong class="'+tone+'">'+m(n)+'</strong><small>'+hint+'</small></div>'
   const name=k=>esc(s.stocks[k]?.name||k)
   const counts=groups=>groups.map(g=>'<div class="pf-group"><span><b>'+esc(g.name||'行业未知')+'</b>　'+g.symbols.map(name).join('、')+'</span><span>'+money(g.value)+' · '+pct(g.share,2,false)+'</span></div>').join('')
-  const notice=a.locked?'已达到风险锁定线，本次不再新增':a.paused?'已达到回撤暂停线':a.partial?'仅汇总可估值部分，请先核对持仓':
+  const notice=a.locked?'已达到风险锁定线，本次暂停开仓和加仓':a.paused?'已达到回撤暂停线':a.partial?'仅汇总可估值部分，请先核对持仓':
     !a.peak?'可以看持仓损失，暂停线还缺'+(a.assets?'账户高点':'总资产和账户高点'):
     r.paused?'距离暂停线还有 '+money(a.space)+'，同跌 '+level+'% 会触及暂停线':'同跌 '+level+'% 后仍在暂停线以内'
   const repeated=groups=>groups.filter(g=>g.repeated).map(g=>esc(g.name)+' '+g.symbols.length+' 只').join('、')
@@ -167,7 +168,7 @@ function wdPortfolioRisk(summary,s,plan){
     <details><summary>拟新增后的行业暴露</summary>${counts(p.groups.l3_name)}${counts(p.groups.l1_name)}</details>`:''
   const meter=n=>Math.min(100,n*100/Math.max(.5,policy.lock,r.drawdown||0))+'%'
   return `<section class="panel pad pf-upper">
-    <div class="row wrap"><div class="flex wrap"><h2>组合风险</h2>${tag(esc(market)+(block?' · 暂停新增':''),block?'amber':'blue')}<small>按 ${esc(s.day)} 原价周收 · 元</small></div>
+    <div class="row wrap"><div class="flex wrap"><h2>组合风险</h2>${tag(esc(market)+(block?' · 暂停开仓和加仓':''),block?'amber':'blue')}<small>按 ${esc(s.day)} 原价周收 · 元</small></div>
     ${summary.clearable?'<button class="link" data-pf-clear>清除资金</button>':''}</div>
     <div class="pf-note ${r.paused||a.locked||a.partial?'warn':''}">${ic('caution',18)}<div><b>${notice}</b>
     <p>${a.peak?'当前回撤 '+pct(a.drawdown,2,false)+'　→　压力情景 '+pct(r.drawdown,2,false)+'。'+(r.locked?'压力情景达到锁定线。':r.paused?'达到暂停线，'+(r.space<-.005?'超出余量 '+money(-r.space)+'。':''):''):'资金资料可选，不影响看图和判断趋势。'}压力试算不会改变正式交易许可。</p>
@@ -188,10 +189,10 @@ function wdPortfolioRisk(summary,s,plan){
       <div class="pf-block"><b>细分行业集中度</b><p class="${repeatedNow?'amber':''}">${repeatedNow?'重复暴露 · '+repeatedNow+'，请检查是否过于集中。':'未见已知细分行业重复。'}</p>
         ${counts(a.groups.l3_name)}${a.items.length?'<details><summary>查看一级行业分布</summary>'+counts(a.groups.l1_name)+'</details>':''}</div>
       <small>行业比例按可估值持仓市值计算。未计隔夜跳空、卖出滑点或无法成交，实际损失可能更大。</small></section>
-      <section class="panel pad"><div class="row wrap"><h2>回撤与新增许可</h2>${btn('rules','交易规则','filter','link')}</div>
+      <section class="panel pad"><div class="row wrap"><h2>回撤与开仓、加仓条件</h2>${btn('rules','交易规则','filter','link')}</div>
       ${a.peak?`<div class="pf-meter"><div style="width:${meter(r.drawdown)}"></div><b style="width:${meter(a.drawdown)}"></b><i style="left:${meter(policy.pause)}"></i><i style="left:${meter(policy.lock)}"></i></div>
       <div class="flex wrap"><b class="blue">当前 ${pct(a.drawdown,2,false)}</b><b class="amber">压力 ${pct(r.drawdown,2,false)}</b></div>`:'<p>高点未知，暂不判断回撤许可。</p>'}
-      <p>${pause} 暂停新增　·　${lock} 风险锁定</p>
+      <p>${pause} 暂停开仓和加仓　·　${lock} 风险锁定</p>
       <div class="pf-block"><b>当前新增额度　${p?money(p.gross):'待核对'}</b><p>${esc(msg)} 不预支卖出款项和名额。额度按持仓与星标队列计算。</p>
       ${entries}${plan?.items?.length?'<details><summary>逐股约束与依据</summary>'+plan.items.map(i=>'<p>'+name(i.symbol)+'　'+esc(i.reason)+(i.delta>0?' · '+i.delta+' 股':'')+'</p>').join('')+'</details>':''}</div>
       ${example?`<details class="pf-block"><summary>假设直接投入首仓目标 · 非可买额度</summary>
@@ -215,7 +216,7 @@ function wdPortfolioTabs(board,tools,summary,focus){
   const {btn}=weeklyUI
   nav.innerHTML='<div class="pf-switch">'+[['hold','持仓与决策'],['risk','组合风险'],['lots','登记明细']].map(([id,title])=>
     '<button data-pf-tab="'+id+'">'+title+'</button>').join('')+'</div>'+
-    btn('wpValidation','去往期追踪看策略验证','next','link')
+    btn('wpValidation','查看策略模拟','next','link')
   function paint(){
     const active=session.portfolioTab||'hold'
     book.dataset.pfActive=active

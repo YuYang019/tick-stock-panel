@@ -201,7 +201,7 @@ function wdDiagnosis(ui,s,k){
   const {exitWeeks=10,cycleWeeks=24,maxGain,blockDry}=ui.rules||{}
   const held=ui.recapHeld?.find(i=>i.symbol===k)
   const position=ui.summary?.held.find(i=>i.symbol===k)
-  const state=s.market.state,trial=state==='transition'||state==='dry'&&blockDry===false
+  const state=s.market.state,trial=wdMarketPolicy(state,{blockDry}).trial
   const trendLine=s.planReady?r.plan_ma:(exitWeeks===10?r.m10:null)
   const cycleLine=s.planReady?r.plan_cycle:(cycleWeeks===24?r.m24:null)
   const level=x?.h4??r.h4,price=r.close
@@ -219,10 +219,11 @@ function wdDiagnosis(ui,s,k){
     '趋势仓看 '+trendText+'，周期仓看 '+cycleText+'。'+(below?'趋势线已失守，优先检查退出条件。':'')
   let entry
   if(!available(price)||!s.planReady)entry='资料不全，不能确认入场条件。'
-  else if(state!=='up'&&!trial)entry='暂停新增和追加，等市场条件改善。'
+  else if(state!=='up'&&!trial)entry='暂不开新仓，也不给已有持仓加仓。'
   else if(ui.accountBlock)entry=ui.accountBlock
   else if(held)entry=held.action+' · '+held.reason
-  else if(position)entry='已登记持仓。追加条件请在「算仓位」中查看。'
+  else if(position)entry='已登记持仓。加仓条件可在「算仓位」中查看。'
+  else if(trial&&ui.heldKeys?.length)entry='已有持仓，不能使用空仓试仓名额。'
   else if(trial&&!(r.reversal_rank&&r.reclaim))entry='只观察，当前只允许空仓复核放量收复。'
   else if(!available(checkLine)||!trial&&!available(level)||!available(r.m30)||!available(r.plan_adv20)||!Number.isFinite(r.r13))entry='均线、涨幅或成交额不足，暂不确认。'
   else if(r.r13>maxGain+1e-12)entry='不追高，13 周涨幅超过 '+pct(maxGain,0,false)+'。'
@@ -233,6 +234,7 @@ function wdDiagnosis(ui,s,k){
   const risk=(x?.signals||[]).filter(t=>['blade','failure','stall','high','upthrust','dowrisk','climax','weekhigh','lowerhigh'].includes(t)).map(t=>s.insights.labels[t]).filter(Boolean)
   if(below)risk.unshift('周收低于 '+(cycle?cycleWeeks:exitWeeks)+' 周线')
   if(r.danger)risk.push('加速后回落')
+  if(r.r13>maxGain+1e-12&&!entry.includes('13 周涨幅'))risk.unshift('13 周涨幅超过 '+pct(maxGain,0,false)+' 上限')
   const challenge=available(price)&&available(level)?
     (price>level?'回踩时看能否守住前四周高点 ':'关注周收能否突破前四周高点 ')+num(level)+' 元。':'前四周高点暂缺。'
   const next=below?'先看周收能否重新站上 '+(cycle?cycleText:trendText)+'。':r.reversal_rank&&available(cycleLine)?'观察回踩时能否守住 '+cycleText+'。':challenge
@@ -240,11 +242,14 @@ function wdDiagnosis(ui,s,k){
     x?.peer!=null?'行业前 '+pct(x.peer,1,false):'同行样本不足',q?.rank?'守住上行十周线 '+q.hold+'/26 周':''].filter(Boolean).join(' · ')
   const stage=x?'周线 '+x.weekly.stage+' · 日线 '+x.daily.stage+(x.monthly?' · 月线 '+x.monthly:''):'结构数据不足，参考下方已完成周证据。'
   const warning=risk.length?risk.slice(0,3).join('、'):!x||!x.complete?'量价数据不全，风险尚不能排除。':'留意跌破支撑或放量冲高回落。'
-  const rows=[['趋势强度',strength],['所处阶段',stage],['入场条件',marketNames[state]?.[0]+' · '+entry],
-    ['接下来等什么',next],['如果持有',holdText],['主要风险',warning+(x?.from_high!=null?'　距 26 周高点 '+pct(x.from_high):'')]]
+  const rationale=x?x.weekly.stage+' · '+(available(level)&&price>level?'周收突破前四周高点':Number.isFinite(r.r13)?'13 周涨幅 '+pct(r.r13):strength):strength
+  const riskLine=['主要风险',warning+(x?.from_high!=null?'　距 26 周高点 '+pct(x.from_high):''),risk.length?'amber':'']
+  const holding=[held||position?'持仓判断':'如果持有',holdText,below?'amber':'']
+  const rows=[['为什么看',rationale],riskLine,['下周关注',next,'bold'],['开仓条件',marketNames[state]?.[0]+' · '+entry],holding,['强度与阶段',strength+'。'+stage]]
+  if(held||position)rows.unshift(...rows.splice(4,1))
   return '<section class="dx-report pad cut"><div class="row wrap"><h2>个股诊断 <span class="dx-mobile-name">'+esc(r.name||k)+'</span></h2>'+tag(esc(label),'blue')+'</div>'+
-    '<small>截至 '+esc(s.day)+' 周收 · 仅供研究</small><dl>'+rows.map(([title,value],i)=>
-      '<div><dt>'+title+'</dt><dd class="'+(i===2?'bold':i===5&&risk.length?'amber':'')+'">'+esc(value)+'</dd></div>').join('')+'</dl>'+
+    '<small>截至 '+esc(s.day)+' 周收 · 仅供研究</small><dl>'+rows.map(([title,value,tone])=>
+      '<div><dt>'+title+'</dt><dd class="'+(tone||'')+'">'+esc(value)+'</dd></div>').join('')+'</dl>'+
     (ui.live||ui.tape&&wdTracking(ui.tape,s,k)?(position&&typeof wdPortfolioDetail==='function'&&ui.summary?.rules===ui.rules?wdPortfolioDetail(ui.summary,k,ui.tape,s):wdDailyText(ui.tape,s,k,true)):'')+'</section>'
 }
 

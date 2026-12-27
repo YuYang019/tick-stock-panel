@@ -25,7 +25,7 @@ function wdTradePanel(el,plan,tools,onCycle){
     <span class="tp-why">${esc(data.day)} 周收 · ${esc(i.reason)}${tools.tape?wdDailyText(tools.tape,data,i.symbol):''}</span>
     <button type="button" data-select="${index}" aria-label="查看${esc(i.name)}的${i.action}依据">${ic('next')}</button>
   </div>`
-  const overflow=invested>rules.totalCap*assets?'总仓已超上限，暂停新增。':count>rules.slots?'持股数量超限，先检查已有持仓。':''
+  const overflow=invested>rules.totalCap*assets?'总仓已超上限，暂停开仓和加仓。':count>rules.slots?'持股数量超限，先检查已有持仓。':''
   el.innerHTML=`<div class="tp">
     <div class="tp-summary">
       <div class="tp-state ${blocked?'cutback':'increase'}"><span>${ic(blocked?'shield':'trend',21)}</span>

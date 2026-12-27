@@ -6,7 +6,7 @@ const wdRuleFields={
   entry:['首次建仓','%',1,100],stockCap:['单股仓位上限','%',1,100],
   trial:['过渡期试仓','%',1,100],sectorCap:['同行业上限','%',1,100],
   add:['单次追加上限','%',1,100],
-  pause:['暂停新增','%',1,99],lock:['风险锁定','%',2,100],
+  pause:['回撤暂停线','%',1,99],lock:['风险锁定','%',2,100],
   alertWeeks:['启动预警','周',2,8],trendWeeks:['突破强度','周',4,26],
   exitWeeks:['趋势退出均线','周',5,20],cycleWeeks:['周期退出均线','周',12,30],
   peakDrop:['加速后峰值回撤','%',5,50],maxGain:['新增时 13 周涨幅上限','%',10,200]
@@ -42,7 +42,7 @@ function wdCheckRules(rules){
   if(rules.add>rules.stockCap)invalid('add','单次追加不能超过单股仓位上限。')
   if(rules.trial>rules.entry)invalid('trial','过渡期试仓不能超过首次建仓。')
   if(rules.sectorCap!==null&&rules.sectorCap>rules.totalCap)invalid('sectorCap','同行业上限不能超过总仓位上限。')
-  if(rules.pause>=rules.lock)invalid('pause','暂停新增的回撤线必须低于风险锁定线。')
+  if(rules.pause>=rules.lock)invalid('pause','回撤暂停线必须低于风险锁定线。')
   if(Object.hasOwn(rules,'advanced'))wdValidOptions(rules.advanced)
   return {...rules}
 }
@@ -157,11 +157,11 @@ function wdEditRules(container,current,onSave){
       <small>仓位按含现金的账户总资产计算，建议不会自动下单。</small>
       ${fields('slots','totalCap','entry','stockCap','trial','sectorCap')}
       <button type="button" class="link amber mt" data-fit hidden>首次建仓、单股或总仓上限冲突，点此提高草稿上限</button>
-      <div class="wr-add mt">${toggle('allowAdd','允许追加','仅强市、已有盈利且再次有效突破时考虑。')}${field('add')}</div>
+      <div class="wr-add mt">${toggle('allowAdd','允许加仓','仅强市中，已核实盈利的趋势仓再次有效突破时考虑。')}${field('add')}</div>
       <div class="mt">${toggle('letRun','允许已有仓位自然增长','单股超限时不主动减仓，仍限制追加。关闭后按上限减仓。')}</div>
-      <div class="mt mb">${toggle('blockDry','缩量下跌时暂停新增','关闭后仍限空仓时试一只放量收复的标的。')}</div>
+      <div class="mt mb">${toggle('blockDry','缩量下跌时不开新仓','关闭后仅空仓可试一只放量收复股，不能给已有持仓加仓。')}</div>
       <details><summary>账户回撤控制</summary>
-        <small class="mt">从已核对的账户净值高点计算回撤。触及锁定线后，本页持续暂停新增。</small>
+        <small class="mt">从已核对的账户净值高点计算回撤。触及锁定线后，本页持续暂停开仓和加仓。</small>
         ${fields('pause','lock')}
       </details>
       <details><summary>预警与买卖点参数</summary>

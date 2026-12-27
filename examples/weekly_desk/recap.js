@@ -197,7 +197,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
   const st=k=>s.stocks[k],name=k=>esc(st(k).name||k)
   const active=m.state==='up', trial=m.state==='transition'||(m.state==='dry'&&!rules.blockDry)
   const paused=!active&&!trial
-  const marketAction=active?'能否开仓还看账户与交易规则':trial?'仅空仓时观察放量收复':'暂停新增和追加'
+  const marketAction=wdMarketPolicy(m.state,rules).label
   const weak=held.find(i=>i.weak)
   const headline=weak?'先看'+name(weak.symbol)+'，周收盘低于'+(weak.weeks&&weak.weeks!==10?weak.weeks+' 周线':'十周线'):reduce?'先检查'+name(first.symbol)+'的'+(first.action==='退出'?'退出条件':first.action==='减仓'?'减仓条件':'持仓资料'):
     account?.lock?'账户回撤触及锁定线':m.state==='missing'?'先核对市场行情':paused?'本周先观察，暂停开仓':
@@ -224,7 +224,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
   }
   function positions(){
     const state=!latest?'历史回看':account?'已算仓位':ui.summary?held.length+' 只':'手动登记'
-    const empty=!latest?'历史周不引用当前账户。':account?'当前空仓':ui.summary?'当前没有计入的持仓':'打开持仓页即可查看已有登记和盈亏'
+    const empty=!latest?'历史周不引用当前账户。':account?'当前空仓':ui.summary?'当前没有计入的持仓':'查看已登记持仓或添加新持仓'
     const bottom=account?`<div class="recap-caption">总仓位 <b>${pct(account.weight,1,false)}</b> / ${pct(rules.totalCap,0,false)}　·　单股上限 ${pct(rules.stockCap,0,false)}　·　已持有 ${held.length} / ${rules.slots} 只</div>`:''
     return `<section class="panel pad"><div class="row"><div class="flex"><h2>我的持仓</h2>${tag(state)}</div>${latest?link('v:2','管理持仓'):link('latest','回到最新周')}</div>
       ${!held.length?`<div class="recap-empty">${ic('wallet',24)}<b>${empty}</b>
@@ -277,28 +277,31 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
   const more={focus:link('recapHelp','名单来源'),start:link('rt:1','趋势突破')+link('rt:5','启动预警'),
     quality:link('quality:top','质量前 10%'),near:link('quality:near','全部回踩'),cycle:link('rt:2','放量收复')}
   const info=tab==='near'?'试用筛选 · 回落至上行十周线上方 3% 以内。越近不代表越值得买。':
-    paused?'市场暂停新增，继续跟踪原始信号。':'按来源展示，保留原榜名次。顺序不代表买入优先级。'
-  return `<div class="recap">${hero}${latest&&ui.summary&&typeof wdPortfolioHome==='function'?wdPortfolioHome(ui,s):s.insights?wdExposure(account,ui.rules):''}<div class="recap-pair">${positions()}${ui.rounds&&s.priority?wdChanged(ui,s):industries()}</div>
-    ${ui.rounds&&s.priority?'<div class="wb-industries">'+industries()+'</div>':''}
+    paused?'暂不开新仓、不加仓，继续跟踪推荐。':'按来源展示，保留原榜名次。顺序不代表买入优先级。'
+  const compact=ui.rounds&&s.priority&&typeof fcOverview==='function'
+  const overview=compact?fcOverview(ui,s,held,account,latest,spark,positions,industries):
+    hero+(latest&&ui.summary&&typeof wdPortfolioHome==='function'?wdPortfolioHome(ui,s):s.insights?wdExposure(account,ui.rules):'')+
+      '<div class="recap-pair">'+positions()+industries()+'</div>'
+  return `<div class="recap${compact?' fc-home':''}">${overview}
     ${!ui.rounds&&s.priority&&typeof wdShortHome==='function'?wdShortHome(ui,s):''}
     <section class="panel wm-card"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
       ${interactive?wmControls(ui,s):''}
       ${interactive&&!mid&&typeof wmTrackLink==='function'?wmTrackLink(ui,s):''}
       ${wdMidweek(ui,s,latest)}
       <small class="jr-check" data-repair-status role="status"></small>
-      <div class="flex wrap wm-actions">${btn('prefs','研究偏好','filter','btn')}${link('boards','全部榜单')}</div></div>
+      <div class="flex wrap wm-actions">${ten&&!mid?link('short:ranked','综合全榜'):btn('prefs','研究偏好','filter','btn')+link('boards','全部榜单')}</div></div>
       <div class="jr-board" data-repair-board aria-live="polite"></div>
-      <div class="pt-board" data-pt-board></div>
       <div class="jr-review row wrap" data-jr-review hidden></div>
       ${mid?wmSection(ui,s,spark):`
       ${ten?wdHomeTable(ui,s):`${wdWeekTools(ui,s,comparison)}
       <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>
       ${list.map(observation).join('')||'<div class="empty">'+(!s.quality&&['near','quality'].includes(tab)?'质量资料暂不可用。':'暂无其他符合条件的标的。')+'</div>'}
       `}
-      <div class="row recap-foot"><span>${info}</span><div class="flex">${ten?link('short:picks','查看全部重点机会'):s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>`}
+      <div class="row recap-foot"><span>${ten?'优先研究只影响阅读顺序。':info}</span><div class="flex">${ten?link('short:picks','查看全部重点机会'):s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>`}
+      <div class="pt-board" data-pt-board></div>
     </section>
     ${s.insights?wdEvidenceStrip(ui,s,account):''}
-    <div class="flex wrap recap-tools">${btn('lookup','查标的','search')}${btn('booktab:1','星标 '+ui.watches.size,'star')}${link('market','市场依据')}${link('mov','往期变化')}</div></div>`
+    <div class="flex wrap recap-tools">${compact?btn('lifeChanges','全市场变化','','link')+(ui.canFollow?btn('rounds','自动观察设置','history','link'):'')+btn('fcPanel:industries','行业入围家数','','link'):''}${btn('lookup','查标的','search')}${btn('fcStars','星标 '+ui.watches.size,'star')}${link('market','市场依据')}${link('mov','往期变化')}</div></div>`
 }
 
 function wdRecapHelp(){

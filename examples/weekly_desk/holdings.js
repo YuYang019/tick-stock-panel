@@ -53,7 +53,7 @@ function holdingBudget({day,swing,count,cap,assets,peak,cash,verified,locked,pro
   const lock=locked===true || drawdown>=stop-1e-12
   const reasons=[]
   if (lock) reasons.push('已触及回撤线，本页持续锁定')
-  else if (drawdown>=pause-1e-12) reasons.push('回撤达到 '+Math.round(100*pause)+'%，暂停新增并复核')
+  else if (drawdown>=pause-1e-12) reasons.push('回撤达到 '+Math.round(100*pause)+'%，暂停开仓和加仓并复核')
   if (swing?.ready!==true || swing.day!==day) reasons.push('同周候选名单待核对')
   if (problem) reasons.push(problem)
   if (!positive(assets) || !positive(peak)) reasons.push('缺少含现金总资产或历史净值高点')
@@ -308,7 +308,7 @@ function mountHoldings(el, ctx, tools) {
         <div data-budget-status role="status"></div>
         <details>
           <summary>仓位和回撤怎么算？</summary>
-          <small>回撤 ${pause}% 暂停新增，${stop}% 锁定本账户至离开观察台。该提示无法保证实际亏损上限。切换来源或刷新后需重新核对。</small>
+          <small>回撤 ${pause}% 暂停开仓和加仓，${stop}% 锁定本账户至离开观察台。该提示无法保证实际亏损上限。切换来源或刷新后需重新核对。</small>
           <small>${entryPct}% 是总资产中的首次建仓参考目标，实际仓位可随价格漂移。个股还需核对涨幅、可用现金和近 20 日均成交额的 1% 上限。仅复盘，不自动调仓。</small>
         </details>
       </div>
@@ -331,7 +331,7 @@ function mountHoldings(el, ctx, tools) {
         problem:tools.current&&!tools.current()?'已跨周，请重新扫描':problem}
       const b=holdingBudget(inputs)
       if (b.lock) locks.add(key)
-      const title=b.lock?'风险锁定':b.review?'仅复核趋势候选':b.trial?'空仓过渡 · 仅模拟观察':'暂停新增'
+      const title=b.lock?'风险锁定':b.review?'仅复核趋势候选':b.trial?'空仓过渡 · 仅模拟观察':'暂停开仓和加仓'
       const detail=b.trial?'放量收复仅模拟 1 只，'+Math.round(100*(rules?.trial??.1))+'% 参考金额 '+amount(assets*(rules?.trial??.1))+' 元。':
         b.review?'账户与大盘条件已核对，仍需单独检查个股。':b.reasons.join(' · ')
       // Do not round a value just below a threshold onto that threshold.
@@ -361,7 +361,7 @@ function mountHoldings(el, ctx, tools) {
             <div class="wb-gauge" aria-hidden="true">
               ${Number.isFinite(b.drawdown)?'<i style="width:'+width+'%"></i>':''}
               <span style="left:${pause}%"></span><span style="left:${stop}%"></span>
-              <small style="transform:none;left:0">回撤 ${pause}% 暂停新增 · ${stop}% 锁定</small>
+              <small style="transform:none;left:0">回撤 ${pause}% 暂停开仓和加仓 · ${stop}% 锁定</small>
             </div>
           </div>
           <div class="wb-hint">

@@ -81,7 +81,7 @@ function wmControls(ui,s){
   const {btn}=weeklyUI
   const mid=wmShowing(ui,s)
   return `<div class="wm-views">${btn('wmView:week','周线精选','',!mid?'on':'')+btn('wmView:mid','周中异动','',mid?'on':'')}
-    <button class="wm-auto" data-a="wmView:auto" aria-pressed="${ui.obsPref==='auto'}" title="有新的有效日收时优先看异动，其他时间看周线。点击恢复自动切换">自动</button></div>`
+    <button class="wm-auto" data-a="wmView:auto" aria-pressed="${ui.obsPref==='auto'}" title="有更新的有效日收时自动显示周中异动，否则看周线推荐。手动选择会固定名单。">${ui.obsPref==='auto'?'自动切换':'恢复自动'}</button></div>`
 }
 function wmExplain(){
   return `<h2>周中先看哪十只？</h2>
@@ -113,6 +113,7 @@ function wmTable(ui,s,board,spark){
   ui.midPage=Math.min(ui.midPage,Math.max(0,Math.ceil(rows.length/10)-1))
   const start=10*ui.midPage
   const sort=(k,t)=>btn('wmSort:'+k,t+(ui.midSort===k?ui.midDir===1?' ↑':' ↓':' ↕'),'','link')
+  if(ui.midScope==='pick'&&rows.length&&typeof fcMidList==='function')return fcMidList(ui,s,rows,board,spark,sort)
   const list=rows.slice(start,start+10).map((item,i)=>{
     const {k,d,level,kind,rank,score,reason,slot,change,steady}=item
     const r=s.stocks[k],x=s.insights.rows[k],path=d.recent20||d.recent

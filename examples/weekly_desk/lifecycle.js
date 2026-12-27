@@ -213,7 +213,7 @@ function lifeReasons(){
 
 function lifeBarrier(row,sim){
   const has=tag=>row.events.includes(tag)
-  const status={owned:'组合已持有',pause:'回撤暂停新增',full:'名额已满',cash:'可用现金不足',
+  const status={owned:'组合已持有',pause:'回撤触发暂停开仓',full:'名额已满',cash:'可用现金不足',
     queue:'未入本次委托，顺位或额度待核对',pending_buy:'已排队，等待成交',pending_exit:'已触发退出',
     filled_buy:'买入成交',filled_exit:'卖出成交',rejected_buy:'委托未成交',deferred_exit:'卖出受限'}
   if(has('lost10'))return '十周线破位'

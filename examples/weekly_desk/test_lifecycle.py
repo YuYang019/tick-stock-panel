@@ -75,6 +75,44 @@ def test_repeat_switch_never_drops_existing_alerts_or_changes_ranks():
     assert life.rotate(rows[:10], original, set(original))["selected"] == original
 
 
+def test_verified_prior_membership_is_reused_without_positions_or_returns(tmp_path):
+    day = "2026-11-27"
+    current = dict(day="2026-12-04", previous_day=day)
+    path = tmp_path / "week.json"
+    codes = ["600011.SH", "600012.SH"]
+    data = dict(
+        revision="signed",
+        source_id="nov",
+        version=life.priority.VERSION,
+        day=day,
+        selected=codes[::-1],
+        rows=[
+            dict(symbol=k, rank=i, alert=False, score=85, future=0.9, private=True)
+            for i, k in enumerate(codes, 1)
+        ],
+    )
+    life.priority.publish(path, data)
+    prior = life.compact(str(path), "signed", 1, day)
+    membership = life._previous_picks(current, {day: prior})
+    assert membership["selected"] == codes[::-1]
+    assert membership["items"] == [
+        dict(symbol=codes[1], rank=2),
+        dict(symbol=codes[0], rank=1),
+    ]
+    assert membership["source_id"] == "nov"
+    assert membership["revision"] == "signed"
+    assert life.compact(str(path), "changed", 1, day) is None
+    for invalid in (
+        None,
+        dict(prior, version="priority-2"),
+        dict(prior, source_id=None),
+        dict(prior, ranks={}),
+    ):
+        assert life._previous_picks(current, {day: invalid}) is None
+    assert life._previous_picks(current, {}) is None
+    assert life._previous_picks(dict(current, day=day), {day: prior}) is None
+
+
 def test_unknown_history_is_not_a_rejection(monkeypatch):
     from examples.weekly_desk.backend import waves
 

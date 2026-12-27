@@ -24,7 +24,7 @@ test('榜外诊断、长期观察、批量去重、公开证据隔离和重载',
   await nativeChart(page)
   await expect(app.locator('.dx-report dt')).toHaveCount(6)
   await expect(app.locator('.dx-report')).toContainText('未入突破或收复榜')
-  await expect(app.locator('.dx-report')).toContainText('暂停新增')
+  await expect(app.locator('.dx-report')).toContainText('暂不开新仓')
   await follow.click()
   await expect(follow).toHaveAttribute('aria-pressed', 'true')
   const after = (await host()).find((s) => s.symbol === original.symbol)

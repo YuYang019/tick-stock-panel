@@ -49,8 +49,8 @@ test('five regimes and missing index have distinct wording, no actions when data
   for(const [state,name] of Object.entries({dry:'缩量下跌',up:'强市',transition:'过渡',down:'下跌',side:'震荡',missing:'数据不足'})){
     assert.match(swingMarket({...market,state}),new RegExp(name))
   }
-  assert.match(swingMarket(market),/77.24%/)
-  assert.match(swingMarket(market),/仅观察/)
+  assert.match(swingMarket(market),/0\.77×/)
+  assert.match(swingMarket(market),/暂不开新仓，不加仓/)
   assert.match(swingMarket({...market,state:'missing'}),/仅观察/)
   assert.match(swingMarket({...market,state:'transition'}),/放量收复/)
 })
@@ -77,11 +77,11 @@ test('render market and concentration, retain both original barriers and escape 
 
 test('entry check leaves the research list intact and applies the gain cap only to strong-market entries',()=>{
   const check=(state,r13,adv20=12000000)=>swingReview({market:{state}},{stock:{r13},adv20,trend_rank:1,reversal_rank:1})
-  assert.match(check('dry',.25),/暂停新增/)
+  assert.match(check('dry',.25),/暂不开新仓/)
   assert.match(check('transition',.7),/10%/)
   assert.match(check('up',.5),/持仓名额、现金和回撤/)
   assert.match(check('up',.501),/跳过/)
-  assert.match(check('up',.12,null),/暂停新增/)
+  assert.match(check('up',.12,null),/暂不开新仓/)
 })
 
 test('index chart only plots complete, ordered public weeks matching the current close',()=>{

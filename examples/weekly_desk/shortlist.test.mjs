@@ -112,3 +112,33 @@ test('旧周榜不可作为新评分版本载入',()=>{
   const {s,raw}=fixture()
   assert.throws(()=>check(s,{...raw,version:'priority-1'}),/不一致/)
 })
+test('归档构建冲突只重试一次，切周、来源冲突和其他失败不重试',async()=>{
+  const busy=Object.assign(Error('本周归档仍在构建，可稍后重试'),{status:503,retryAfterMs:1})
+  const conflict=Object.assign(Error('行情已更新'),{status:409})
+  for(const mode of ['ready','busy','changed','conflict','malformed','other']){
+    const {s,ui,raw}=fixture()
+    const urls=[],note={}
+    let current=true
+    const body={querySelector(){},querySelectorAll(){
+      if(mode==='changed')current=false
+      return [note]
+    }}
+    const ctx={api:{extensionRequest:async(id,path)=>{
+      urls.push(path)
+      if(mode==='malformed')return {...raw,source_id:'unrelated'}
+      if(mode==='conflict')throw conflict
+      if(mode==='other')throw Object.assign(Error('服务暂不可用'),{status:503})
+      if(urls.length===1||mode==='busy')throw busy
+      return raw
+    }}}
+    for(let i=0;i<3;i++)load(ctx,ui,s,()=>current,body,()=>{})
+    await new Promise(resolve=>setImmediate(resolve))
+    await new Promise(resolve=>setTimeout(resolve,10))
+    assert.equal(urls.length,['ready','busy'].includes(mode)?2:1,mode)
+    assert.equal(new Set(urls).size,1)
+    if(mode==='ready'){
+      assert.match(note.textContent,/自动重试一次/)
+      assert.equal(s.shortlist.full,raw.full)
+    }else assert.equal(s.shortError,true,mode)
+  }
+})

@@ -34,6 +34,8 @@ def page():
             "layout",
             "reading",
             "study",
+            "focus",
+            "focus.css",
             "quality",
             "mainlines",
             "recap",

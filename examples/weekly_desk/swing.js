@@ -1,11 +1,18 @@
 // The research queue never reads a user's account or re-ranks the archived picks.
 const swingStates={
-  dry:['缩量下跌','仅观察，暂停新增'],
+  dry:['缩量下跌','暂不开新仓，不加仓'],
   up:['强市','复核趋势，另看持仓约束'],
   transition:['过渡','优先观察放量收复'],
-  down:['下跌','暂停新增，复核已有风险'],
-  side:['震荡','暂停新增，跟踪原名单'],
+  down:['下跌','暂不开新仓，不加仓'],
+  side:['震荡','暂不开新仓，不加仓'],
   missing:['数据不足','仅观察，待补齐指数数据']
+}
+// Mirrors the market gate in advice.calculate. Never grants account permission.
+function wdMarketPolicy(state,rules={}){
+  const trial=state==='transition'||state==='dry'&&rules.blockDry===false
+  const paused=!trial&&state!=='up'
+  const label=paused?'暂不开新仓，不加仓':trial?'仅空仓可试一只放量收复股':'可复核趋势开仓条件'
+  return {trial,paused,label}
 }
 const swingRoutes={trend:'趋势突破',reversal:'放量收复',lead:'背离与轮动'}
 const swingRank=n=>Number.isSafeInteger(n)&&n>0?n:null
@@ -159,18 +166,19 @@ function swingChart(m){
     <figcaption>中证全指 · 24 周 <span>┄ 20 周线</span></figcaption>
   </figure>`
 }
-function swingMarket(m){
-  const [state,note]=swingStates[m.state]||swingStates.missing
+function swingMarket(m,rules){
+  const [state,standard]=swingStates[m.state]||swingStates.missing
+  const note=rules?wdMarketPolicy(m.state,rules).label:standard
   const chart=swingChart(m)
   return `<section class="sw-market ${chart?'has-plot':''}" aria-label="市场环境">
     <div class="sw-brief">
       <div class="fields"><h2>${state}</h2><span class="tag ${m.state==='up'?'up':'hot'}">${note}</span></div>
-      <details><summary>为什么这样判断</summary><p>${esc(m.reason||'暂无完整指数数据。')} 十周线 ${money(m.ma10)}，二十周线 ${money(m.ma20)}，四周前二十周线 ${money(m.ma20_prev)}。成交额比比较最近四周与此前二十周的日均成交额。</p></details>
+      ${rules?'':`<details><summary>为什么这样判断</summary><p>${esc(m.reason||'暂无完整指数数据。')} 十周线 ${money(m.ma10)}，二十周线 ${money(m.ma20)}，四周前二十周线 ${money(m.ma20_prev)}。成交额比比较最近四周与此前二十周的日均成交额。</p></details>`}
     </div>
     <div class="sw-index">
       <span><small>中证全指</small><b>${money(m.close)}</b></span>
       <span><small>近 4 周涨跌</small><b class="${changeTone(m.return4)}">${pct(m.return4)}</b></span>
-      <span><small>成交额比</small><b>${swingRate(m.volume_ratio)}</b></span>
+      <span><small>成交额比</small><b>${Number.isFinite(m.volume_ratio)?m.volume_ratio.toFixed(2)+'×':'—'}</b></span>
     </div>
     ${chart}
   </section>`
@@ -186,9 +194,9 @@ function swingHistory(r,key){
 function swingReview(model,row){
   const state=model.market.state
   if(state==='transition'&&row.reversal_rank)return '只跟踪空仓模拟，单只目标 10%，不自动开仓。'
-  if(state!=='up')return '当前只观察，暂停新增。'
+  if(state!=='up')return '暂不开新仓，不加仓。'
   if(!row.trend_rank)return '未触发本周趋势条件，保留观察。'
-  if(!Number.isFinite(row.stock.r13)||!(row.adv20>0))return '涨幅或成交额不足以核对，暂停新增。'
+  if(!Number.isFinite(row.stock.r13)||!(row.adv20>0))return '涨幅或成交额资料不足，暂不开新仓。'
   if(row.stock.r13>.50)return '13 周涨幅已超过 50%，保留研究，跳过本次趋势开仓。'
   return '趋势条件符合，实际能否买入还看持仓名额、现金和回撤。'
 }

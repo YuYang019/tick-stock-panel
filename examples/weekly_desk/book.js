@@ -82,17 +82,17 @@ function wdBookPanel(el,ctx,tools,account){
     </div>${indexes.length>1?'<div class="wh-batches" data-lots="'+i+'" hidden>'+indexes.map(line).join('')+'</div>':''}`
   }
   board.innerHTML=`${dynamic?'<div class="pf-head" data-pf-tabs></div><div data-portfolio-risk hidden></div>':''}<div class="panel wh-list">
-    <div class="wh-stats">
+    <div class="wh-stats" ${!rows.length&&!partial?'hidden':''}>
       <div><small>${partial?'已计价':''}持仓市值（元）</small><strong>${amount(value)}</strong></div>
       <div><small>浮动盈亏（元）</small><strong class="${colour(gain)}">${signed(gain)}</strong> ${ret(summary.rate,2)}</div>
-      <div><small>若持仓一起跌 10%</small><strong>${amount(-value*.1)}</strong> 元</div>
+      <div><small>若持仓一起跌 10%</small><strong>${amount(value?-value*.1:0)}</strong> 元</div>
       <div><small>本周先看</small><b data-pf-first class="${held.some(i=>i.weak)?'amber':''}">${firstRisk()}</b></div>
       <small>${paper?'模拟盘估值 · 只读':'按 '+esc(day)+' 收盘价估算'}<br>${partial?'仅汇总可估值部分':rows.length+' 只股票'}</small>
     </div>
     <div class="wh-funds" data-funds hidden></div>
-    ${rows.length?'<div class="wh-row wh-head"><span>股票</span><span>近 26 周</span><span>股数 / 成本</span><span>'+(paper?'估值单价':'周收盘价')+'</span><span>浮动盈亏</span><span>本周看点</span><span>操作</span></div>'+rows.map(row).join(''):'<div class="empty">'+(paper?'模拟盘暂无持仓。':'点击「添加持仓」登记股票，保存后即可查看走势和风险。')+'</div>'}
+    ${rows.length?'<div class="wh-row wh-head"><span>股票</span><span>近 26 周</span><span>股数 / 成本</span><span>'+(paper?'估值单价':'周收盘价')+'</span><span>浮动盈亏</span><span>本周看点</span><span>操作</span></div>'+rows.map(row).join(''):'<div class="empty">'+(paper?'模拟盘暂无持仓。':'暂无已登记持仓。点击“添加持仓”即可查看盈亏和风险，未登记也能查看自动推荐。')+'</div>'}
     ${skipped.length?'<div class="wh-extra"><b>未计入周收估值 · 买入晚于周收日或数量缺失</b>'+skipped.map(line).join('')+'</div>':''}
-    <div class="wh-help"><span>${ic('help',14)} 点击股票名称切换下方图表。想看股票占总资产的比例，可点「算仓位」。</span><span>均线按前复权价格判断</span></div>
+    <div class="wh-help" ${!rows.length?'hidden':''}><span>${ic('help',14)} 点击股票名称切换下方图表。想看股票占总资产的比例，可点「算仓位」。</span><span>均线按前复权价格判断</span></div>
   </div>`
   const tabs=dynamic?wdPortfolioTabs(board,tools,summary,selectCurrent):null
   const stopMini=tools.attachCharts(board,rows.filter(r=>facts.has(r.symbol)).map(r=>({symbol:r.symbol})))
@@ -236,7 +236,7 @@ function wdBookPanel(el,ctx,tools,account){
     }
     if(!ready||!data.planReady||!Number.isFinite(b.drawdown)||!canValue){
       delete state.recap
-      if(b.lock)msg.textContent='账户已触及回撤限制，本次仍暂停新增。'
+      if(b.lock)msg.textContent='账户已触及回撤限制，本次仍暂停开仓和加仓。'
       else if(state.verified)msg.textContent=problem||(!state.peak?'只算了仓位。需要参考股数时，请补充账户最高金额。':'暂时无法计算参考股数，请检查行情和资金。')
       selectCurrent()
       refresh()

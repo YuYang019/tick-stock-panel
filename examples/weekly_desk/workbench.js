@@ -83,7 +83,7 @@ function wdWatchGrid(ui,s){
   <div class="row cap wrap"><div class="flex wrap"><h2>我的关注</h2>${tag(rows.length+' 只','blue')}<small>${s.day} 周收 · 仅星标参与试算</small></div>
   <div class="flex wrap">${select('followScope',{all:'全部关注',stars:'本页星标',long:'长期观察',old:'清仓跟踪'},ui.followScope)}
   ${select('followOrder',{source:'默认顺序',score:'综合研究分 ↓',rps:'相对强度 ↓',r13:'13 周涨幅 ↓',vol:'周量比 ↓'},order)}
-  ${ui.canFollow?btn('rounds','自动跟踪与归档','history','link')+btn('longList','管理长期观察','book','link'):''}</div></div>
+  ${ui.canFollow?btn('rounds','清仓跟踪与自动观察','history','link')+btn('longList','管理长期观察','book','link'):''}</div></div>
   <div class="wb-row wb-head">${['股票 / 行业','近 26 周','周收 / 周涨跌','综合分 / 强度','13 周 / 周量比','周线 / 日线','跟踪来源','下一观察位','操作'].map(n=>'<span>'+n+'</span>').join('')}</div>
   ${rows.slice(pg*20,pg*20+20).map(k=>{
     const q=s.stocks[k],ev=s.insights?.rows[k],d=wdTracking(ui.tape,s,k),w=wdWaveContext(ui,s,k)
@@ -147,13 +147,13 @@ function wdStrengthProof(s,k){
   return `<span data-strength>${weeklyUI.tag(status,'blue')} 近 13 周有 ${a.strong13??'—'} 周进入强度前 20% · 近半年 ${a.strong26??'—'} 周</span>
   ${group?`<span>跨行业同步走强 · ${flow.count} 只<br>${group}<br><small>此前 13 周扣除行业走势后的相关性。需查证共同需求。</small></span>`:''}`
 }
-function wdWaveDetail(ui,s,k){
+function wdWaveDetail(ui,s,k,compact=false){
   const {num,pct,tag,btn}=weeklyUI,q=s.stocks[k],r=s.waves?.rows[k]
   const {pub,age,old,strong,label,retry}=wdWaveContext(ui,s,k)
   const reason=wdConclusion(ui,s,k)
-  const blocked=ui.accountBlock||reason[1]
+  const blocked=[...new Set([reason[1],ui.accountBlock].filter(Boolean))].join(' · ')
   return lifeRisk(ui,s,k)+`<div class="wb-proof">
-   <span>${tag(esc(reason[0]),reason[2])} ${esc(blocked)}　<b>${wdNextLevel(s,k)}</b></span>
+   ${compact?'':`<span>${tag(esc(reason[0]),reason[2])} ${esc(blocked)}　<b>${wdNextLevel(s,k)}</b></span>`}
    ${wdStrengthProof(s,k)}
    ${old?`<span>旧仓　${esc(old.sale)} 清仓 → 第 ${old.age} / ${ui.rounds.mine} 周 → ${old.state}　${old.delayed?'提醒冷却中':retry?'旧仓再入试验通过，正式条件单独核对':'继续跟踪'}　${btn('rounds','管理跟踪','','link')}</span>`:''}
    ${pub?`<span>公共首波　${esc(pub.crest)} 峰值 ${num(pub.peak)} · 首波 ${pct(pub.gain)}　${esc(pub.sale)} 建档 · 第 ${age} / ${ui.rounds.market} 周　${r.cross?'重新突破':'等待修复'}</span>`:''}
@@ -175,8 +175,8 @@ function wdRoundPanel(node,ui,s,commit){
       ${!a.archived?`<button class="link" data-drop="${i}">移出本轮</button>`:a.removed?`<button class="link" data-restore="${i}">撤销移出</button>`:''}
       ${a.origin==='手动补记'?`<button class="link" data-remove="${i}">撤销补记</button>`:''}</div></div>`).join('')||'<div class="empty">暂无旧仓跟踪记录</div>'}
      <form class="wb-form mt" data-add><h3>补记已清仓股票</h3><input required placeholder="名称或代码" name="stock" aria-label="清仓股票"><input type="date" name="day" aria-label="清仓日" required max="${s.day}" value="${s.day}"><button class="btn">补记清仓</button></form>
-     <details class="mt"><summary>自动观察设置</summary><form class="wb-form" data-set>
-     ${Object.entries({mine:'个人期限（周）',market:'公共期限（周）',focus:'重点期（周）',cool:'提醒冷却（周）',take:'公共首报上限',strong:'强势研究起点（%）'}).map(([k,title])=>`<label>${title}<input name="${k}" type="number" required value="${options[k]}" min="${k==='cool'?0:1}" max="${k==='take'?10:k==='strong'?10000:104}"></label>`).join('')}
+     <details class="mt"><summary>自动观察设置 · 清仓后跟踪与市场观察</summary><form class="wb-form" data-set>
+     ${Object.entries({mine:'清仓跟踪（周）',market:'市场观察（周）',focus:'重点期（周）',cool:'提醒冷却（周）',take:'市场首报上限',strong:'强势研究起点（%）'}).map(([k,title])=>`<label>${title}<input name="${k}" type="number" required value="${options[k]}" min="${k==='cool'?0:1}" max="${k==='take'?10:k==='strong'?10000:104}"></label>`).join('')}
      <button class="btn primary">保存设置</button></form><small>公共首报取已核对的前十只，历史最多 104 周。调整研究起点不改变交易上限。</small></details>
      ${options.imported.length?'<button class="link mt" data-clear>清除本机导入的跟踪记录</button>':''}`
     const error=t=>node.querySelector('[role=status]').textContent=t
@@ -230,25 +230,6 @@ function wdLeaderChanges(ui,s,skip){
     return past&&lifeChanges(s,k).some(t=>t!=='新进前百')
   }).sort((a,b)=>(s.shortlist.rows.get(a)?.rank??Infinity)-(s.shortlist.rows.get(b)?.rank??Infinity)||
     (s.stocks[b].rps??-1)-(s.stocks[a].rps??-1)).slice(0,ui.rounds.take)
-}
-function wdChanged(ui,s){
-  const {btn,pct,num,tag,ret}=weeklyUI
-  const cfg=ui.rounds
-  if(!cfg)return ''
-  const personal=Array.from(ui.activeRounds?.values()||[]).filter(a=>!a.delayed&&(a.alert||[1,4].includes(a.age)))
-  const extra=wdPublicPicks(ui,s)
-  const held=new Set(ui.heldKeys||[])
-  const changes=wdFollowKeys(ui,s).filter(k=>lifeChanges(s,k).length)
-  const leaders=wdLeaderChanges(ui,s,new Set([...held,...changes,...extra,...(s.shortlist?.selected||[])]))
-  const items=[...new Set([...personal.map(a=>a.symbol),...changes,...extra.slice(0,1),...leaders,...extra])].filter(k=>s.stocks[k]&&!held.has(k))
-  const message=s.waveError?'跟踪数据暂不可用，请重新扫描':!s.waves?'正在核对历史行情…':!s.waves.available?'缺少限价或停牌数据，暂停公共首报':'本周暂无新的跟踪变化'
-  return `<section class="panel pad wb-changed"><div class="row wrap"><h2>跟踪变化与再突破</h2>${ui.canFollow?btn('rounds','管理跟踪','history','link'):tag('历史周')}</div>
-  ${items.slice(0,3).map(k=>{
-    const r=s.stocks[k],w=wdWaveContext(ui,s,k)
-    return `<button class="wb-ping" data-a="stk:${k}"><span><b>${esc(r.name)}</b><small>${w.old?'旧仓 · 第 '+w.old.age+' 周':changes.includes(k)?'我的关注':leaders.includes(k)?'强势跟踪':'市场首波 · 第 '+w.age+' 周'}</small></span><span>${tag(esc(lifeChanges(s,k)[0]||w.old?.state||'重新突破'),'blue')}<small>${wdNextLevel(s,k)}</small></span><span>${num(r.close)}<small>${ret(weeklyUI.ratio(r.close,r.prev_close))}</small></span></button>`
-  }).join('')||'<p class="sm mt">'+message+'</p>'}
-  ${ui.canFollow&&ui.library?'<div data-dr-notices>'+drNotices(ui.library,s)+'</div>':''}
-  <div class="row wrap mt"><small>关注变化 ${changes.length} 只 · 市场首报 ${extra.length} 只 · 强势精选 ${leaders.length} 只</small><div class="flex wrap">${btn('lifeChanges','本周变化','','link')}${btn('short:picks','重点机会','next','link')}</div></div></section>`
 }
 function wdPublicPicks(ui,s){
   if(!s.waves?.available)return []
@@ -307,7 +288,7 @@ function wdReviewSummary(node,ctx,s,cut){
   node.innerHTML='<div class="panel pad">正在读取已平仓的模拟对照…</div>'
   const params='validation?kind=historical&slots=2'+(cut?'&as_of='+cut:'')
   const {btn,tag,pct,num,ret}=weeklyUI
-  const empty=()=>{node.innerHTML=`<section class="panel pad"><h2>先复核实际交易</h2><p class="sm mt">可导入个人成交流水查看首仓、追加和减仓贡献。本周暂无已完成的模拟对照。</p><div class="flex wrap mt">${btn('wpLedger:1','计算交易归因','wallet')+btn('wpLedger:0','查看往期名单','history')}</div></section>`}
+  const empty=()=>{node.innerHTML=`<section class="panel pad"><h2>先复核实际交易</h2><p class="sm mt">可导入个人成交流水查看首仓、加仓和减仓贡献。本周暂无已完成的模拟对照。</p><div class="flex wrap mt">${btn('wpLedger:1','计算交易归因','wallet')+btn('wpLedger:0','查看往期名单','history')}</div></section>`}
   ctx.api.extensionRequest('research.weekly-desk',params,{quiet:true,timeoutMs:120000}).then(report=>{
     if(!active||!node.isConnected)return
     const all=report.comparison
@@ -343,13 +324,14 @@ function wdQuickOptions(ui,s){
   const pick=(field,title,options)=>`<select class="select" data-wb="${field}" aria-label="${title}">${Object.entries(options).map(([id,n])=>`<option value="${id}" ${ui[field]===id?'selected':''}>${n}</option>`).join('')}</select>`
   const options={'':'全部结构',shift:'股性转强 · 跟踪三周',changes:'只看本周变化',pastLeaders:'曾进前百或趋势榜',hundred:'原榜前百',leaders:'强度领先',strong:'超级强势',reset:'整理再突破',second:'二波候选',pub:'首波跟踪',old:'曾持有'}
   return `<div class="row wrap wb-filter"><div class="flex wrap">${pick('waveFilter','机会条件',options)}
-  ${pick('sortBy','排序方式',{'':'默认顺序',score:'综合研究分 ↓',rps:'相对强度 ↓',r13:'13 周涨幅 ↓',vol:'周量比 ↓'})}
-  ${ui.shortView==='picks'?lifeRotation(ui,s):''}<small>当前范围 <b data-wb-total>${wdShortRows(ui,s).length}</b> 只</small></div>
-  <small>${s.waveError?'结构跟踪不可用，请重新扫描':!s.waves?'正在核对再突破与整理数据…':ui.waveFilter==='shift'?'含本周转强及此后三周。默认先看守住平台且距十周线不足三成的股票，组内按原榜排序。':ui.shortView==='picks'?'先看旧仓异动，再看原十只、市场首报和整理再突破。重复信号不加分。':'同一股票只显示一次，研究排序不改变交易资格。'}</small></div>`
+  ${rdSort(ui)}${rdCapButton(ui)}
+  ${ui.shortView==='picks'?lifeRotation(ui,s):''}</div>
+  <small>${s.waveError?'结构跟踪不可用，请重新扫描':!s.waves?'正在核对再突破与整理数据…':ui.waveFilter==='shift'?'含本周转强及此后三周。默认先看守住平台且距十周线不足三成的股票，组内按原榜排序。':ui.waveFilter==='changes'?'只看本周发生变化的股票。':''}</small></div>`
 }
 
+const wdLabVariants=[['base','原双路线'],['sold','旧仓 52 周'],['reset','整理再突破'],['both','两项合并']]
 function wdLabHeader(report,state,sub){
-  const variants=[['base','原双路线'],['sold','旧仓 52 周'],['reset','整理再突破'],['both','两项合并']]
+  const variants=wdLabVariants
   const scenarios=[...report.accounts,...report.experiments].filter(a=>a.group===state.group)
   const stress=[['fees','双倍费用'],['thin','买入容量 0.1%'],['equal','总目标 40%']]
   const tests=scenarios.map(a=>'<tr><td class="left">'+variants.find(v=>v[0]===a.variant)[1]+'</td>'+stress.map(([key])=>{
@@ -361,7 +343,7 @@ function wdLabHeader(report,state,sub){
     return s?`<tr><td class="left">${label}</td><td>${weeklyUI.pct(s.cagr,2)}</td><td>${weeklyUI.pct(s.dd,2)}</td><td>${s.closed}</td><td>${weeklyUI.num(s.fees,0)}</td><td>${s.entries??'—'}</td><td>${weeklyUI.num(s.direct_pnl,0)}</td></tr>`:''
   })
   return `<section class="panel pad mb"><div class="row wrap"><h2>二波与强势整理 · ${state.slots} 只持仓</h2>${sub('variant',variants,state.variant||'base')}</div>
-  <p class="sm mt">当前按「${wdValidationGroups[state.group]}」退出。切换入口后，下面的净值、回撤与账户流水同步变化。固定入场对照独立于入口。</p>
+  <p class="sm mt">当前按「${wdValidationGroups[state.group]}」退出。切换入场方式后，净值、回撤与模拟流水同步变化。固定入场对照独立于入口。</p>
   ${weeklyUI.table(['入场试验','年化','最大回撤','平仓','费用（元）','再入或整理成交','直接盈亏（元）'],rows.join(''))}
   <details class="mt"><summary>压力测试 · 年化 / 最大回撤</summary>
   ${weeklyUI.table(['入场试验',...stress.map(t=>t[1])],tests)}
@@ -378,25 +360,10 @@ function wdWeekPicks(ui,s){
 }
 
 function wdHomeTable(ui,s){
-  const {btn,tag,pct,ratio,ret,num,ic}=weeklyUI
+  const {btn}=weeklyUI
   const board=s.shortlist
   if(!board)return '<section data-short-home>'+wdWeekTools(ui,s,'')+'<div class="pad sm" role="status">'+wdShortPending(s)+'</div>'+(s.shortError?'':wdLoadingRows())+'</section>'
   const original=wdWeekPicks(ui,s),rows=rdRows(ui,s,original)
-  const moves=typeof wmFresh==='function'&&wmFresh(ui,s)?wmBoard(ui,s).byKey:null
-  const row=r=>{
-    const k=r.symbol,q=s.stocks[k],x=s.insights.rows[k],d=wdTracking(ui.tape,s,k)
-    const move=moves?.get(k),facts=rdFacts(ui,s,k)
-    const via=['trend','quality','near','cycle','leaders','alert'].find(key=>r.ranks[key])
-    const why=r.reason==='alert'?wdPickTag('alert','启动预警'):via?wdPickTag(via,wdLabels[via]):tag(esc(r.stage),'blue')
-    return `<div class="recap-row" data-source="priority" tabindex="0" role="button" data-a="stk:${k}">
-     <span><span class="flex">${rdToggle(ui,k,q)}<b>${esc(q.name||k)}</b></span><small>${esc(q.l3_name||k)}</small></span>
-     <span><span data-bars="26" class="plot mini" data-mode="mini" data-plot="${k}"></span></span>
-     <span class="end wm-quote">${wdObservationQuote(ui,s,k)}</span>
-     <span class="pick-cell">${why}${move?tag(move.kind==='日线'?esc(move.reason):'周中'+move.kind,'blue'):''}<small>原榜 #${r.rank} · ${r.previous?"上周 #"+r.previous:board.previous_day?"上周榜外":"上周待补"}</small>${wdPosition(x)}</span>
-     <span data-strength-label="${k}">${facts[0]}<small>${esc(wdStrengthStage(s,k))} · 量比 ${num(q.vol)}</small></span>
-     <span>${facts[1]}<small>${wdNextLevel(s,k)}</small><small>${d?esc(d.day.slice(5)+' '+(d.stale?'待更新':d.state)):esc(wdConclusion(ui,s,k)[0])}</small></span>
-     <div class="wp-miniactions">${btn('watch:'+k,'','star',ui.watches.has(k)?'star on':'star','星标'+esc(q.name))}${ui.original?'':btn('omit:'+k,'−','','link','少看'+esc(q.name))}</div></div>`
-  }
   const rotated=!ui.original&&ui.fresh&&board.rotation_ready
   const count=rotated?board.rotation.changes.length:0
   const status=ui.original?'原始名单':rotated?(count?'已替换 '+count+' 只':'本周无替换'):'已应用偏好'
@@ -405,8 +372,9 @@ function wdHomeTable(ui,s){
     <small title="前五与启动补位">${detail} · ${original.length} 只</small>
     ${ui.original?'':lifeRotation(ui,s,true)}
     ${btn('original',ui.original?'应用研究偏好':'对照原始名单','','link')}</div>`
-  return `<section data-short-home>${wdWeekTools(ui,s,controls)}
-   ${rdTools(ui,s,original,rows)}
-   <div class="recap-row recap-label"><span>股票 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>依据 / 原榜</span><span>趋势与量价</span><span>下一观察位</span></div>
-   ${rows.map(row).join('')||'<div class="empty">没有符合条件的标的</div>'}</section>`
+  return `<section data-short-home><div class="fc-options" ${ui.fcOptions?'':'hidden'}>${wdWeekTools(ui,s,controls)}
+    <div class="fc-filter-tools flex wrap">${rdCapButton(ui)}${btn('prefs','研究偏好','filter','link')}${btn('boards','全部榜单','','link')}
+    ${btn('fcPanel:industries',ui.fcPanel==='industries'?'收起行业':'行业入围家数','','link')}
+    ${btn('rdReview','看入选后表现','history','link')}</div></div>
+   ${fcWeek(ui,s,rows,original)}</section>`
 }

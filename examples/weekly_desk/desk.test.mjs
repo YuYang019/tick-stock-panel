@@ -263,7 +263,7 @@ test('a late industry report preserves active search and can be retried independ
   q.focus();q.value='惠泰';q.dispatchEvent(new f.window.Event('input',{bubbles:true}))
   deliver();await tick()
   assert.equal(find('#query').value,'惠泰')
-  assert.match(find('#message').textContent,/背离数据不可用/)
+  assert.match(find('#message').textContent,/行业变化和背离榜暂未核对，已有周线数据仍可查看/)
   click('[data-a="retry"]')
   await tick()
   assert.equal(find('#message').textContent,'')

@@ -5,11 +5,12 @@ function vwSummary(ui,s,k,item){
   const d=ui.canFollow?wdTracking(ui.tape,s,k):null
   const [action,why,color]=wdConclusion(ui,s,k)
   const signal=item?.level?((item.steady?'连续两日守住 ':'今日站上 ')+num(item.level)+' 元'):item?.reason||wdNextLevel(s,k)
-  const warning=item?.change>.15?'周中涨幅较大，留意回踩。':x.counter?.[0]
+  const warning=item?.change>.15?'周中涨幅较大，留意回踩。':rdLimit(ui,r)&&!why?.includes('13 周涨幅')?'13 周涨幅超过 '+weeklyUI.pct(ui.rules.maxGain,0,false)+' 上限':x.counter?.[0]
+  const checks=[...new Set([why,ui.accountBlock,warning].filter(Boolean))]
   return `<section class="vw-summary">
     <div class="row wrap">${tag(esc(item?.reason||x.weekly.stage),'blue')}${tag(esc(action),color)}</div>
-    <h3>${esc(signal)}</h3>${wdPosition(x,true)}
-    <p>${esc(ui.accountBlock||why)}${warning?' · '+esc(warning):''}</p>
+    <h3>${item?'周五复核':'下周关注'}　${esc(signal)}</h3>${wdPosition(x,true)}
+    <p>${checks.map(esc).join(' · ')}</p>
     ${d?`<small>${esc(d.day)} ${d.stale?'上次日收':esc(d.state)}　周中 ${ret(d.close/r.close-1,2)}</small>`:''}
   </section>`
 }
@@ -56,11 +57,15 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
   if(alert)basics.push([s.settings.alert_weeks+' 周涨幅',ret(r.alert_return)],[s.settings.alert_weeks+' 周 RPS',num(r.alert_rps,1)])
   const context='<div class="vw-basics">'+basics.map(([n,v])=>'<span>'+n+'　<b>'+v+'</b></span>').join('')+'</div>'
   const panes=[
-    ['诊断','<div class="pt-detail" data-pt-detail></div><div data-journey-facts></div>'+(typeof wmProof==='function'?wmProof(ui,s,k):'')+vwSignal(item)+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div><div data-rank-for="${k}">${wdRankStory(s,k)}</div>`+wdDiagnosis(ui,s,k)+'<div data-dx-note></div>'+wdWaveDetail(ui,s,k)+
+    ['诊断',vwSignal(item)+wdDiagnosis(ui,s,k)+
+      `<div data-rank-for="${k}">${wdRankStory(s,k)}</div><div data-dx-note></div>`+
+      '<div class="pt-detail" data-pt-detail></div><div data-journey-facts></div>'+
+      (typeof wmProof==='function'?wmProof(ui,s,k):'')+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div>`+
+      wdWaveDetail(ui,s,k,true)+
       '<details class="vw-more"><summary>本周证据 · 名单与风险</summary>'+notes+evidence+'</details>'],
     ['趋势质量','<div data-vw-rs></div>'+context+wdQualityDetail(s.quality?.rows[k],r,x.scores.general.total)+
       '<details class="vw-more"><summary>评分、月线与量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>'],
-    ['节点',(typeof wmProof==='function'?wmProof(ui,s,k):'')+'<section data-life class="life-box"></section>'+btn('past:'+k,'查往期趋势','history','link pad')+
+    ['历史节点',(typeof wmProof==='function'?wmProof(ui,s,k):'')+'<section data-life class="life-box"></section>'+btn('past:'+k,'看历周突破记录','history','link pad')+
       '<div class="pad">'+(ui.watches.has(k)?link('v:2','查看买卖与仓位建议'):'加入星标后，在我的投资查看仓位建议。')+'</div>'],
     ['投资逻辑',drCard(ui,s,k,true)+concepts]
   ]
@@ -83,7 +88,7 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
      <div class="row wrap vw-tools"><div class="flex">
        ${[26,52].map(n=>btn('period:'+n,n+' 根','',ui.period===n?'on':'')).join('')}
        ${recent?btn('track',d?'回看周收 '+s.day.slice(5):(recent.stale?'上次日收 ':'最新日 ')+recent.day.slice(5),'','link'):''}</div>
-       <div class="flex">${btn('wpReplay:'+k,'逐日回放','history','link')}${btn('lifeAt:'+s.day,'逐周复核','history','link')}</div></div>
+       <div class="flex">${btn('wpReplay:'+k,'逐日回放','history','link')}${btn('lifeAt:'+s.day,'逐周看趋势','history','link')}</div></div>
      <div class="chartwrap"><slot name="native-chart"></slot></div>
      <div class="jr-track" data-journey></div>
      <div class="vw-stats">${stats.map(([n,v])=>`<div><small>${n}</small><b>${v}</b></div>`).join('')}</div>
@@ -94,17 +99,19 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
       <div class="vw-actions">
         <div class="row">${ui.canFollow?'<button class="link" data-follow data-a="follow:'+k+'">加入长期观察</button>':''}
         ${btn('contrast','对比持仓','list','link')+btn('archive:'+k,'研究档案','book','link')}</div>
-        <div class="flex">${btn('watch:'+k,ui.watches.has(k)?'取消星标':'加入星标','star','btn')+btn('export','发起深研','agent','btn primary')}</div>
+        <div class="flex">${btn('watch:'+k,ui.watches.has(k)?'取消星标':'加入星标','star','btn')+btn('export','整理研究问题','agent','btn primary')}</div>
       </div>
       ${panes.map(([title,markup],i)=>`<section class="vw-pane" aria-label="${title}" data-vw-pane="${i}" ${i===active?'':'hidden'}>${markup}</section>`).join('')}
     </aside>
    </div>
   </section>`
 }
-function vwFit(box,root){
+function vwFit(box,root,host){
   const shell=root.querySelector('.vw-shell')
   if(!shell)return ()=>{}
   const win=box.ownerDocument.defaultView
+  const chart=shell.querySelector('.vw-center>.chartwrap')
+  const release=chart&&host&&typeof fcFitChart==='function'?fcFitChart(chart,host):null
   function fit(){
     // The extension host may size itself to its content. Measuring its height
     // here would make every resize shrink the three columns to their minimum.
@@ -117,5 +124,5 @@ function vwFit(box,root){
   win.addEventListener('resize',fit)
   observer?.observe(root.querySelector('header'))
   observer?.observe(root.querySelector('.vw-top'))
-  return ()=>{observer?.disconnect();win.removeEventListener('resize',fit)}
+  return ()=>{release?.();observer?.disconnect();win.removeEventListener('resize',fit)}
 }

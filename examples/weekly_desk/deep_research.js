@@ -572,10 +572,9 @@ function drReview(store,s,fills){
     const {r,v,old}=drLookup(store,k,s.day)
     return {k,r,v,old,reasons:drTriggers(store,r,s,k)}
   }).sort((a,b)=>Number(!!b.reasons.length)-Number(!!a.reasons.length)||b.r.task.day.localeCompare(a.r.task.day))
-  const trades=`<section class="panel pad gap"><div class="row wrap"><h2>实际交易中，哪一步影响了盈亏？</h2>${!rows.length?btn('archive','研究档案','book','link'):''}</div>
-    <p class="sm mt">用个人成交看首仓、追加和减仓贡献。按当时行情复核哪些机会满足了筛选条件。</p>
-    ${drTradeReview(store,fills,s.day)}
-    <div class="flex wrap mt">${btn('wpLedger:1','复核我的成交','wallet','btn primary')+btn('lifeLookup','查筛选依据','search')+btn('wpLedger:0','回看往期名单','history')}</div></section>`
+  const tradeReview=drTradeReview(store,fills,s.day)
+  const trades=tradeReview?'<section class="panel pad gap">'+tradeReview+'</section>':
+    rows.length?'':'<div class="row wrap gap"><small>判断和外部研究记录可以单独复核。</small>'+btn('archive','研究档案','book','link')+'</div>'
   if(!rows.length)return trades
   return `<section class="panel pad"><div class="row wrap"><h2>我的判断有变化吗？</h2>${btn('archive','全部研究档案','book','link')}</div>
     ${rows.slice(0,10).map(({k,r,v,old,reasons})=>`<div class="dr-notice"><b>${esc(s.stocks[k]?.name||k)}<small>　${r.task.day}</small></b>
@@ -611,5 +610,5 @@ function drTradeReview(store,fills,day){
     const v=record.result.findings.find(x=>x.symbol===t.symbol)
     rows.push(`<div class="dr-notice"><b>${esc(t.symbol)}　${esc(t.day)} ${esc(t.side)}</b><span>${record.task.day} · ${esc(v.priority)}　${esc(v.thesis)}<br>失效条件　${esc(v.invalidate)}</span>${weeklyUI.btn('archive:'+t.symbol,'看记录','next','link')}</div>`)
   }
-  return rows.length?'<h3 class="gap">本次同步成交前已有的判断</h3>'+rows.reverse().slice(0,10).join('')+'<small>仅对照时间和当时依据，盈亏看交易归因。</small>':''
+  return rows.length?'<h3 class="gap">本次同步成交前已有的判断</h3>'+rows.reverse().slice(0,10).join('')+'<small>仅对照时间和当时依据，盈亏看“我的成交”。</small>':''
 }

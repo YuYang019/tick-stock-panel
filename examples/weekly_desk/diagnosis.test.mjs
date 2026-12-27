@@ -75,7 +75,7 @@ test('single-stock diagnosis separates market permission, trend filters and actu
     plan_trend:true,h4:11,m30:8,close:12,danger:false,twice:false}
   const model={day:'2025-06-27',stocks:{[a]:stock},market:{state:'dry'},planReady:true}
   const report=()=>wdDiagnosis(ui,model,a)
-  assert.match(report(),/暂停新增/)
+  assert.match(report(),/暂不开新仓/)
   assert.doesNotMatch(report(),/符合趋势初筛|<stock>|undefined|NaN/)
   model.market.state='up'
   assert.match(report(),/符合趋势初筛/)

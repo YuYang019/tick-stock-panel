@@ -87,9 +87,13 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     }
     const a=rows.find(x=>x.group===group),pair=current.paired
     const pending=head.gaps?.length||0
-    node.innerHTML=header+info+(typeof lifeCompare==='function'?lifeCompare(current):'')+(current.experiments?.length?wdLabHeader(current,state,sub):'')+`<section class="panel pad wv-main">
+    const lab=current.experiments?.length&&typeof wdLabHeader==='function'
+    const variant=lab?wdLabVariants.find(([id])=>id===(state.variant||'base'))?.[1]:''
+    const labOpen=node.querySelector('[data-v-lab]')?.open||!!variant&&state.variant!=='base'&&!!state.variant
+    const tradesOpen=node.querySelector('[data-v-trades]')?.open
+    node.innerHTML=header+info+`<section class="panel pad wv-main">
      <div class="row wrap"><div class="flex wrap"><h2>三组策略对照</h2>${tag(forward?(pending?'含补算':current.weeks>=52?'已达复核周数':'积累中'):'历史回测','blue')}
-     <span class="sm">初始 100 万元 · 首仓 20% · 已完成 ${current.weeks} 周</span></div>
+     <span class="sm">${variant?variant+' · ':''}初始 100 万元 · 首仓 20% · 已完成 ${current.weeks} 周</span></div>
      <div class="flex wrap">${sub('slots',[[2,'两只持仓'],[3,'三只持仓']],slots)}${sub('metric',[['net','净值'],['dd','回撤']],metric)}</div></div>
      ${pending?'<p class="hint amber mt">缺席 '+pending+' 个交易日，含事后补算，仅作连续性核对，不能作为完整前瞻成绩。</p>':''}
      <div class="wv-grid"><div><div class="flex wrap">${groups.map(g=>pick('group',g,icon(g)+labels[g],group===g)).join('')}<small>单位 · ${metric==='dd'?'%':'万元'}</small></div>
@@ -99,6 +103,8 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
        <span>${money(r.nav/10000)} 万</span><span>${rate(r.cagr)}</span><span class="amber">${rate(r.dd)}</span><span>${rate(r.average_exposure)}</span><span>${r.closed}</span><span>${r.halves}</span></button>`).join('')}
      <div class="wv-note">${forward||until<'2026-12-11'?'满 52 个新观察周再复核。新规则不会自动写回个人交易设置。':'<b>历史反证 · 2018 至 2026-12-11 审计</b>　相邻五名内重排 100 次，日周联动年化中位数 '+(slots===2?'0.91%，60':'0.13%，50')+' 组盈利。此处曲线按本地数据重建，不能作为未来预期。'}</div>
     </section>
+    ${typeof lifeCompare==='function'?lifeCompare(current):''}
+    ${lab?`<details class="panel pad gap wv-advanced" data-v-lab ${labOpen?'open':''}><summary>入场试验与压力测试 · ${variant}</summary>${wdLabHeader(current,state,sub)}</details>`:''}
     <div class="wv-pair gap"><section class="panel pad">
      <div class="row wrap"><h2>同一批买入 · 比较少亏与少赚</h2>${tag(num(pair.mature,0)+' 笔已到期')}</div>
      ${table(['退出方案','亏超 20%','盈利 ≥ 50%','净收益中位'],pair.groups.map(r=>`<tr><td class="left">${labels[r.group]}</td><td>${r.n?r.loss20:'—'}</td><td>${r.n?r.win50:'—'}</td><td>${rate(r.median)}</td></tr>`).join(''))}
@@ -107,20 +113,27 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     </section>
     <section class="panel pad"><div class="row wrap"><h2>${labels[group]} · 最近模拟减仓</h2>${tag(a.opened+' 只持仓')}</div>
       ${a.recent.map(r=>`<div class="wv-event"><b>${esc(r.name||r.symbol)}</b><span>${esc(r.signal)} 确认 → ${esc(r.day)}</span><span>${reason(r.trigger)}</span><span>${num(r.qty,0)} 股</span></div>`).join('')||'<p class="sm gap">本组暂无提前减仓成交。</p>'}
-      <p class="sm mt">现金 ${money(a.cash)} 元 · 累计费用 ${money(a.fees)} 元 · 待执行 ${a.pending_count} 笔${a.locked?' · 风险锁定':a.paused?' · 暂停新增':''}</p>
+      <p class="sm mt">现金 ${money(a.cash)} 元 · 累计费用 ${money(a.fees)} 元 · 待执行 ${a.pending_count} 笔${a.locked?' · 风险锁定':a.paused?' · 暂停开仓':''}</p>
     </section></div>
-    <section class="panel pad gap"><div class="row wrap"><h2>核对持有期与模拟流水</h2>
+    <details class="panel pad gap wv-advanced" data-v-trades ${tradesOpen?'open':''}><summary>持有期与模拟流水 · ${labels[group]}</summary><div class="row wrap">
       ${sub('book',[['events','信号与成交'],['renewed','回补复核'],['trades','持有期'],['pending','待执行'],['paired','同笔对照']],state.book||'events')}</div>
-      <div data-v-lines class="gap"></div></section>
+      <div data-v-lines class="gap"></div></details>
     ${!forward&&until>='2026-12-11'?`<details class="panel pad gap"><summary>单笔反例 · 提前减仓后，重新走强能否补回？</summary>
     <p class="mt">历史审计 · 长川科技 2026-04-10 信号，04-13 买入，08-03 退出。两只持仓基线回报约 +85.96%，周线保护 +69.71%，日周联动 +58.20%。各账户实际投入不同。</p>
     <p class="mt">日周联动在 04-30 减半，05-15 再突破时 13 周已涨 66.23%。周线方案 06-01 减半，06-18 再突破时涨 113.74%。都超过验证设定的 50% 上限。选“回补复核”查看本地模拟记录，三组均不主动回补。</p></details>`:''}
     <details class="panel pad gap"><summary>规则、数据版本和研究边界</summary>
-    <p class="mt">趋势首仓 20%，周期试仓 10%，总仓目标 80%，13 周涨幅上限 50%。按持续强度和市值排队，回撤 30% 暂停新增、40% 锁定。自然增重，不追加。未成交卖款与名额不能提前使用。</p>
+    <p class="mt">趋势首仓 20%，周期试仓 10%，总仓目标 80%，13 周涨幅上限 50%。按持续强度和市值排队，回撤 30% 暂停开仓、40% 锁定。自然增重，不追加。未成交卖款与名额不能提前使用。</p>
     <p class="mt">断头铡刀要求放量阴线实体至少 3%，从 5 / 10 / 20 日线上方收至三线下方。顶分型要求中心日放量创 20 日新高，右侧收盘确认。周线触高对照前 26 周，紧接周收低。放量为此前五日或十周日均量的 1.5 倍。每个趋势持有期最多减半一次。</p>
     <p class="mt">使用归档行情和复权等价份额，开盘撮合未模拟盘口排队和卖出冲击。历史输入可能修订。相同标的跨组仓位可不同，单笔回报不能直接相加。</p>
     <small>${esc(current.version)} · ${esc(current.engine)} · 行情 ${esc(head.signature.slice(0,16))} · 记录 ${esc(head.revision.slice(0,16))} · 发布 ${esc(head.created)}</small></details>`
-    lines()
+    const trades=node.querySelector('[data-v-trades]')
+    if(tradesOpen)lines()
+    else trades.ontoggle=()=>{
+      if(trades.open){
+        trades.ontoggle=null
+        lines()
+      }
+    }
   }
   const signed=n=>n===0?'不变，差 0':(n>0?'多 ':'少 ')+Math.abs(n)
   async function lines(){
@@ -204,6 +217,9 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
   return ()=>{closed=true;clearTimeout(timer);node.onclick=null}
 }
 const wdValidationCss=`
+.wv-advanced>summary{color:var(--blue);cursor:pointer;font-weight:550}
+.wv-advanced[open]>summary{margin-bottom:14px}
+.wv-advanced>.panel{border:0;padding:0}
 .wv-main .btn.on,.wv-seg .btn.on,.wv-row.on{background:var(--tint);color:var(--blue)}
 .wv-seg{display:inline-flex;padding:3px;gap:3px;border-radius:7px;border:1px solid var(--bd);background:var(--canvas);flex-wrap:wrap}
 .wv-seg .btn{border:0;padding:5px 10px;background:transparent}

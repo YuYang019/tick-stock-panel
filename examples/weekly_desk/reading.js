@@ -1,5 +1,25 @@
 // One set of lenses over a fixed membership. No write to score parts or trade rules.
-const rdModes={base:'默认顺序',position:'位置复核',path:'路径质量',strength:'原始强度',one:'本周爆发',four:'四周爆发'}
+const rdModes={position:'靠近十周线',path:'路径质量',strength:'13 周强度',one:'本周涨幅',four:'四周涨幅'}
+function rdChooseOrder(ui,key){
+  const mode=key==='rps'?'strength':key
+  ui.rdMode=Object.hasOwn(rdModes,mode)?mode:'base'
+  ui.sortBy=['score','r13','vol'].includes(key)?key:''
+  ui.shortScore=''
+  ui.shortPage=0
+}
+function rdOrder(ui){
+  return ui.rdMode==='strength'?'rps':ui.rdMode&&ui.rdMode!=='base'?ui.rdMode:ui.sortBy||''
+}
+function rdSort(ui){
+  const current=rdOrder(ui)
+  const options={'':ui.view===0||ui.shortView==='picks'?'推荐顺序':'默认顺序',score:'综合分 ↓',one:'本周涨幅 ↓',four:'四周涨幅 ↓',r13:'13 周涨幅 ↓',rps:'13 周强度 ↓',path:'路径质量 ↓',position:'靠近十周线',vol:'周量比 ↓'}
+  return `<select class="select rd-sort" data-wb="sortBy" aria-label="排序方式">${Object.entries(options).map(([key,label])=>`<option value="${key}" ${current===key?'selected':''}>${label}</option>`).join('')}</select>`
+}
+function rdCapButton(ui){
+  const limit=ui.rules?.maxGain
+  if(!Number.isFinite(limit))return '<small>涨幅上限待补</small>'
+  return `<button class="ch${ui.rdCap?' on':''}" data-a="rdCap" aria-pressed="${!!ui.rdCap}" title="只筛选当前名单，不修改交易规则">${ui.rdCap?'✓ ':''}13 周涨幅 ≤ ${weeklyUI.pct(limit,0,false)}</button>`
+}
 function rdEfficiency(x){
   if(x?.flat)return '没有波动'
   if(!Number.isFinite(x?.er))return '资料不足'
@@ -35,7 +55,11 @@ function rdGap(r){
 function rdRows(ui,s,list){
   const mode=ui.rdMode||'base'
   const visible=ui.rdCap&&Number.isFinite(ui.rules?.maxGain)?list.filter(a=>rdLimit(ui,s.stocks[a.symbol])===false):list
-  if(mode==='base')return visible
+  if(mode==='base'){
+    if(!ui.sortBy)return visible
+    const value=r=>(ui.sortBy==='score'?(s.insights?.rows?.[r.symbol]?.scores?.general??r.score)?.total:s.stocks[r.symbol][ui.sortBy])??-Infinity
+    return visible.slice().sort((a,b)=>value(b)-value(a))
+  }
   const key=a=>{
     const k=a.symbol,r=s.stocks[k],q=s.quality?.rows[k]
     if(mode==='position'){
@@ -50,26 +74,24 @@ function rdRows(ui,s,list){
 }
 function rdToggle(ui,k,r){
   const on=ui.rdCodes?.includes(k)
-  return `<button class="rd-toggle" data-a="rdPick:${k}" aria-pressed="${!!on}" aria-label="对比${esc(r.name||k)}" title="${on?'移出对比':'加入同周对比'}">${on?'✓':'＋'}</button>`
+  return `<button class="rd-toggle" data-a="rdPick:${k}" aria-pressed="${!!on}" aria-label="对比${esc(r.name||k)}" title="${on?'移出对比':'加入同周对比'}">${on?'✓':'□'}</button>`
 }
 function rdTools(ui,s,before,rows){
-  const {btn,pct}=weeklyUI,mode=ui.rdMode||'base',p=ui.rdCodes||[]
-  const valid=rows.filter(a=>s.quality?.rows[a.symbol]?.reading?.rank).length
-  const over=before.filter(a=>rdLimit(ui,s.stocks[a.symbol])===true).length
-  const notes={
-    base:'原榜名次保留',position:'先按涨幅分组，再看谁离十周线近',path:`上行可比 ${valid} 只，其余列在后面`,
-    strength:'按全市场 13 周强度排名',one:'按本周涨幅分位排序',four:'按近四周涨幅分位排序'
-  }
-  const cap=Number.isFinite(ui.rules?.maxGain)
-  return `<section class="rd-tools" data-reading>
-    <div class="row wrap"><div class="flex wrap">${Object.entries(rdModes).map(([k,v])=>btn('rdMode:'+k,v,'','ch'+(k===mode?' on':''))).join('')}</div>
-    <div class="flex wrap">${cap?btn('rdCap',(ui.rdCap?'✓ ':'')+'仅看 13 周 ≤ '+pct(ui.rules.maxGain,1,false),'','ch'+(ui.rdCap?' on':'')):'<small>涨幅上限待补</small>'}
-    ${btn('rdReset','恢复原序','','link')}</div></div>
-    <div class="row wrap"><div class="flex wrap"><small>${ui.view===0&&mode==='base'?'':notes[mode]+' · '}${rows.length} 只${ui.rdCap?' · 已隐藏 '+(before.length-rows.length)+' 只':cap?' · 超线 '+over+' 只':''}</small>
-    ${p.map(k=>btn('rdPick:'+k,esc(s.stocks[k]?.name||k)+' ×','','link')).join('')}${p.length?btn('rdClear','清空','','link'):''}</div>
-    <div class="flex wrap">${btn('rdStudy','评分实证','','link')}${rows.length?btn('rdReview','复核名单','history','link'):''}
-    ${btn('rdCompare',p.length>1?'对比 '+p.length+' 家公司':'选 2–3 家对比','','btn'+(p.length>1?' primary':''))}</div></div>
-    </section>`
+  const {btn}=weeklyUI,p=ui.rdCodes||[],order=rdOrder(ui),home=ui.view===0
+  const notes={position:'先按涨幅上限分组，再按与十周线的距离从近到远排。',path:'上行可比 '+rows.filter(a=>s.quality?.rows[a.symbol]?.reading?.rank).length+' 只，其余列在后面。'}
+  const filters=ui.rdCap||!home&&(ui.waveFilter||ui.shortKeyword)
+  const restore=order?btn('rdReset','恢复排序','','link'):''
+  const clear=filters?btn('rdClearFilters','清除筛选','','link'):''
+  const count=`<small>${home&&ui.original?'原始名单':'当前'} <b data-wb-total>${rows.length}</b> 只${ui.rdCap?' · 隐藏 '+(before.length-rows.length)+' 只':''}</small>`
+  return `<div class="rd-tools" data-reading>
+    <div class="flex wrap">${home?'<b>优先研究</b>'+rdSort(ui)+'<button class="btn fc-filter" data-a="fcOptions" aria-expanded="'+!!ui.fcOptions+'">'+weeklyUI.ic('filter',14)+'<span>'+(ui.fcOptions?'收起筛选':'分类筛选')+'</span></button>':''}${count}${restore}${clear}
+    ${notes[order]?'<small class="rd-note">'+notes[order]+'</small>':''}</div>
+    <div class="flex wrap rd-picked">
+    ${p.map(k=>btn('rdPick:'+k,esc(s.stocks[k]?.name||k)+' ×','','link')).join('')}
+    ${p.length?btn('rdClear','清空对比','','link'):''}
+    ${p.length===1?'<small>再选 1–2 家</small>':p.length>1?btn('rdCompare','对比 '+p.length+' 家','','btn primary'):''}
+    ${!home&&rows.length?btn('rdReview','看入选后表现','history','link'):''}
+    </div></div>`
 }
 function rdFacts(ui,s,k){
   const {ret,num,ratio}=weeklyUI,r=s.stocks[k],q=s.quality?.rows[k],x=q?.reading,b=q?.burst
@@ -85,10 +107,10 @@ function rdFacts(ui,s,k){
   if(['one','four'].includes(ui.rdMode))return [pair('本周 '+ret(b?.gain1)+' · 四周 '+ret(b?.gain4),rank)+flag,
     pair(rdSurge(b),'此前三周 '+ret(rdPrior(b)))]
   if(ui.rdMode==='position')return [pair(strength,rdLimit(ui,r)===false?'未超涨幅线':flag?'':'资料待补')+flag,pair(gap,high)]
-  return [pair(strength,path+' · '+efficiency)+flag,pair(gap+' · '+high,'')]
+  return [pair('13 周 '+ret(r.r13),efficiency)+flag,gap]
 }
 function rdPrior(b){
-  return b&&b.gain1>-1?(1+b.gain4)/(1+b.gain1)-1:null
+  return Number.isFinite(b?.gain4)&&Number.isFinite(b.gain1)&&b.gain1>-1?(1+b.gain4)/(1+b.gain1)-1:null
 }
 function rdDetail(q,r){
   const x=q.reading
@@ -170,13 +192,19 @@ async function rdReview(node,ctx,s,keys,compare){
     const z=await ctx.api.extensionRequest('research.weekly-desk','reading-review?as_of='+friday(s.day),{quiet:true,timeoutMs:120000})
     if(!node.isConnected)return
     if(z.meta?.day!==s.day||z.meta.source_id!==s.insights.source_id||!z.periods||keys.some(k=>!z.rows[k]))throw Error()
+    if(!z.periods.length){
+      node.innerHTML=`<div class="spread"><b>${esc(s.day)} 入选 · ${keys.length} 只</b>
+        <p class="hint mt">尚未到期。等下一个完整周收后，再看第一周的表现。</p>
+        <div class="flex wrap mt">${compare?btn('rdCompare:back','返回对比','','link'):''}${btn('fcResults','看上一期优先十只','history')}</div></div>`
+      return
+    }
     let idx=z.periods.length-1,pg=0
     function paint(){
       const col=z.periods[idx],values=keys.map(k=>z.rows[k][idx]),valid=values.filter(x=>x?.gain!=null),paths=values.filter(x=>x?.peak!=null)
       const mean=valid.length?valid.reduce((sum,x)=>sum+x.gain,0)/valid.length:null
       const ratio=test=>paths.length?paths.filter(test).length+'/'+paths.length:'—'
       node.innerHTML=`<div class="row wrap"><b>${esc(s.day)} 起 · 固定 ${keys.length} 只</b>${compare?btn('rdCompare:back','返回对比','','link'):''}</div>
-      <div class="flex wrap mt">${[1,2,3,4,13,26].map((n,i)=>i<z.periods.length?'<button class="ch '+(idx===i?'on':'')+'" data-rd-period="'+i+'">'+n+' 周</button>':'<small>'+n+' 周未到期</small>').join('')}</div>
+      <div class="flex wrap mt">${z.periods.map(({weeks},i)=>'<button class="ch '+(idx===i?'on':'')+'" data-rd-period="'+i+'">'+weeks+' 周</button>').join('')}</div>
       ${col?`<div class="hint mt">截至 ${esc(col.day)}　平均 ${ret(mean,2)}　期末缺价 ${keys.length-valid.length} 只
         <small>完整路径中，曾涨至少 50% 有 ${ratio(x=>x.peak>=.5)}，曾跌至少 20% 有 ${ratio(x=>x.trough<=-.2)}。</small></div>
         <div class="rd-history mt"><small>入选时</small><small>累计涨跌</small><small>期间最高</small><small>期间最低</small>

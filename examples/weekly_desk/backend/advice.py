@@ -241,13 +241,13 @@ def calculate(account, day, market, stocks, reversals):
     trial = state == "transition" or state == "dry" and not rules.blockDry
     blocked = ""
     if lock:
-        blocked = "回撤已锁定，暂停新增"
+        blocked = "回撤已锁定，暂停开仓和加仓"
     elif drawdown >= rules.pause - 1e-12:
         blocked = "达到暂停回撤线"
     elif trial and held:
         blocked = "试仓只适用于空仓"
     elif not trial and state != "up":
-        blocked = label + "，暂停开仓和追加"
+        blocked = label + "，暂停开仓和加仓"
     elif len(held) > rules.slots:
         blocked = "已超过持仓数量上限"
     free = max(0, rules.slots - len(held))

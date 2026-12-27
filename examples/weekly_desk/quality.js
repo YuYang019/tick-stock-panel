@@ -72,7 +72,7 @@ function wdQualityDetail(q,r,score) {
     ${(r.strong_weeks??q.strong_weeks)!=null?kv('13 周持续强度',(r.strong_weeks??q.strong_weeks)+' / 13 周'):''}`:
     `<div class="hint mt">未入上行榜 · ${q.reason==='direction'&&q.gain26>0&&q.weekly_rate!=null?'半年收涨，但拟合周涨幅为 '+pct(q.weekly_rate,2)+'，近期走强单独跟踪':missing[q.reason] || '资料不足'}。单独保留本周启动及突破信号。</div>`}
     ${wdQualityNote(q,r)}
-    ${btn('qtrail:'+r.symbol,'查看往期走势与排名','history','link mt')}
+    ${btn('qtrail:'+r.symbol,'历周趋势与名次','history','link mt')}
     </section>`
 }
 

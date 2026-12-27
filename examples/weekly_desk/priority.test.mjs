@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-const source=await Promise.all(['rules','priority'].map(n=>readFile(new URL(n+'.js',import.meta.url),'utf8')))
+const source=await Promise.all(['rules','priority','swing'].map(n=>readFile(new URL(n+'.js',import.meta.url),'utf8')))
 const {load,check,settings,sort,read,write}=Function('localStorage',source.join('\n')+';return {load:wdLoadRules,check:wdCheckRules,settings:wdOptions,sort:wdRankSort,read:wdImportRules,write:wdExportRules}')({getItem(){return null}})
 test('5.6 preferences round trip, including pressure and six distinct sets of weights',()=>{
   const old=load()
@@ -61,7 +61,7 @@ test('old saved preferences survive the first advanced save and rollback',()=>{
 })
 
 test('public research cannot override a verified exit, market pause or account limit',()=>{
-  const decide=Function(source[1]+';return wdConclusion')()
+  const decide=Function(source.join('\n')+';return wdConclusion')()
   const k='002738.SZ'
   const row={close:77.17,m10:78.38,plan_ma:78.38,plan_trend:true,r13:.12}
   const s={market:{state:'up'},stocks:{[k]:row},insights:{rows:{
@@ -78,7 +78,7 @@ test('public research cannot override a verified exit, market pause or account l
   assert.equal(decide(ui,s,k)[0],'仅观察')
   s.market.state='up'
   ui.accountBlock='名额已满'
-  assert.equal(decide(ui,s,k)[0],'暂不新增')
+  assert.equal(decide(ui,s,k)[0],'暂不开新仓')
   ui.accountBlock=''
   assert.equal(decide(ui,s,k)[0],'建仓候选')
   s.insights.rows[k].scores.general.total=0

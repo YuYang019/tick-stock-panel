@@ -1,5 +1,5 @@
 // Frozen public order. Only presentation and the explicitly opened private lists are local.
-const wdShortTabs={picks:'重点机会',mine:'我的关注',market:'全部机会',ranked:'综合全榜',original:'原综合前十',scan:'前百跟踪',extra:'新启动',all:'全部分类'}
+const wdShortTabs={picks:'重点机会',mine:'我的关注',market:'全市场',ranked:'综合全榜',original:'原综合前十',scan:'前百跟踪',extra:'新启动',all:'全部分类'}
 const wdShortRequests=new WeakMap()
 
 function wdShortOrigin(ui){
@@ -59,21 +59,22 @@ function wdRankStory(s,k){
   const main=comparable&&delta?lines.filter(t=>t.diff*delta>0).sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff))[0]:null
   const leader=lines.filter(t=>t.a!=null).sort((a,b)=>b.a-a.a)[0]
   const stage=row.previous_stage&&row.previous_stage!==row.stage?row.previous_stage+' → '+row.stage:row.stage
-  const driver=main?main.name+' '+signed(main.diff)+' 分':prev&&!comparable?'可用分项变化':prev?'总分持平':'主要得分来自'+leader.name
+  const driver=main?main.name+' '+signed(main.diff)+' 分':prev&&!comparable?'可用分项变化':prev?'总分持平':leader?'主要得分来自'+leader.name:'有效权重不足'
   const reason=driver+' · '+stage
   return `<section class="ws-story" data-rank-story>
     <details><summary><b>综合 #${row.rank} / ${board.full.toLocaleString()}</b>　${num(score.total,1)} 分　${change}</summary>
       <div class="row"><small>综合研究分</small><small>上周　→　本周　　变化</small></div>
       ${[...lines,{name:'合计',a:score.total,b:prev?.total,diff:delta}].map(t=>`<div class="row"><span>${t.name}</span><span>${num(t.b??null,1)}　→　${num(t.a,1)}　　${t.diff==null?'—':signed(t.diff)}</span></div>`).join('')}
       <small>${esc(board.previous_day||'上周缺榜')} / ${esc(s.day)} · 有效权重 ${score.coverage}%。排名也受其他股票得分影响。</small>
+      <div>${esc(reason)}</div>
     </details>
-    <div>${esc(reason)}</div>
     ${x.breadth_fill?'<small data-breadth>'+esc(wdBreadthText(s.stocks[k],x))+'</small>':''}
   </section>`
 }
 function wdShortPending(s){
-  return s.shortError?'本周研究名单暂不可用。'+weeklyUI.btn('shortRetry','重试','history','link'):
-    '正在核对本周评分与前四周名单…'
+  const busy=wdShortRequests.get(s.insights)?.busy
+  if(s.shortError)return (busy?'本周名单仍未准备好，请稍后再试。':'本周研究名单暂不可用。')+weeklyUI.btn('shortRetry','重试','history','link')
+  return '<span data-short-wait>'+(busy?'周榜仍在生成，将自动重试一次。':'正在核对本周评分与前四周名单…')+'</span>'
 }
 function wdShortHome(ui,s){
   if(!s.priority)return ''
@@ -157,10 +158,6 @@ function wdShortUpdates(ui,s,v){
 
 function wdShortBase(ui,s){
   const list=ui.rounds?wdOpportunity(ui,s):s.shortlist?.[ui.shortView||'picks']||[],word=(ui.shortKeyword||'').trim().toLowerCase()
-  if(ui.sortBy&&ui.shortView!=='scan'&&ui.shortView!=='original'&&ui.shortView!=='extra'){
-    const val=r=>(ui.sortBy==='score'?wdListScore(s,r).total:s.stocks[r.symbol][ui.sortBy])??-Infinity
-    return list.slice().sort((a,b)=>val(b)-val(a)).filter(matches)
-  }
   return list.filter(matches)
   function matches(row){
     const r=s.stocks[row.symbol]
@@ -188,17 +185,20 @@ function wdShortView(ui,s,mini){
     const prev=!r.rank?'未进原榜':!v.previous_day?'上周未归档':!r.previous?'上周无综合名次':
       '上周 #'+r.previous+(r.previous>100&&r.rank<=100?' · 新进前百':r.previous===r.rank?' · 持平':(r.previous>r.rank?' · 升':' · 降')+Math.abs(r.previous-r.rank))
     const hint=w.shift?'观察线 '+num(w.shift.floor):ui.rounds?wdNextLevel(s,k):r.h4>0&&st.close>r.h4?'回踩关注 '+num(r.h4):st.m10>0?'观察十周线 '+num(st.m10):'十周线待补'
-    const conf=w.shift?'四周 '+pct(w.shift.gain4)+' · '+wdConclusion(ui,s,k)[0]:ui.rounds?'13 周 '+pct(st.r13)+' · '+wdConclusion(ui,s,k)[0]:st.r13>ui.rules.maxGain?'涨幅超限 · 不追高':fresh?'等周线进一步确认':st.m10>0?'距十周线 '+pct(st.close/st.m10-1):'等待完整数据'
+    const conf=w.shift?'四周 '+pct(w.shift.gain4)+' · '+wdConclusion(ui,s,k)[0]:ui.rounds?wdConclusion(ui,s,k)[0]:st.r13>ui.rules.maxGain?'涨幅超限 · 不追高':fresh?'等周线进一步确认':st.m10>0?'距十周线 '+pct(st.close/st.m10-1):'等待完整数据'
     const score=wdListScore(s,r),parts=wdDefaultParts(score,s.insights.weights?.general)
     const rd=rdEnabled(ui),facts=rd?rdFacts(ui,s,k):[]
+    const compact=rd&&(!ui.rdMode||ui.rdMode==='base')
+    const next=compact?hint+'<small>'+facts[1]+'</small>':rd?facts[1]+'<small>'+hint+'</small>':hint
+    const action=compact&&conf==='仅观察'&&wdMarketPolicy(s.market.state,ui.rules).paused?'':conf
     return '<article class="ws-row ws-grid'+(ui.lastRead===k?' wp-read':'')+'" role="button" tabindex="0" data-a="stk:'+k+'">'+
       '<button class="ws-score" data-a="shortScore:'+k+'" aria-expanded="'+open+'" aria-label="'+esc(st.name)+'评分明细"><span>'+(r.rank?'#'+r.rank:'榜外')+'</span><b>'+num(score.total,1)+'</b>'+(open?'⌃':'⌄')+'</button>'+
       '<span class="ws-name">'+(rd?rdToggle(ui,k,st):'')+'<b>'+esc(st.name||k)+'</b><small>'+k.slice(0,6)+' · '+esc(st.l3_name||st.l1_name||'暂无行业')+'</small></span>'+
       '<span class="ws-plot">'+mini(k,26)+'</span><span class="end"><b>'+num(st.close)+'</b><small>'+ret(ratio(st.close,st.prev_close),2)+'</small></span>'+
-      '<span class="ws-reason">'+(mark?tag(esc(mark),'blue')+' ':'')+why+'<small>'+prev+'</small>'+(rd?'<small>'+esc(r.stage)+' · 量比 '+num(st.vol)+'×</small>':'')+'</span><span class="ws-stage">'+(rd?facts[0]:esc(r.stage)+(ui.rounds?wdPosition(s.insights.rows[k]):'')+'<small>量比 '+num(st.vol)+' ×　'+(fresh?'两周强度 '+num(r.alert_rps,1):'强度 '+num(st.rps,1))+'</small>')+'</span>'+
-      '<span class="ws-next">'+(rd?facts[1]+'<small>'+hint+'</small>':hint)+'<small>'+conf+'</small></span>'+
+      '<span class="ws-reason">'+(mark?tag(esc(mark),'blue')+' ':'')+(mark===r.stage?'':why)+(compact?'<small>'+esc(r.stage)+' · 量比 '+num(st.vol)+'×</small>':'<small>'+prev+'</small>'+(rd?'<small>'+esc(r.stage)+' · 量比 '+num(st.vol)+'×</small>':''))+'</span><span class="ws-stage">'+(rd?facts[0]:esc(r.stage)+(ui.rounds?wdPosition(s.insights.rows[k]):'')+'<small>量比 '+num(st.vol)+' ×　'+(fresh?'两周强度 '+num(r.alert_rps,1):'强度 '+num(st.rps,1))+'</small>')+'</span>'+
+      '<span class="ws-next">'+next+'<small>'+action+'</small></span>'+
       (ui.canFollow?'<button data-a="shortFollow:'+k+'" data-short-follow="'+k+'" class="ws-mark" aria-label="跟踪'+esc(st.name||k)+'">'+ic('book')+'</button>':'<small>历史</small>')+
-      '</article>'+(open?'<div class="ws-factors"><div class="flex wrap">'+parts+'</div><small>综合研究分 · 有效权重 '+score.coverage+'% · '+
+      '</article>'+(open?'<div class="ws-factors"><small>'+prev+'　·　13 周相对强度 '+num(st.rps,1)+'</small><div class="flex wrap">'+parts+'</div><small>综合研究分 · 有效权重 '+score.coverage+'% · '+
       Object.entries(r.ranks).map(([id,n])=>esc(wdLabels[id])+' #'+n).join('　')+
       (r.last_shown?' · 上次展示 '+esc(r.last_shown):v.history_complete?' · 近四周未展示':' · 去重历史不足')+
       '</small>'+(s.insights.rows?.[k]?.breadth_fill?'<small>'+esc(wdBreadthText(st,s.insights.rows[k]))+'</small>':'')+'<small>只调整研究顺序，不改变正式买入条件。</small></div>':'')
@@ -223,15 +223,16 @@ function wdShortView(ui,s,mini){
   function find(){
     const intro={ranked:'仅保留当周综合原榜，先全榜排序再分页',mine:'长期观察、星标、判断与未到期的旧仓',market:'含未入榜股票，原始综合名次保留',picks:'综合前五 ＋ 近期未展示的启动股',original:'按原综合名次保留前十',extra:'未进正式突破或收复榜，按综合分排序',scan:'比较当周名次及变化'}
     const market=marketNames[s.market.state]||marketNames.missing
+    const gate=wdMarketPolicy(s.market.state,ui.rules)
     return wdShortSwitch(ui,s)+(tab==='picks'?'<div class="pt-board" data-pt-board></div>':'')+'<section class="panel ws-panel" data-short-pane>'+
       (!v?'<div class="pad sm" role="status">'+wdShortPending(s)+'　'+btn('short:all','先看全部分类','next','link')+'</div>':
         '<div class="row wrap ws-top"><div class="flex wrap"><h2>'+(tab==='picks'?'本周优先研究':wdShortTabs[tab])+'</h2>'+
-        tag(esc(market[0])+' · '+esc(market[1]),'amber')+'<small>'+esc(intro[tab]||'')+'</small></div>'+
+        btn('market',esc(market[0])+' · '+gate.label,'','link ws-market')+'<small>'+esc(intro[tab]||'')+'</small></div>'+
         '<input id="ws-query" class="select" placeholder="在此名单内搜索" aria-label="在此名单内搜索" value="'+esc(ui.shortKeyword)+'"></div>'+
-        (ui.rounds&&['picks','mine','market','ranked'].includes(tab)?wdQuickOptions(ui,s):'')+
-        '<details class="ws-why"><summary>为什么这样选'+(!v.history_complete?' · 去重历史不足':'')+'</summary>'+
+        (rdEnabled(ui)?wdQuickOptions(ui,s):'')+
+        (tab==='picks'?'<details class="ws-why"><summary>为什么这样选'+(!v.history_complete?' · 去重历史不足':'')+'</summary>'+
         '<p>综合前五之后，优先看两周强度 ≥ 90、突破前四周高点且站上十周线、量比 ≥ 1.5、近 13 周涨幅 ≤ 50% 的独立预警。剔除正式突破和收复，按近四周去重，不足时综合递补。</p>'+
-        '<p>2018 年起的 7,220 段半年翻倍行情中，翻倍前覆盖从 679 增至 767 段，发现后尚有五成空间从 217 增至 340 段。单次命中从 6.68% 变为 6.57%。均为历史观察，不预测未来涨幅。</p></details>'+
+        '<p>2018 年起的 7,220 段半年翻倍行情中，翻倍前覆盖从 679 增至 767 段，发现后尚有五成空间从 217 增至 340 段。单次命中从 6.68% 变为 6.57%。均为历史观察，不预测未来涨幅。</p></details>':'')+
         (tab==='scan'?wdShortUpdates(ui,s,v):'')+'<div id="ws-results">'+results()+'</div>')+'</section>'
   }
   return {find,listed:()=>wdShortRows(ui,s).map(r=>r.symbol),results}
@@ -242,6 +243,7 @@ function wdShortFollow(body,ui){
     const saved=ui.observed?.has(btn.dataset.shortFollow)
     btn.setAttribute('aria-pressed',String(!!saved))
     btn.title=saved?'移出长期观察，保留原自选':'加入长期观察'
+    if(btn.closest('.fc-actions'))btn.innerHTML=weeklyUI.ic('book')+(saved?'已长期观察':'长期观察')
   }
 }
 
@@ -279,6 +281,25 @@ function wdShortAction(a,v,{ui,s,go,render,box,body,changeLong,currentWeek,toast
   return true
 }
 
+// A fresh installation may be constructing the same week in the background.
+// Share one bounded retry, only for the explicit archive-busy response. Never
+// retry an invalid payload, a changed data source or a week no longer on screen.
+async function wdShortFetch(ctx,s,entry,body){
+  const path='priority?view=all&size=10000&as_of='+friday(s.day)+'&source_id='+encodeURIComponent(s.insights.source_id)
+  const read=()=>ctx.api.extensionRequest('research.weekly-desk',path,{quiet:true,timeoutMs:180000})
+  let result
+  try{result=await read()}
+  catch(error){
+    if(error?.status!==503||!error.message?.includes('归档仍在构建')||!entry.current())throw error
+    entry.busy=true
+    for(const node of body.querySelectorAll('[data-short-wait]'))node.textContent='周榜仍在生成，将自动重试一次。'
+    await new Promise(resolve=>setTimeout(resolve,error.retryAfterMs||1500))
+    if(!entry.current())throw error
+    result=await read()
+    entry.busy=false
+  }
+  return wdShortCheck(s,result)
+}
 function wdShortLoad(ctx,ui,s,current,body,miniCharts){
   const bind=()=>{
     wdShortFollow(body,ui)
@@ -288,21 +309,19 @@ function wdShortLoad(ctx,ui,s,current,body,miniCharts){
       ui.shortPage=0
       ui.shortScore=''
       body.querySelector('#ws-results').innerHTML=weeklyScreens(ui,s).results()
-      const total=body.querySelector('[data-wb-total]')
-      if(total)total.textContent=wdShortRows(ui,s).length
       wdShortFollow(body,ui)
       miniCharts()
     }
   }
   if(s.shortlist){bind();return}
   if(s.shortError)return
-  let task=wdShortRequests.get(s.insights)
-  if(!task){
-    const path='priority?view=all&size=10000&as_of='+friday(s.day)+'&source_id='+encodeURIComponent(s.insights.source_id)
-    task=Promise.resolve().then(()=>ctx.api.extensionRequest('research.weekly-desk',path,{quiet:true,timeoutMs:180000})).then(r=>wdShortCheck(s,r))
-    wdShortRequests.set(s.insights,task)
-  }
-  task.then(v=>{s.shortlist=v},()=>{s.shortError=true}).then(()=>{
+  let entry=wdShortRequests.get(s.insights)
+  if(!entry){
+    entry={current}
+    entry.task=Promise.resolve().then(()=>wdShortFetch(ctx,s,entry,body))
+    wdShortRequests.set(s.insights,entry)
+  }else entry.current=current
+  entry.task.then(v=>{s.shortlist=v},()=>{s.shortError=true}).then(()=>{
     if(!current()||ui.replay)return
     if(ui.stock){
       const target=body.querySelector('[data-rank-for]')
@@ -315,8 +334,7 @@ function wdShortLoad(ctx,ui,s,current,body,miniCharts){
       home.outerHTML=typeof wmShowing==='function'&&wmShowing(ui,s)?wmSection(ui,s,weeklyScreens(ui,s).spark):
         ui.rounds?wdHomeTable(ui,s):wdShortHome(ui,s)
       if(ui.rounds){
-        const changes=body.querySelector('.wb-changed')
-        if(changes)changes.outerHTML=wdChanged(ui,s)
+        fcSyncHome(body,ui,s)
         miniCharts()
       }
       return

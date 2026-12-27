@@ -161,7 +161,7 @@ function confirmBudget(node,assets,peak) {
 test('budget is separate from open reviews and stress tests; lots of one stock use just one slot',async()=>{
   const lots=[100,300].map(qty=>({symbol:'A',qty,buy_date:day,cost_price:8}))
   const {node,click,events,unmount}=await mounted(quote,{lots,swing:board})
-  assert.match(node('budget-status').innerHTML,/暂停新增/)
+  assert.match(node('budget-status').innerHTML,/暂停开仓和加仓/)
   assert.equal(node('review').highlight,10)
   assert.match(node('review').innerHTML,/跌 20%/)
   const impact=node('impact').textContent
@@ -175,7 +175,7 @@ test('budget is separate from open reviews and stress tests; lots of one stock u
   node('budget-limit').onchange()
   assert.match(node('budget-status').innerHTML,/空位 2 只/)
   node('budget-assets').oninput()
-  assert.match(node('budget-status').innerHTML,/暂停新增/)
+  assert.match(node('budget-status').innerHTML,/暂停开仓和加仓/)
   assert.equal(node('impact').textContent,impact)
   assert.equal(events.length,1)
   unmount()
