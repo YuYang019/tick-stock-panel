@@ -389,6 +389,7 @@ function journeyList(root,ctx,ui,s,rail=false){
         if(!e.target.closest('button'))return
         ui.jrFilter=filtered?'':signature
         paint(!filtered)
+        if(ui.cw)cwCaptureVisible(root,ui,s)
       }
     }
     paint(!!count&&ui.jrFilter===signature)

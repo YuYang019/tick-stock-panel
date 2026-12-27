@@ -60,6 +60,10 @@ def test_weekly_desk_public_contract(monkeypatch, tmp_path):
         assert not required_scope("GET", path)
         assert path not in public
 
+    path = f"/api/extensions/{extension.EXTENSION_ID}/cohort-review"
+    assert path not in public and path not in app.openapi()["paths"]
+    assert not required_scope("GET", path)
+
     private = {"research-history", "research-changes", "research-watchlist"}
     names = [value[0] for value in WEEKLY_TOOLS.values()] + [
         "advice",

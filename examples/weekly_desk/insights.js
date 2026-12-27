@@ -65,9 +65,9 @@ function wdEvidenceStrip(ui,s,account){
       const r=s.stocks[k],x=s.insights.rows[k],d=x.daily
       const [action,why,color]=wdConclusion(ui,s,k)
       const note=x.signals.includes('leader')?'行业前 '+pct(x.peer,1,false)+' · 强势 '+x.power+'/13 周':x.signals.includes('high')?'新高放量后回落':wdLines(x)
-      return '<button class="wp-reason" data-a="stk:'+k+'"><span class="row"><b>'+esc(r.name)+'</b>'+tag(action,color)+'</span><strong>'+esc(s.day.slice(5))+' 日线 '+esc(d.stage)+'　·　周线 '+esc(x.weekly.stage)+'</strong>'+wdDailyText(ui.tape,s,k)+'<span>'+esc(note)+'</span><small>'+esc(why)+' · 周收 '+num(r.close)+' / 十周线 '+num(r.m10)+'</small></button>'
+      return '<button class="wp-reason" data-a="stk:'+k+'"><span class="row"><b>'+esc(r.name)+'</b>'+tag(action,color)+'</span><strong>'+esc(s.day.slice(5))+' 日线 '+esc(d.stage)+'　·　周线 '+esc(x.weekly.stage)+'</strong>'+wdDailyText(ui.tape,s,k)+'<span>'+esc(note)+'</span><small>'+esc(why)+(why?.includes('周收 ')?'':' · 周收 '+num(r.close)+' / 十周线 '+num(r.m10))+'</small></button>'
     }).join('')+'</div>'+
-    (status?'<div class="row wrap wp-feed"><span>价格跟踪 '+esc(status.tracking?.day||'待更新')+(status.tracking?.stale?'（滞后）':'')+'　·　全市场预警 '+esc(status.day||'尚未生成')+'　'+(status.scheduled?'自动检查':'手动更新')+'　'+(status.stale||status.error?'<b class="amber">数据待更新</b>':'当日 '+active.length+' 条')+'　持仓与星标 '+selected.size+' 只</span>'+btn('wpTape','查看预警与状态','next','link')+'</div>':'')+'</section>'
+    (status?'<div class="row wrap wp-feed"><span>价格跟踪 '+esc(status.tracking?.day||'待更新')+(status.tracking?.stale?'（滞后）':'')+'　·　全市场预警 '+esc(status.day||'尚未生成')+'　'+(status.scheduled?'自动检查':'手动更新')+'　'+(status.stale||status.error?'<b class="amber">数据待更新</b>':'当日 '+active.length+' 条')+'　其中命中持仓或星标 '+selected.size+' 只</span>'+btn('wpTape','查看预警与状态','next','link')+'</div>':'')+'</section>'
 }
 function wdTape(ui,s){
   const t=ui.tape||{},seen=new Set(),{btn}=weeklyUI

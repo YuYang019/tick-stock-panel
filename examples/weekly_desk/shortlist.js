@@ -300,7 +300,7 @@ async function wdShortFetch(ctx,s,entry,body){
   }
   return wdShortCheck(s,result)
 }
-function wdShortLoad(ctx,ui,s,current,body,miniCharts){
+function wdShortLoad(ctx,ui,s,current,body,miniCharts,refreshCarry){
   const bind=()=>{
     wdShortFollow(body,ui)
     const input=body.querySelector('#ws-query')
@@ -323,6 +323,7 @@ function wdShortLoad(ctx,ui,s,current,body,miniCharts){
   }else entry.current=current
   entry.task.then(v=>{s.shortlist=v},()=>{s.shortError=true}).then(()=>{
     if(!current()||ui.replay)return
+    refreshCarry?.()
     if(ui.stock){
       const target=body.querySelector('[data-rank-for]')
       if(target?.dataset.rankFor===ui.stock)target.innerHTML=wdRankStory(s,ui.stock)

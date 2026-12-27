@@ -24,6 +24,7 @@
 | --- | --- | --- |
 | 持仓、资金、批次 | `book.js`、`holdings.js`、宿主 lots 和 paper | 两次买入同股，改一笔、取消删除、删一笔、刷新、清空。无资金能看盈亏，不填最高金额不试算具体股数，模拟盘只读 |
 | 视觉、看图、导航 | `desk-style.js`、`layout.js`、`desk.js`、宿主内嵌图表 | 长行业名、三行入选原因、明暗主题、手机遮挡、从第 2 页进入详情、退出回放后按 Esc 回原位 |
+| 跨周跟踪、名单表现 | [原位与后续价格](backend/continuity.py)、[归档与去重](backend/lifecycle.py)、[本机记录](carry.js)、[名单复盘](cohort.js) | 离榜不换原位，静默不关风险。用同一日期比对后台分批和手动重建，缺起点前四周不能猜去重。已有当周名单不重排，没留存的首页不能补造 |
 | 发现、评分 | `backend/scores.py`、`priority.js`、`research.js` | 重复标签不加分，后页高分应排到首页，切回原榜名次不变。高分遇到暂停仍不能放行 |
 | 分型、主升 | `backend/motion.py`、`backend/structure.py`、`backend/evidence.py`、`insights.js` | 中矿资源 2026-04-03 的局部低点最早 04-07 可见，04-10 周线风险仍独立。截断后结果一致 |
 | 规则、试算 | `rules.js`、`advice.js`、`backend/advice.py` | 单股上限允许时，最多持有五只与 50% 首仓可保存。上限 30% 时保留草稿、提示冲突，未成交的卖款不可再用 |

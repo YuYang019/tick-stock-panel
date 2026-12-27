@@ -67,3 +67,19 @@ def test_no_current_status_or_suspended_quote_borrowed_for_prior_window():
     ] == ["2"]
     with pytest.raises(ValueError):
         momentum.screen(keys, c[1:], valid[1:], one[1:], upper[1:], one[1:])
+
+
+def test_mixed_daily_partitions_only_use_the_three_required_quote_fields(tmp_path):
+    import polars as pl
+
+    rows = dict(symbol=["600001.SH"], date=[date(2026, 12, 11)], close=[12.0])
+    old, new = tmp_path / "old.parquet", tmp_path / "new.parquet"
+    pl.DataFrame(rows).write_parquet(old)
+    pl.DataFrame(
+        dict(rows, date=[date(2026, 12, 14)], close=[13.0], quote_ts=[1])
+    ).write_parquet(new)
+    for paths in ([old, new], [new, old]):
+        assert sorted(momentum._closes(paths)["close"]) == [12.0, 13.0]
+    pl.DataFrame(rows).drop("close").write_parquet(new)
+    with pytest.raises((KeyError, pl.exceptions.PolarsError)):
+        momentum._closes([old, new])

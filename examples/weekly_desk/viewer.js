@@ -89,6 +89,7 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
        ${[26,52].map(n=>btn('period:'+n,n+' 根','',ui.period===n?'on':'')).join('')}
        ${recent?btn('track',d?'回看周收 '+s.day.slice(5):(recent.stale?'上次日收 ':'最新日 ')+recent.day.slice(5),'','link'):''}</div>
        <div class="flex">${btn('wpReplay:'+k,'逐日回放','history','link')}${btn('lifeAt:'+s.day,'逐周看趋势','history','link')}</div></div>
+     ${ui.cwChart?cwChartNote(ui,s,k):''}
      <div class="chartwrap"><slot name="native-chart"></slot></div>
      <div class="jr-track" data-journey></div>
      <div class="vw-stats">${stats.map(([n,v])=>`<div><small>${n}</small><b>${v}</b></div>`).join('')}</div>

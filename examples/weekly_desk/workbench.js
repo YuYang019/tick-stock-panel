@@ -69,6 +69,7 @@ function wdNextLevel(s,k){
 function wdWatchGrid(ui,s){
   const {btn,pct,ret,num,ratio,tag,link}=weeklyUI
   const all=wdFollowKeys(ui,s)
+  const followThrough=ui.cw?cwCollect(ui,s):[]
   const rows=all.filter(k=>ui.followScope==='stars'?ui.watches.has(k):ui.followScope==='long'?ui.observed.has(k):ui.followScope==='old'?ui.activeRounds.has(k):true)
   const order=ui.followOrder||'source'
   const score=k=>s.insights?.rows[k]?.scores.general.total
@@ -79,7 +80,7 @@ function wdWatchGrid(ui,s){
   const select=(name,items,value)=>`<select class="select" data-wb="${name}" aria-label="${name==='followScope'?'关注来源':'关注排序'}">${Object.entries(items).map(([k,v])=>`<option value="${k}" ${value===k?'selected':''}>${v}</option>`).join('')}</select>`
   const pg=ui.followPage=Math.min(ui.followPage||0,Math.max(0,Math.ceil(rows.length/20)-1))
   ui.followRows=rows
-  return `<section class="panel wb-list">
+  return (ui.sub===1&&ui.cw?cwWatchBanner(ui,s):'')+`<section class="panel wb-list">
   <div class="row cap wrap"><div class="flex wrap"><h2>我的关注</h2>${tag(rows.length+' 只','blue')}<small>${s.day} 周收 · 仅星标参与试算</small></div>
   <div class="flex wrap">${select('followScope',{all:'全部关注',stars:'本页星标',long:'长期观察',old:'清仓跟踪'},ui.followScope)}
   ${select('followOrder',{source:'默认顺序',score:'综合研究分 ↓',rps:'相对强度 ↓',r13:'13 周涨幅 ↓',vol:'周量比 ↓'},order)}
@@ -96,7 +97,7 @@ function wdWatchGrid(ui,s){
     <span class="wb-num">${ret(q.r13)}<small>量比 ${num(q.vol)} ×</small></span>
     <span>${esc(ev?.weekly.stage||'资料待补')}<small>${d?esc(d.day.slice(5)+' '+(d.stale?'待更新':d.state))+' '+ret(d.change):esc(ev?.daily.stage||'—')}</small></span>
     <span>${tag(origins.join(' · '),'blue')}<small>${w.old?esc(w.old.state)+' · 第 '+w.old.age+' 周':w.label||esc(s.insights?.labels?.[ev?.signals?.[0]]||'—')}</small></span>
-    <span>${wdNextLevel(s,k)}<small>距十周线 ${ret(ratio(q.close,q.m10))}</small><small>二十周线 ${num(ev?.ma20)}　${ret(ratio(q.close,ev?.ma20))}</small></span>
+    <span>${wdNextLevel(s,k)}${ui.cw?cwHint(ui,s,k,followThrough):''}<small>距十周线 ${ret(ratio(q.close,q.m10))}</small><small>二十周线 ${num(ev?.ma20)}　${ret(ratio(q.close,ev?.ma20))}</small></span>
     <span class="flex wrap">${(ui.library?btn('archive:'+k,'研究','','link'):'')+btn('edit:'+k,'记判断','','link')+btn('watch:'+k,ui.watches.has(k)?'取消星标':'星标','','link')}</span></article>`
   }).join('')||'<div class="empty">暂无符合条件的关注。搜索股票后可点星标或加入长期观察。</div>'}
   <div class="row wrap pad"><small>点行看图，左右键切股。取消星标保留长期观察及判断。</small>
@@ -152,7 +153,7 @@ function wdWaveDetail(ui,s,k,compact=false){
   const {pub,age,old,strong,label,retry}=wdWaveContext(ui,s,k)
   const reason=wdConclusion(ui,s,k)
   const blocked=[...new Set([reason[1],ui.accountBlock].filter(Boolean))].join(' · ')
-  return lifeRisk(ui,s,k)+`<div class="wb-proof">
+  return lifeRisk(ui,s,k)+`<div class="wb-proof">${ui.cw?cwHint(ui,s,k):''}
    ${compact?'':`<span>${tag(esc(reason[0]),reason[2])} ${esc(blocked)}　<b>${wdNextLevel(s,k)}</b></span>`}
    ${wdStrengthProof(s,k)}
    ${old?`<span>旧仓　${esc(old.sale)} 清仓 → 第 ${old.age} / ${ui.rounds.mine} 周 → ${old.state}　${old.delayed?'提醒冷却中':retry?'旧仓再入试验通过，正式条件单独核对':'继续跟踪'}　${btn('rounds','管理跟踪','','link')}</span>`:''}

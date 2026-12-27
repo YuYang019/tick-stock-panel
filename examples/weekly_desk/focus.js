@@ -37,7 +37,7 @@ function fcTasks(ui,s){
   const {num}=weeklyUI
   const result=[]
   const add=(group,k,label,what,reason,next,action,day=s.day)=>{
-    const id=fcReadKey(day,group,k,reason)
+    const id=fcReadKey(day,group,k,reason+(group==='held'?'|'+next:''))
     result.push({group,k,label,what,reason,next,action,id,read:ui.fcRead?.has(id)})
   }
   const holdings=ui.canFollow?(ui.recapHeld||ui.summary?.held||[]):[]
@@ -67,14 +67,39 @@ function fcTasks(ui,s){
     add(own.has(k)?'watch':'market',k,label,r.name||k,
       lifeChanges(s,k).join('、')||w.old?.state||'重新突破',wdNextLevel(s,k),'stk:'+k)
   }
+  // A held risk always wins. Coalesce personal, public and retest reasons
+  // for one symbol without discarding the independent level or weekly exit.
+  if(ui.cw){
+    for(const group of cwGroup(cwCollect(ui,s).filter(x=>x.event&&!x.muted))){
+      const r=group[0],k=r.k,stock=s.stocks[k]
+      if(!stock)continue
+      const item=result.find(x=>x.k===k)
+      const category=held.has(k)||group.some(x=>x.mine)||item?.group==='watch'?'watch':'auto'
+      const note=r.status+' · '+cwLine(r)
+      if(item){
+        if(item.group==='held')item.next+=' · '+note
+        else{
+          item.group=category
+          item.label=category==='watch'?'我的关注':'跨周跟踪'
+          item.reason=r.status+' · '+item.reason
+          item.next=cwLine(r)
+        }
+      }else add(category,k,category==='auto'?'跨周跟踪':'我的关注',stock.name||k,r.status,cwLine(r),'stk:'+k)
+      const row=item||result.at(-1)
+      row.cross=group.length
+      if(row.group!=='held')row.action='cwInspect:'+k+':'+cwChartKey(r)
+      row.id+='|'+group.map(z=>[z.day,z.level,z.status,z.daily?.changed||z.changed].join('/')).join(',')
+      row.read=ui.fcRead?.has(row.id)
+    }
+  }
   const g=fcDirection(s,ui)
   if(g){
     const event=g.event
     const signal=event?.age===0?'本周新进':event?.age>0?'启动后第 '+event.age+' 周':g.rising?'持续转强':g.falling?'前排回落':'周涨幅第 '+g.week_rank
-    add('industry',g.name,'行业方向',g.name,signal,`${g.weekly_up} / ${g.valid} 家上涨`,'fcSector:'+s.quality.directions.indexOf(g))
+    add('industry',g.name,'行业方向',g.name,signal,`${g.weekly_up}/${g.valid} 家上涨 · ${g.ma??'—'}/${g.valid} 站上十周线`,'fcSector:'+s.quality.directions.indexOf(g))
   }
   // A late archive or a new event must never inherit a previous read action.
-  const items=['held','watch','industry','market'].flatMap(group=>result.filter(x=>x.group===group))
+  const items=['held','watch','industry','auto','market'].flatMap(group=>result.filter(x=>x.group===group))
   return {items,industry:g}
 }
 
@@ -83,33 +108,38 @@ function fcBuckets(items,showMarket,onlyUnread){
   const market=items.filter(x=>x.group==='market')
   const featured=items.filter(x=>x.group!=='market')
   const primary=featured.length?featured:market
-  const shown=showMarket?items:primary
-  const view=onlyUnread?shown.filter(x=>!x.read):shown
-  return {mine,market,featured,primary,shown,view}
+  const visible=onlyUnread?items.filter(x=>!x.read):items
+  const core=visible.filter(x=>x.group!=='market')
+  let auto=0
+  const shown=showMarket||!core.length?visible:core.filter(x=>x.group!=='auto'||++auto<=2)
+  return {mine,market,featured,primary,shown,view:shown,extra:visible.length-shown.length}
 }
 
 function fcInbox(ui,s,model){
   const {btn,ret,ratio,num}=weeklyUI
   const {items}=model
-  const {mine,market,featured,primary,shown,view}=fcBuckets(items,ui.fcPublic,ui.fcUnread)
+  const {mine,market,primary,view,extra}=fcBuckets(items,ui.fcPublic,ui.fcUnread)
   const status=s.waveError?'跟踪资料未取得，可重新扫描。':!s.waves?'正在核对历史行情…':
     !s.waves.available?'限价或停牌数据不足，市场首报暂不可用。':''
   const urgent=mine.filter(x=>x.group==='held').length
   const count=mine.length-urgent
-  const seen=shown.filter(x=>x.read).length
-  const todo=mine.filter(x=>!x.read).length
+  const personal=mine.filter(x=>x.read).length
+  const counters=[['个人',mine],['跨周',items.filter(x=>x.group==='auto')],['行业',items.filter(x=>x.group==='industry')],['市场个股',market]]
+    .filter(([,list])=>list.length).map(([name,list])=>'<span>'+name+' '+list.filter(x=>!x.read).length+' / '+list.length+'</span>').join('')
+  const todo=mine.length-personal
   const heading=mine.length?(todo?`个人提醒 ${todo} 条待看`:'个人提醒已看完'):
     primary.length?`市场变化 ${items.length} 条`:status?'跟踪待核对':'暂无新变化'
-  const summary=mine.length?`持仓风险 ${urgent} 条 · 关注变化 ${count} 只`:
+  const cross=items.filter(x=>x.group==='auto').length
+  const summary=mine.length?`持仓风险 ${urgent} 条 · 关注变化 ${count} 只`:cross?'跨周 '+cross+' · 行业 '+(model.industry?1:0)+' · 市场个股 '+market.length:
     status||(ui.canFollow?'暂无个人提醒，查看市场线索':'查看当周行业与股票变化')
   const overview=`<button class="fc-tile" data-a="fcPanel:changes" aria-expanded="${ui.fcPanel==='changes'}">
     <span class="fc-kicker">${weeklyUI.ic('alert')}本周变化${ui.canFollow?'':' · 历史回看'}</span>
     <b>${heading} ${weeklyUI.ic('next',13)}</b>
     <small class="clip">${esc(summary)}</small></button>`
-  const more=market.length&&featured.length?
-    `<button class="link" data-a="fcPublic" aria-expanded="${!!ui.fcPublic}">${ui.fcPublic?'收起市场个股':'另看市场个股 '+market.length+' 只'}</button>`:''
+  const more=extra||ui.fcPublic?
+    `<button class="link" data-a="fcPublic" aria-expanded="${!!ui.fcPublic}">${ui.fcPublic?'收起更多':'展开其余 '+extra+' 条'}</button>`:''
   const panel=ui.fcPanel==='changes'?`<div class="fc-inbox">
-    <div class="row wrap fc-head"><div class="flex wrap"><h2>本周变化</h2><small>当前已看 ${seen} / ${shown.length} · 仅本页本周有效</small></div>
+    <div class="row wrap fc-head"><div class="flex wrap"><h2>本周变化</h2><small class="cw-counters" data-cw-counts>待看 / 全部　${counters}</small></div>
       <div class="flex wrap">${btn('fcUnread',ui.fcUnread?'显示已看':'只看未读','','link')}${btn('fcPanel:changes','回到推荐','down','link')}</div></div>
     <div class="fc-queue">${view.map(x=>{
       const r=x.group==='industry'?null:s.stocks[x.k]
@@ -119,17 +149,19 @@ function fcInbox(ui,s,model){
         <span class="fc-event-type">${esc(x.label)}</span>
         <span><b>${esc(x.what)}</b>　${ret(gain,1)}${r?'<small>'+esc(x.k.slice(0,6))+' · 周收 '+num(r.close)+'</small>':''}</span>
         <span>${esc(x.reason)}<small>${esc(x.next)}</small></span>${weeklyUI.ic('next',14)}</button>
+        ${x.cross?'<button class="link cw-event-link" data-a="cwOpen:'+x.k+'">看原位'+(x.cross>1?' ×'+x.cross:'')+'</button>':''}
         <button class="link" data-a="fcRead:${encodeURIComponent(x.id)}" aria-pressed="${!!x.read}">${x.read?'撤销已看':'标为已看'}</button></div>`
     }).join('')||'<div class="fc-quiet">'+(items.length?'当前列表已看完，跟踪仍会继续。':'暂无可核对的变化。')+'</div>'}</div>
-    <div class="fc-head row wrap">${more}
+    <div class="fc-head row wrap">${more}${ui.cw?cwCount(ui,s,mine.filter(x=>x.cross).length):''}
     <div class="flex wrap">${btn('lifeChanges','查看全市场变化','next','link')}${ui.canFollow?btn('rounds','自动观察设置','history','link'):''}</div></div></div>`:''
-  return {overview,panel,status}
+  return {overview,panel,status:ui.cw?.failed?'本机记录不可用，仍可查看公开跟踪。'+status:status}
 }
 
 function fcSyncHome(body,ui,s){
   const tile=body.querySelector('[data-fc-watch]')
   if(!tile||!s?.insights)return
   const model=fcTasks(ui,s),update=fcInbox(ui,s,model)
+  if(ui.cw)for(const node of body.querySelectorAll('[data-cw-count]'))node.innerHTML=cwCount(ui,s)
   const scroll=body.querySelector('.fc-queue')?.scrollTop
   const active=body.getRootNode().activeElement?.dataset?.a
   for(const [target,html] of [[tile,update.overview],[body.querySelector('[data-fc-inbox]'),update.panel],[body.querySelector('[data-fc-status]'),update.status]]){
@@ -170,9 +202,9 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
      <span class="fc-kicker">${ic('shield')}我的持仓${!latest?' · 历史回看':h?' · '+held.length+' 只':''}</span>
      <b class="${holdAlert||ui.accountBlock?'amber':''}">${esc(label)}</b><small class="clip">${esc(info)}</small></button>
     <div class="wb-changed" data-fc-watch>${overview}</div>
-    <button class="fc-tile" data-a="${s.quality?.directions?.length?'mainlines':'fcPanel:industries'}">
+    <button class="fc-tile" ${g?'data-fc-industry="'+(g.week_rank-1)+'"':''} data-a="${s.quality?.directions?.length?'mainlines':'fcPanel:industries'}">
      <span class="fc-kicker">${ic('grid')}行业方向${g?' · 周涨幅第 '+g.week_rank:''}</span>
-     ${g?'<b>'+esc(g.name)+' '+ret(g.gain1,1)+'</b><small>'+g.weekly_up+' / '+g.valid+' 家上涨 · 看产业主线</small>':
+     ${g?'<b>'+esc(g.name)+' '+ret(g.gain1,1)+'</b><small>'+g.weekly_up+'/'+g.valid+' 上涨 · '+(typeof mlHeadline==='function'?mlHeadline(g):'看产业主线')+'</small>':
       '<b>查看行业共振</b><small>周涨幅比较资料不足</small>'}
     </button>
    </div>
@@ -238,7 +270,7 @@ function fcWeek(ui,s,rows,original){
   return `<div class="fc-split" data-fc-split>
    <div class="fc-list">
     ${rdTools(ui,s,original,rows)}
-    ${rows.length?`<div class="fc-label"><span>股票 / 依据</span><span>近 26 周</span><span class="end">周涨跌</span><span class="end">综合分</span><span class="end" title="星标用于试算，方框用于对比">操作</span></div>
+    ${rows.length?`<div class="fc-label"><span>股票 / 依据</span><span>近 26 周</span><span class="end">周涨跌</span><span class="end">综合分</span><span class="end" title="星标用于试算，方框用于对比">星标 对比</span></div>
     ${rows.map(row=>fcRow(ui,s,row)).join('')}
     <div class="fc-list-end"><small class="fc-desktop">↑ ↓ 换股　·　回车看诊断</small><small>点分数看依据</small></div>`:
     '<div class="empty">当前范围没有股票。'+(ui.rdCap?btn('rdClearFilters','清除筛选','','link'):btn('short:market','看全市场','','link'))+'</div>'}
@@ -272,7 +304,7 @@ function fcDetail(ui,s,k,item){
     </div>
     <div class="fc-caution">${[...new Set([insight,ui.accountBlock,risk].filter(Boolean))].map(esc).join(' · ')}</div>
   </div>`
-  const detail=`<div class="fc-facts">
+  const detail=`${ui.cw?cwHint(ui,s,k):''}<div class="fc-facts">
      ${metric('上涨效率',rdEfficiency(x))}${metric('半年走势',rdPath(q))}
      ${metric('13 周涨幅',ret(r.r13))}${metric('同业上涨',x?.peers?x.up+' / '+x.peers+' 家':'资料不足')}
    </div>
@@ -280,7 +312,7 @@ function fcDetail(ui,s,k,item){
    <small>${esc(wdStrengthStage(s,k))} · ${esc(s.day)} 周线 · 前复权</small></div>
    <div class="fc-actions row wrap"><div class="flex wrap">
      ${ui.canFollow?`<button data-a="shortFollow:${k}" class="btn" data-short-follow="${k}" aria-pressed="${!!follow}">${weeklyUI.ic('book')}${follow?'已长期观察':'长期观察'}</button>`:''}
-     ${btn('watch:'+k,ui.watches.has(k)?'已星标':'加星标','star',ui.watches.has(k)?'btn on':'btn')}
+     ${btn('watch:'+k,ui.watches.has(k)?'已星标':'星标试算','star',ui.watches.has(k)?'btn on':'btn')}
      ${!ui.original?btn('omit:'+k,'少看该股','','link'):''}</div>
      ${btn((item?'midStock:':'stk:')+k,'完整诊断','stock','btn primary')}</div>`
   return {caption,detail}

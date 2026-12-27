@@ -67,6 +67,26 @@ def _observation(days, close, t, ids, benchmark, rank, gain):
     )
 
 
+def cohort(close, members, day, age):
+    """Hold the original constituent list fixed; never replace missing quotes."""
+    prices = close[:, members]
+    base, last = prices[-1 - age], prices[-1]
+    valid = np.isfinite(base) & (base > 0) & np.isfinite(last) & (last > 0)
+    ma = prices[-10:].mean(0)
+    ma_valid = valid & np.isfinite(ma) & (ma > 0)
+    enough = valid.sum() >= max(5, len(members) * 0.8)
+    return dict(
+        day=day,
+        age=age,
+        size=len(members),
+        valid=int(valid.sum()),
+        held=int((last[valid] >= base[valid]).sum()),
+        gain=float(np.median(last[valid] / base[valid] - 1)) if enough else None,
+        ma=int((last[ma_valid] > ma[ma_valid]).sum()),
+        ma_valid=int(ma_valid.sum()),
+    )
+
+
 def enrich(rows, weeks, pools, axis, close, market):
     """Rank each observation in its own universe. Need eight weeks for a 4+4 scan."""
     if len(weeks) < 14:
@@ -83,6 +103,7 @@ def enrich(rows, weeks, pools, axis, close, market):
     end = len(days) - 1
     codes = {i: s for s, i in axis.items()}
     ranks, starts, latest = {}, {}, {}
+    cohorts = defaultdict(list)
     prior, old = {}, {}
     for t in range(max(13, len(days) - min(8, len(pools))), len(days)):
         groups = dict(_members(pools[t - len(days)], axis, close, t))
@@ -95,6 +116,11 @@ def enrich(rows, weeks, pools, axis, close, market):
         idx = bench(t, t - 1)
         if t == end:
             latest = groups
+        elif end - t <= 4:
+            for name, ids in groups.items():
+                snap = cohort(close, ids, days[t], end - t)
+                snap["week_rank"] = ranks[t][name]
+                cohorts[name].append(snap)
         if t == end - 4:
             for name, ids in groups.items():
                 gains = close[t, ids] / close[t - 13, ids] - 1
@@ -174,6 +200,7 @@ def enrich(rows, weeks, pools, axis, close, market):
             and r["advancing"] * 2 < r["peers"]
         )
         r.update(
+            cohorts=cohorts[name],
             gain1=float(moves[-1]),
             prev4=prev,
             week_rank=ranks[end][name],

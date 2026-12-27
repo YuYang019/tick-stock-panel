@@ -77,12 +77,23 @@ def screen(keys, close, eligible, opening, upper, amount):
     )
 
 
+def _closes(files):
+    # A timestamp or another optional quote field may come and go between
+    # sessions. Still reject a missing price, date or instrument column.
+    schema = pl.read_parquet_schema(files[0])
+    columns = ("date", "symbol", "close")
+    return pl.scan_parquet(
+        list(files),
+        schema={k: schema[k] for k in columns},
+        extra_columns="ignore",
+        hive_partitioning=False,
+    ).collect()
+
+
 def _arrays(root, sessions, raw, features):
     days, files = zip(*sessions, strict=True)
     dates = pl.DataFrame({"date": days}).with_row_index("i")
-    quotes = (
-        extension._quotes(list(files), []).select("date", "symbol", "close").collect()
-    )
+    quotes = _closes(files)
     axis = quotes.select("symbol").unique().sort("symbol").with_row_index("j")
 
     def grid(table, cols):

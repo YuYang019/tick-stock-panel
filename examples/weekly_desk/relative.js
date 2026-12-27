@@ -106,6 +106,7 @@ function mountWeeklyChart(el,ctx,options){
     session.period=native.period
     session.live=options.live
     if(options.breakoutLevel>0&&options.latest)native.level=options.breakoutLevel
+    if(options.watchLevel>0)native.level=options.watchLevel
   }
   const chart=session?.chart||ctx.ui?.mountStockChart?.(target,native)
   if(session){

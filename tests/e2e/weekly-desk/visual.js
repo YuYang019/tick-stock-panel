@@ -44,9 +44,14 @@ async function theme(page, dark) {
 
 async function tableReady(app) {
   if (await app.locator('[data-a="homeTen"].on').count()) {
-    const options = app.locator('[data-a="fcOptions"][aria-expanded="false"]')
-    if (await options.count()) await options.click()
-    await app.locator('[data-a="recap:focus"]').click()
+    // The category buttons exist (collapsed) before the public board has
+    // finished loading its toolbar. Wait for the control a user can operate.
+    const options = app.locator('[data-a="fcOptions"]')
+    await expect(options).toBeVisible({ timeout: 60000 })
+    if ((await options.getAttribute('aria-expanded')) === 'false') await options.click()
+    const focus = app.locator('[data-a="recap:focus"]')
+    await expect(focus).toBeVisible()
+    await focus.click()
   }
   const rows = app.locator('.recap-row[data-source]')
   await expect(rows).toHaveCount(5)

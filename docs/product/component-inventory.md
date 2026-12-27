@@ -12,7 +12,9 @@
 | 批次与模拟盘 | [批次接口](../../backend/app/api/lots.py)、[持仓视图](../../examples/weekly_desk/holdings.js)、[账户摘要](../../examples/weekly_desk/book.js) | lotsList、lotSave、lotDelete 操作登记批次。删除按 ID 连带关联提醒。paperAccounts、paperOverview 在观察台只读 |
 | 行情、时效、预警 | [周快照](../../examples/weekly_desk/backend/extension.py)、[盘后任务](../../examples/weekly_desk/backend/daily_watch.py)、[证据](../../examples/weekly_desk/backend/evidence.py) | 展示完成周、最新成功日、缺数与滞后。对照图表、列表与导出的量比基准，禁止把日线修复当作周线放行 |
 | 排序、交易规则 | [分类与顺序](../../examples/weekly_desk/priority.js)、[分值](../../examples/weekly_desk/backend/scores.py)、[规则](../../examples/weekly_desk/rules.js)、[试算](../../examples/weekly_desk/backend/advice.py) | 研究分按全池排序，个人偏好仅作用于目标展示。参考股数遵守资金约束，参数可选范围检查前后端契约 |
-| 选股看图与本周变化 | [选中股与变化](../../examples/weekly_desk/focus.js)、[布局](../../examples/weekly_desk/focus.css.js)、[导航和卸载](../../examples/weekly_desk/desk.js) | 复用宿主行情，单一主图按日期和价格核对，窄屏卸载。个人已看状态只保存在本页当周 |
+| 选股看图与本周变化 | [选中股与变化](../../examples/weekly_desk/focus.js)、[布局](../../examples/weekly_desk/focus.css.js)、[导航和卸载](../../examples/weekly_desk/desk.js) | 复用宿主行情，单一主图按日期和价格核对，窄屏卸载。已看按周和事件保留，个人风险优先，同一股票只报一行 |
+| 跨周自动跟踪 | [固定价位和历史价格](../../examples/weekly_desk/backend/continuity.py)、[浏览器记录与看图](../../examples/weekly_desk/carry.js)、[样式](../../examples/weekly_desk/carry.css.js) | 一股多周分开记录，日收待确认，缺价不猜，静默不改持仓风险或自选 |
+| 名单表现与遗漏 | [名单和经过](../../examples/weekly_desk/cohort.js)、[成交归因](../../examples/weekly_desk/ledger.js)、[跨周验收](../../tests/e2e/weekly-desk/continuity.spec.js) | 起始周全池固定，首次展示与主动打开分开。关联成交仅在当前页面会话，历史与公开任务不读 |
 | 阅读和复盘 | [排序与对比](../../examples/weekly_desk/reading.js)、[上期表现与评分回测](../../examples/weekly_desk/study.js) | 先排全榜再分页，恢复排序不清筛选。公开固定名单与个人成交分开 |
 | 优先研究 | [默认队列](../../examples/weekly_desk/backend/priority_snapshot.py)、[跟踪视图](../../examples/weekly_desk/shortlist.js) | 冻结周截面、四周去重，个人偏好仅过滤首页 |
 | 组合风险 | [分项](../../examples/weekly_desk/backend/portfolio_risk.py)、[判断](../../examples/weekly_desk/backend/review_decision.py)、[账户页](../../examples/weekly_desk/portfolio.js) | 缺资金只限制依赖资金的结果。当前仓不写入公共名单或模拟 |

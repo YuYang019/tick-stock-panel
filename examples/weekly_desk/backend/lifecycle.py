@@ -1,6 +1,6 @@
 """Dated market facts for the desk and public profile. No personal inputs."""
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 import math
 from pathlib import Path
@@ -110,6 +110,21 @@ def rotate(rows, selected, recent):
     return dict(selected=result, changes=changes)
 
 
+def recorded_in_week(frame):
+    """A later batch run must not be mistaken for a contemporaneous list."""
+    try:
+        day = date.fromisoformat(frame["day"])
+        start = datetime.combine(
+            day + timedelta(days=4 - day.weekday()),
+            datetime.min.time(),
+            timezone(timedelta(hours=8)),
+        ) + timedelta(hours=16)
+        created = datetime.fromisoformat(frame["created_at"])
+        return start <= created < start + timedelta(weeks=1)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 @lru_cache(maxsize=110)
 def compact(path, revision, stamp, day, version=priority.VERSION):
     frame = priority.load(Path(path), revision, version)
@@ -117,6 +132,7 @@ def compact(path, revision, stamp, day, version=priority.VERSION):
         return None
     return dict(
         version=version,
+        recorded=recorded_in_week(frame),
         source_id=frame.get("source_id"),
         revision=revision,
         ranks={r["symbol"]: r["rank"] for r in frame["rows"]},
@@ -161,6 +177,52 @@ def archive(view, span=52):
     return result
 
 
+def review_boards(snapshots, requested):
+    """Preserve live lists. Replay late lists with a fixed four-week warm-up.
+
+    A background block can begin at any date. Its first selected list then
+    had no prior exclusions. Reconstruct from verified raw ranks and alerts
+    in an identical window, without writing to the archive or changing ranks.
+    An absent week invalidates a reconstruction, never a live publication.
+    """
+    days = sorted(snapshots)
+    wanted = set(requested)
+    prepared = {}
+    result = {}
+
+    def valid(row):
+        return row and row.get("version") == priority.VERSION
+
+    for i, day in enumerate(days):
+        row = snapshots[day]
+        if day not in wanted or not valid(row):
+            continue
+        if row.get("recorded"):
+            result[day] = row
+            continue
+        if i < 4:
+            continue
+        window = days[i - 4 : i + 1]
+        if not all(valid(snapshots[stamp]) for stamp in window):
+            continue
+        history = []
+        for stamp in window:
+            item = snapshots[stamp]
+            if item.get("recorded"):
+                selected = item["selected"]
+            else:
+                if stamp not in prepared:
+                    alerted = set(item["alerts"])
+                    prepared[stamp] = [
+                        dict(symbol=k, alert=k in alerted)
+                        for k in sorted(item["ranks"], key=item["ranks"].get)
+                    ]
+                selected = tuple(priority.choose(prepared[stamp], history))
+            history.append(dict(selected=selected))
+        result[day] = dict(row, selected=history[-1]["selected"], reconstructed=True)
+    return result
+
+
 def _previous_picks(frame, snapshots):
     """Carry just the membership of the verified previous board, never returns."""
     day = frame.get("previous_day")
@@ -182,6 +244,7 @@ def _previous_picks(frame, snapshots):
         version=priority.VERSION,
         source_id=row["source_id"],
         revision=row["revision"],
+        reconstructed=bool(row.get("reconstructed")),
         page=1,
         full=len(ranks),
         total=len(symbols),
@@ -192,6 +255,7 @@ def _previous_picks(frame, snapshots):
 
 def reading(view, frame):
     snapshots = archive(view, 53)
+    verified = review_boards(snapshots, list(snapshots)[-5:])
     past = []
     for day, row in snapshots.items():
         if day == view.day:
@@ -232,7 +296,15 @@ def reading(view, frame):
     return dict(
         rotation=fresh,
         rotation_ready=complete,
-        previous_picks=_previous_picks(frame, snapshots),
+        previous_picks=_previous_picks(frame, verified),
+        recent_picks=[
+            item
+            for day in list(snapshots)[-5:]
+            if day < view.day
+            and (
+                item := _previous_picks(dict(day=view.day, previous_day=day), verified)
+            )
+        ],
         entered100=first100,
         watched100=sorted(seen),
     )

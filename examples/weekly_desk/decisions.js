@@ -324,7 +324,9 @@ export function createWeeklyJournal(){
     }
     return releaseHistory
   }
-  return {edit,mount,size,symbols(day){
+  return {edit,mount,size,decision(day,symbol){
+    return journal.get(day)?.entries.findLast(x=>x.symbol===symbol||!x.symbol&&x.original===symbol)
+  },symbols(day){
     return new Set([...journal].filter(([date])=>date<=day).flatMap(([,week])=>week.entries.map(e=>e.symbol||e.original)))
   },dispose(){
     disposed=true

@@ -86,8 +86,17 @@ function rdPriorRows(s,day,v){
   return v.items.map(row=>{
     const k=row.symbol,r=s.stocks[k],a=r?.prev_close,b=r?.close
     const gain=a>0&&b>0&&Number.isFinite(a)&&Number.isFinite(b)?b/a-1:null
-    return {k,rank:row.rank,name:r?.name||k,gain,stage:s.insights?.rows[k]?.weekly?.stage}
+    return {k,rank:row.rank,name:r?.name||k,gain,stage:s.insights?.rows?.[k]?.weekly?.stage}
   })
+}
+async function rdPreviousBoard(ctx,s,day,alive,verifiedOnly=false){
+  const pending=typeof wdShortRequests==='undefined'?null:wdShortRequests.get(s.insights)?.task
+  const board=s.shortlist||await pending?.catch(()=>null)
+  if(!alive())return null
+  const prior=board?.day===s.day&&board.previous_day===day?board.previous_picks:null
+  if(verifiedOnly&&prior?.day!==day)return null
+  const v=prior?.day===day?prior:await ctx.api.extensionRequest('research.weekly-desk','priority?view=picks&size=10&as_of='+friday(day),{timeoutMs:180000,quiet:true})
+  return alive()?{board:v,rows:rdPriorRows(s,day,v)}:null
 }
 async function rdLastWeek(node,ctx,s){
   const {ret,btn}=weeklyUI,days=s.quality?.days
@@ -99,15 +108,9 @@ async function rdLastWeek(node,ctx,s){
   }
   node.innerHTML='<div class="pad sm" role="status">正在核对 '+esc(day)+' 的优先十只…</div>'
   try{
-    // The current public board already validated up to 53 historical snapshots.
-    // A direct entry into review or a gap can still use the older read path.
-    const pending=typeof wdShortRequests==='undefined'?null:wdShortRequests.get(s.insights)?.task
-    const board=s.shortlist||await pending?.catch(()=>null)
-    if(!node.isConnected)return
-    const prior=board?.day===s.day&&board.previous_day===day?board.previous_picks:null
-    const v=prior?.day===day?prior:await ctx.api.extensionRequest('research.weekly-desk','priority?view=picks&size=10&as_of='+friday(day),{timeoutMs:180000,quiet:true})
-    if(!node.isConnected)return
-    const rows=rdPriorRows(s,day,v)
+    const result=await rdPreviousBoard(ctx,s,day,()=>node.isConnected)
+    if(!result)return
+    const {rows}=result
     if(!rows.length){node.innerHTML='<p class="hint">当周没有入选股票。</p>';return}
     const valid=rows.filter(t=>t.gain!=null)
     const average=valid.length?valid.reduce((a,t)=>a+t.gain,0)/valid.length:null

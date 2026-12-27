@@ -18,6 +18,18 @@ function mountDesk(el,ctx){
   const workbench=typeof wdWatchState==='function'
   const viewer=workbench&&typeof vwDetail==='function'
   const portal={}
+  if(viewer&&typeof cwStore==='function'){
+    ui.cw=cwStore(doc.defaultView)
+    ui.cwNote=(key,day)=>{
+      const entry=journal.decision(day,key)
+      if(entry)return entry
+      try{
+        const v=JSON.parse(doc.defaultView.localStorage.getItem('weekly-desk.thesis.v1.'+key))
+        if(v?.day===day&&typeof v.reason==='string'&&typeof v.invalidation==='string')return v
+      }catch{/* Reading local research is optional. */}
+      return null
+    }
+  }
   if(viewer)Object.assign(ui,{fcBars:26,fcSymbol:'',fcRead:new Set(),obsPref:wmMode(),midScope:'pick',midKind:'',midPage:0,midSort:'',midDir:-1,midSearch:'',pane:0})
   if(typeof drStore==='function')ui.library=drStore(doc.defaultView)
   let researchDirty=false
@@ -45,7 +57,7 @@ function mountDesk(el,ctx){
         (doc.activeElement===doc.body||target.contains(doc.activeElement)))main.focus({preventScroll:true})
     })
   },true)
-  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}</style><div class="wd5">
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}</style><div class="wd5">
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
@@ -120,7 +132,7 @@ function mountDesk(el,ctx){
       let message='已加入本页判断记录，完整记录请在离开前导出'
       if(dest.querySelector('[data-save-note]')?.checked){
         try{
-          win.localStorage.setItem(key,JSON.stringify({day:data.day,reason:entry.reason,invalidation:entry.invalidation}))
+          win.localStorage.setItem(key,JSON.stringify({day:data.day,action:entry.action,at:entry.at,reason:entry.reason,invalidation:entry.invalidation}))
           message='已在本机保留最新依据和失效条件，完整记录仍需导出'
         }catch{message='仅保存到本页，本机存储不可用，请导出判断记录'}
       }
@@ -130,7 +142,7 @@ function mountDesk(el,ctx){
     }})
     const footer=dest.querySelector('footer')
     if(currentWeek()&&footer){
-      footer.insertAdjacentHTML('beforebegin','<label class="mt"><input type="checkbox" data-save-note> 在本浏览器保留该股最新依据和失效条件</label><small>仅自己使用的设备建议开启。与系统自选备注分开，保存会替换本机旧摘要。</small>')
+      footer.insertAdjacentHTML('beforebegin','<label class="mt"><input type="checkbox" data-save-note> 在本浏览器保留最新判断、时间、依据和失效条件</label><small>仅自己使用的设备建议开启。与系统自选备注分开，保存会替换本机旧摘要。</small>')
     }
   }
   function paintNote(){
@@ -150,9 +162,10 @@ function mountDesk(el,ctx){
   function guide(){
     drawer('周线观察台',`<div class="hint">先看持仓和大盘，再看本周变化与推荐。研究提示不会自动下单。</div>
      <h3 class="gap">看推荐和风险</h3>
-     <p class="mt">在「投资工作台」点大盘，查看开仓和加仓条件。点「本周变化」，先查持仓风险和关注股，再展开市场个股。标为已看仅在本页本周有效，随时可以撤销。</p>
+     <p class="mt">在「投资工作台」点大盘，查看开仓和加仓条件。点「本周变化」，先查持仓风险和关注股，再展开市场个股。已看状态在本机按周保留，随时可撤销。新变化会重新提示。</p>
      <p class="mt">宽屏点股票切换右图，再点一次或按回车打开诊断。上下键换股，Esc 返回。窄屏点股票直接看图。优先十只按推荐顺序展示，点「分类筛选」查来源、偏好和原始名单。</p>
      <p class="mt">周中有新的有效日收时自动显示周中异动，周五北京时间 16 点后核对完整交易周。周中变化不改写上周综合分。</p>
+     <p class="mt">跨周跟踪自动复核公开优先十只、本机首页和长期观察。离榜后仍跟到记录后的第 4 个完整交易周。点「跨周跟踪」查看原价、静默或恢复某次记录，也可清除本机记录。</p>
      <h3 class="gap">筛选和比较</h3>
      <p class="mt">在「机会发现」选择名单，先全表排序再分页。点分数看依据，勾选两到三只做同周对比。「恢复排序」保留已有筛选。「清除筛选」保留对比对象。</p>
      <h3 class="gap">星标、观察和持仓</h3>
@@ -248,6 +261,8 @@ function mountDesk(el,ctx){
       if($('#wb-below'))miniCharts()
       return mountHoldings(dest,ctx,{getSnapshot,holdingLocks,session,data,tape:ui.tape,rules:ui.rules,watch:ui.watches,
         onSource:paper=>{
+          if(session.cwSource!==undefined&&session.cwSource!==paper)ui.cwLedger=null
+          session.cwSource=paper
           // Store only the request to show registered lots in this tab, never quantities or cash.
           try{
             if(paper)win.sessionStorage.removeItem('weekly-desk.show-lots')
@@ -318,6 +333,7 @@ function mountDesk(el,ctx){
     target.replaceChildren()
   }
   function miniCharts(){
+    if(ui.cw&&data)cwCaptureVisible(body,ui,data)
     if(viewer&&ui.view===0&&!ui.stock&&!ui.replay){
       journeyList(body,ctx,ui,data)
       repairBoard(body,ctx,ui,data,(k,anchor)=>{
@@ -350,10 +366,12 @@ function mountDesk(el,ctx){
     const original=data.model.tracks.get(k)?.entry
     const move=ui.moveGroup?.get(k)
     const entry=weeklyAlert(data,r)?{day:data.day,h4:r.h4,label:'预警'}:r.trend_rank||r.reversal_rank?{day:data.day,h4:r.trend_rank?r.phase_v1?.h4:null,label:'触发'}:r.lead?null:original
+    const record=ui.cwChart?cwChartEntry(ui,data,k):null
+    const watchLevel=record&&!record.revised&&record.kind<=2&&record.level>0?record.level:null
     const relativeHost=$('[data-vw-rs]')
     return mountWeeklyChart(target,ctx,{symbol:k,stock:r,day:data.day,market:data.market,
       relativeHost,session:relativeHost?portal:null,live:ui.live,
-      breakoutLevel:ui.live&&move?.kind==='突破'?move.level:null,
+      watchLevel,breakoutLevel:ui.live&&move?.kind==='突破'?move.level:null,
       attachEvents:workbench&&data.insights&&$('[data-life]')?update=>journeyAttach(body,ctx,data,k,ui,update,anchor=>{
         ui.replayAt=anchor
         go('wpReplay:'+k)
@@ -428,7 +446,13 @@ function mountDesk(el,ctx){
         if(ui.study){rdStudy(dest);box.scrollTop=y;return}
         if(overview){
           dest.innerHTML='<div data-last-week></div>'+(ui.library?drReview(ui.library,data,ui.canFollow?ui.fills:[]):'')
-          rdLastWeek(dest.querySelector('[data-last-week]'),ctx,data)
+          const last=dest.querySelector('[data-last-week]')
+          if(ui.cw)releasePage=crMount(last,ctx,data,ui,()=>{
+            // The placeholder may be shorter than the list, card and search
+            // we are returning to. Restore after the first matching response.
+            if(y>0)box.scrollTop=y
+          })
+          else rdLastWeek(last,ctx,data)
           box.scrollTop=y
           return
         }
@@ -443,7 +467,16 @@ function mountDesk(el,ctx){
           },symbol=>!!data.stocks[symbol])
           return
         }
-        if(ui.ledger){releasePage=wdLedger(dest,ctx,data,currentWeek(),workbench?(rounds,fills)=>{const ok=saveRounds({...ui.rounds,imported:rounds});if(ok)ui.fills=fills;return ok}:null);box.scrollTop=y;return}
+        if(ui.ledger){
+          const sync=workbench?(rounds,fills)=>{
+            const ok=saveRounds({...ui.rounds,imported:rounds})
+            if(ok)ui.fills=fills
+            return ok
+          }:null
+          releasePage=wdLedger(dest,ctx,data,currentWeek(),sync,ui.cw&&currentWeek()?book=>{ui.cwLedger=book}:null)
+          box.scrollTop=y
+          return
+        }
       }
       let restored=false
       releasePage=mountWeeklyReview(dest,ctx,{day:snapshot.day,model:data?.model,dynamic:ui.dynamic,trendSymbol:ui.trendSymbol,
@@ -486,9 +519,12 @@ function mountDesk(el,ctx){
         }
       }
     }
-    if(data?.priority&&!ui.replay&&typeof wdShortLoad==='function'&&((ui.view<=1&&!ui.stock)||(ui.stock&&!data.shortlist&&body.querySelector('[data-rank-for]')))){
+    if(data?.priority&&!ui.replay&&typeof wdShortLoad==='function'&&((ui.view<=1&&!ui.stock)||(ui.cw&&ui.view===2&&ui.sub===1&&!ui.stock&&!data.shortlist)||(ui.stock&&!data.shortlist&&body.querySelector('[data-rank-for]')))){
       const captured=data
-      wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts)
+      wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,()=>{
+        refreshCarry()
+        if(ui.cw&&ui.view===2&&ui.sub===1&&!ui.stock&&captured.shortlist)render(box.scrollTop)
+      })
     }
     box.scrollTop=y
     if($('#wm-find'))$('#wm-find').value=ui.midSearch
@@ -504,13 +540,14 @@ function mountDesk(el,ctx){
   function reset(view,mode=0,sub=0){
     close()
     ++planToken
-    Object.assign(ui,{view,mode,sub,fcPanel:'',fcUnread:false,fcPublic:false,fcOptions:false,fcOriginal:null,fcSymbol:'',fcBars:26,study:false,jrFilter:null,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
+    Object.assign(ui,{view,mode,sub,cwChart:'',fcPanel:'',fcUnread:false,fcPublic:false,fcOptions:false,fcOriginal:null,fcSymbol:'',fcBars:26,study:false,jrFilter:null,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
       recap:workbench?'ten':'focus',showPicks:false,filter:mode===6?'intact':'all',qSector:false,group:0,wick:'',qWatch:false,clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
   }
   function syncFollow(){
     if(disposed)return
     const current=currentWeek()
     ui.observed=current?longTerm.members:new Set()
+    if(ui.cw&&current&&data)cwRememberLong(ui,data)
     if(typeof wdShortFollow==='function')wdShortFollow(body,ui)
     if(viewer&&data&&ui.view===0&&!ui.stock&&!ui.replay)fcSyncHome(body,ui,data)
     const count=current&&!ui.replay&&longTerm.known?longTerm.members.size:null
@@ -553,6 +590,8 @@ function mountDesk(el,ctx){
       returnY=parent.y
     }
     const replace=!!ui.stock
+    if(ui.cw)cwOpened(ui,data,k)
+    ui.cwChart=''
     ui.moveGroup=null;ui.pane=ui.inspectGap?2:0
     ui.replay=''
     ui.stock=k
@@ -585,10 +624,11 @@ function mountDesk(el,ctx){
       ui.view===0?((ui.recapHeld||ui.summary?.held)?.some(i=>i.symbol===k)?'本周复盘 · 我的持仓':'本周复盘 · 本周观察'):nav[ui.view]
     if(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&typeof wdShortOrigin==='function')ui.origin=wdShortOrigin(ui)
     if(ui.view===0&&ui.openedShort)ui.origin='本周复盘 · 优先研究'
-    if(parent)ui.origin=parent.lastWeek?'投资复盘 · 名单表现':'往期追踪 · 第 '+(parent.state.reviewState?.page||1)+' 页'
+    if(parent)ui.origin=parent.cwInspect?'本周变化':parent.cwReturn?'跨周跟踪':parent.lastWeek?'投资复盘 · 名单表现':'往期追踪 · 第 '+(parent.state.reviewState?.page||1)+' 页'
     const keys=ui.view===1?(ui.mode===4&&!ui.qSector?data.sec[ui.sec]?.stocks:weeklyScreens(ui,data).listed()):
       Array.from(body.querySelectorAll('[data-a^="stk:"],[data-holding],.tp-stock[data-symbol]'),e=>e.dataset.holding||e.dataset.symbol||e.dataset.a.split(':')[1])
     const held=(ui.recapHeld||ui.summary?.held||[]).map(i=>i.symbol)
+    ui.cwChart=parent?.cwInspect||parent?.cwReturn?.chart||''
     const group=ui.view===2&&ui.followRows?.includes(k)&&(ui.sub===1||$('#wb-below'))?ui.followRows:ui.view===0&&ui.openedShort?ui.openedShort:ui.view===0&&held.includes(k)?held:
       ui.view===0&&body.querySelector('.recap-row[data-a="stk:'+k+'"]')?
         Array.from(body.querySelectorAll('.recap-row[data-a^="stk:"]'),row=>row.dataset.a.split(':')[1]):keys
@@ -602,8 +642,13 @@ function mountDesk(el,ctx){
     if(ui.view===0&&body.querySelector('.wm-card .jr-away')&&body.querySelector('.wm-card [data-a$=":'+k+'"].jr-priority')){
       ui.source=Array.from(body.querySelectorAll('.wm-card .jr-priority'),row=>row.dataset.a.split(':')[1])
     }
+    if(ui.cwChart){
+      const options=cwGroup(cwCollect(ui,data).filter(r=>!r.muted&&data.stocks[r.k]&&cwChartKey(r)===ui.cwChart)).map(a=>a[0].k)
+      ui.source=options.includes(k)?options:[k]
+    }
     if(mainline){ui.source=mainline.codes;ui.origin=mainline.reading?'同周对比':'产业主线 · '+mainline.name}
     ui.openedShort=null
+    if(ui.cw&&!parent)cwOpened(ui,data,k)
     ui.stock=k
     ui.live=!!currentWeek()&&(!!midweek||ui.view===2||ui.view===0&&!!(ui.tape?.tracking?.day>data.day||ui.watches.has(k)||held.includes(k)))
     ui.period=data.stocks[k].lead?26:52
@@ -641,7 +686,7 @@ function mountDesk(el,ctx){
   // Keep private filters and symbols in memory. Only an opaque index goes into
   // the host router's history. A new week invalidates the entire stack.
   const win=doc.defaultView,history=win.history,tabState=new Map(),pages=new Map()
-  const fields='fcPanel fcUnread fcPublic fcOptions fcOriginal fcSymbol fcBars study jrFilter midScope midPage midSearch midKind midSort midDir view sub historyList waveFilter sortBy rdMode rdCap proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
+  const fields='cwReview fcPanel fcUnread fcPublic fcOptions fcOriginal fcSymbol fcBars study jrFilter midScope midPage midSearch midKind midSort midDir view sub historyList waveFilter sortBy rdMode rdCap proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
   let serial=0,active=0
   function remember(){
     const page={asOf,state:Object.fromEntries(fields.map(key=>[key,ui[key]])),y:box.scrollTop,
@@ -654,6 +699,7 @@ function mountDesk(el,ctx){
     if(page.asOf!==asOf)return load(page.asOf,null,null,page)
     Object.assign(ui,page.state)
     render(page.y)
+    if(page.cwReturn){Object.assign(ui,page.cwReturn.filters);showCarry(page.cwReturn.key,page.cwReturn.y)}
     if(page.group!=null)go('industryPeek:'+page.group)
     if(page.readingY!=null&&ui.rdCodes?.length>=2){go('rdCompare');$('#sheet-content').closest('.sheet').scrollTop=page.readingY}
     if(page.mainlineY!=null){go('mainlines');$('#sheet-content').closest('.sheet').scrollTop=page.mainlineY}
@@ -674,7 +720,7 @@ function mountDesk(el,ctx){
   function pushDetail(){
     if(!history||!win.location.protocol.startsWith('http'))return
     const id=++serial
-    pages.set(id,{page:tabState.get(ui.view),moveGroup:ui.moveGroup,pane:ui.pane,stock:ui.stock,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period})
+    pages.set(id,{page:tabState.get(ui.view),cwChart:ui.cwChart,moveGroup:ui.moveGroup,pane:ui.pane,stock:ui.stock,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period})
     history.replaceState({...history.state,desk:-id},'')
     history.pushState({...history.state,desk:id,idx:(history.state?.idx??0)+1},'')
     active=id
@@ -685,9 +731,19 @@ function mountDesk(el,ctx){
     active=id>0?id:0
     if(id<0)return restorePage(record.page)
     reset(record.page.state.view)
-    Object.assign(ui,record.page.state,{moveGroup:record.moveGroup,pane:record.pane,stock:record.stock,source:record.source,origin:record.origin,live:record.live,period:record.period})
+    Object.assign(ui,record.page.state,{cwChart:record.cwChart,moveGroup:record.moveGroup,pane:record.pane,stock:record.stock,source:record.source,origin:record.origin,live:record.live,period:record.period})
     render()
   }
+  const markVisible=()=>{if(ui.cw&&data&&!disposed)cwCaptureVisible(body,ui,data)}
+  function syncCarry(event){
+    if(!ui.cw||(event.key!=null&&event.key!==cwKey)||!ui.cw.refresh()||!data||!currentWeek())return
+    ui.fcRead=new Set(ui.cw.week(data.day).read)
+    if(!ui.stock&&ui.view===0)fcSyncHome(body,ui,data)
+    if(!ui.stock&&ui.view===3&&body.querySelector('.cr-last'))render(box.scrollTop)
+    if($('[data-cw-key]'))refreshCarry()
+  }
+  win.addEventListener('storage',syncCarry)
+  doc.addEventListener('visibilitychange',markVisible)
   win.addEventListener('popstate',pop)
   function savePreferences(prefs){
     try{localStorage.setItem(wdPreferenceKey,JSON.stringify(prefs))}
@@ -709,6 +765,40 @@ function mountDesk(el,ctx){
     ui.followPage=ui.shortPage=0
     render(box.scrollTop)
   })
+  function showCarry(k='',scroll=0){
+    const node=drawer('跨周自动跟踪',cwWatchPanel(ui,data,k))
+    const sheet=node.closest('.sheet')
+    const form=node.querySelector('[data-cw-find]')
+    if(form){
+      form.onsubmit=e=>{
+        e.preventDefault()
+        ui.cwQuery=form.querySelector('input').value.trim()
+        showCarry()
+      }
+      form.querySelector('[data-cw-origin]').onchange=e=>{
+        ui.cwDay=e.target.value
+        showCarry()
+      }
+    }
+    if(ui.canFollow&&ui.cw&&!ui.cw.off)cwBindTarget(node,ui,data,(symbol,added)=>{
+      if(!added&&ui.cwChart==='personal'&&ui.stock===symbol)ui.cwChart=''
+      if(ui.view===0&&!ui.stock){fcSyncHome(body,ui,data);focusDesk?.sync()}
+      if(ui.stock||ui.view===2&&ui.sub===1)render(box.scrollTop)
+      showCarry(added?symbol:k)
+      toast(added?'已保存，原位仍自动跟踪':'已取消自定提醒，原位继续跟踪')
+    })
+    sheet.classList.add('cw-sheet')
+    sheet.scrollTop=scroll
+    if(scroll>sheet.scrollTop+1&&(!data.shortlist||!data.waves))sheet.dataset.cwScroll=String(scroll)
+  }
+  function refreshCarry(){
+    if(!ui.cw||!data)return
+    const panel=$('[data-cw-key]')
+    if(panel&&!panel.contains(root.activeElement)){
+      const sheet=panel.closest('.sheet')
+      showCarry(panel.dataset.cwKey,Number(sheet.dataset.cwScroll)||sheet.scrollTop)
+    }
+  }
   function go(action,origin){
     const [a,v]=action.split(':')
     let y=0
@@ -825,6 +915,73 @@ function mountDesk(el,ctx){
       return
     }
     if(a==='homeTen'){ui.recap='ten';ui.original=false;ui.fcOptions=false;return render(box.scrollTop)}
+    if(data&&ui.cw&&a.startsWith('cw')){
+      const panel=$('[data-cw-key]'),key=panel?.dataset.cwKey||''
+      const pos=panel?.closest('.sheet').scrollTop||0
+      if(a==='cwSettings'&&currentWeek())return drawer('本机记录设置',cwStorage(ui))
+      if(a==='cwOpen'){
+        ui.cwFilter='all';ui.cwQuery='';ui.cwDay=''
+        return showCarry(swingCode(v)?v:'')
+      }
+      if(a==='cwFilter'&&['change','all','muted'].includes(v)){
+        ui.cwFilter=v
+        return showCarry()
+      }
+      if(a==='cwEdit'&&currentWeek()&&panel&&swingCode(v)){
+        const select=panel.querySelector('[data-cw-target] select')
+        if(!select||!ui.cw.targets[v])return
+        select.closest('details').open=true
+        select.value=v
+        select.onchange()
+        select.form.querySelector('input').focus()
+        return
+      }
+      if(a==='cwMute'&&currentWeek()&&swingCode(v)&&panel){
+        const day=action.split(':')[2],id=day+'|'+v
+        if(!cwCollect(ui,data).some(r=>r.id===id))return
+        if(!ui.cw.change(day,r=>({...r,muted:r.muted.includes(id)?r.muted.filter(x=>x!==id):r.muted.concat(id)})))toast('浏览器未能保存，刷新后请复核')
+        if(ui.view===0&&!ui.stock){fcSyncHome(body,ui,data);focusDesk?.sync()}
+        if(ui.view===2&&ui.sub===1&&!ui.stock)render(box.scrollTop)
+        return showCarry(key,pos)
+      }
+      if(a==='cwPrivacy'&&currentWeek()){
+        const button=$('[data-a=cwPrivacy]')
+        if(!ui.cw.off&&!button.hasAttribute('data-confirm')){
+          button.setAttribute('data-confirm','')
+          button.textContent='确认清除全部跨周记录并关闭'
+          return
+        }
+        if(!ui.cw.switch(ui.cw.off))return toast('本机保存失败，原有记录未改变')
+        ui.fcRead.clear()
+        close()
+        render(box.scrollTop)
+        return toast(ui.cw.off?'本机跨周记录已清除，留存已关闭':'已开启本机留存')
+      }
+      if(a==='cwInspect'&&swingCode(v)&&data.stocks[v]){
+        const chart=action.split(':')[2]
+        if(!cwCollect(ui,data).some(x=>x.k===v&&cwChartKey(x)===chart&&!x.muted))return
+        const parent=remember()
+        parent.cwInspect=chart
+        cwOpened(ui,data,v)
+        return openStock(v,parent)
+      }
+      if((a==='cwAt'||a==='cwStock')&&panel&&swingCode(v)){
+        const day=action.split(':')[2]
+        if(a==='cwStock'&&!cwCollect(ui,data).some(x=>x.k===v&&cwChartKey(x)===day))return
+        if(a==='cwAt'&&(!swingValidDay(day)||!cwCollect(ui,data).some(x=>x.day===day&&x.k===v)))return
+        close()
+        if(ui.stock&&a==='cwStock'){
+          if(ui.stock!==v)return diagnose(v)
+          ui.cwChart=day
+          return render(box.scrollTop)
+        }
+        const parent=remember()
+        parent.cwReturn={key,y:pos,chart:a==='cwStock'?day:'',filters:{cwFilter:ui.cwFilter,cwQuery:ui.cwQuery,cwDay:ui.cwDay}}
+        if(a==='cwAt')return load(friday(day),v,parent)
+        cwOpened(ui,data,v)
+        return openStock(v,parent)
+      }
+    }
     if(data&&a.startsWith('fc')){
       if(a==='fcScore'&&data.stocks[v])return drawer('为什么是这个分数？',fcScoreCard(ui,data,v))
       if(a==='fcBars'&&[26,52].includes(+v)){ui.fcBars=+v;focusDesk?.sync();return}
@@ -843,7 +1000,7 @@ function mountDesk(el,ctx){
       }
       if(a==='fcPrior'&&swingCode(v)){
         const day=action.split(':')[2]
-        if(!swingValidDay(day)||day!==data.quality?.days?.at(-2))return
+        if(!swingValidDay(day)||day>=data.day||!(day===data.quality?.days?.at(-2)||ui.view===3&&day===ui.cwReview?.day))return
         ui.lastRead=v
         const parent=remember()
         parent.lastWeek=true
@@ -880,6 +1037,7 @@ function mountDesk(el,ctx){
           const id=decodeURIComponent(v)
           if(ui.fcRead.has(id))ui.fcRead.delete(id)
           else ui.fcRead.add(id)
+          if(ui.cw&&currentWeek()&&!ui.cw.off&&!ui.cw.change(data.day,r=>({...r,read:[...ui.fcRead].slice(-1000)})))toast('已看状态仅本页有效，浏览器未能保存')
         }
         fcSyncHome(body,ui,data)
         return
@@ -1034,13 +1192,13 @@ function mountDesk(el,ctx){
       return
     }
     else if(a==='mainPack'){
-      const payload=mlResearch(data,v==null?null:Number(v))
+      const payload=mlResearch(data,v==null?null:Number(v),ui.mainStart)
       if(!payload.items.length)return toast('暂无可分享的行业线索')
       mlShare(drawer('交给外部研究', ''),payload)
       return
     }
     else if(['mainlines','mainOrder','mainAll','mainAge','mainPage','mainRow'].includes(a)){
-      if(ui.mainDay!==data.day)Object.assign(ui,{mainDay:data.day,mainQuery:'',mainPage:0,mainAge:0,mainRow:0,mainAll:false})
+      if(ui.mainDay!==data.day)Object.assign(ui,{mainDay:data.day,mainStart:'',mainQuery:'',mainPage:0,mainAge:0,mainRow:0,mainAll:false})
       if(a==='mainOrder')Object.assign(ui,{mainOrder:v,mainPage:0,mainAge:0,mainRow:0,mainQuery:'',mainAll:false})
       if(a==='mainPage')Object.assign(ui,{mainPage:+v,mainRow:0})
       if(a==='mainAge')Object.assign(ui,{mainAge:+v,mainPage:0,mainRow:0})
@@ -1180,6 +1338,7 @@ function mountDesk(el,ctx){
       const index=a==='vwPick'?source.indexOf(v):(source.indexOf(stock)+source.length+Number(v))%source.length
       if(index<0)return
       ui.stock=source[index]
+      if(ui.cw)cwOpened(ui,data,ui.stock)
       const parent=tabState.get(ui.view)
       if(ui.view===0&&parent&&source.includes(parent.state.fcSymbol))parent.state.fcSymbol=ui.stock
       if(ui.moveGroup){
@@ -1241,7 +1400,7 @@ function mountDesk(el,ctx){
     ui.reportError=!data.leadReady
     if(ui.view===0&&!ui.stock&&!ui.replay&&data.priority){
       const captured=data
-      if(typeof wdShortLoad==='function')wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts)
+      if(typeof wdShortLoad==='function')wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,refreshCarry)
       return controlsForWeek()
     }
     // Do not tear down a chart, an open form or a read-only account on late arrival.
@@ -1305,6 +1464,7 @@ function mountDesk(el,ctx){
     ui.rdCodes=[]
     ui.fcMid=null
     ui.fcRead?.clear()
+    ui.cwFilter='all';ui.cwQuery='';ui.cwDay='';ui.cwLots=false;ui.cwLedger=null;ui.cwReview=null
     session.account=null
     session.heldKeys=session.summary=null
     session.portfolioTab='hold'
@@ -1335,6 +1495,7 @@ function mountDesk(el,ctx){
       if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
         throw Error('行情已更新，请重新扫描')
       data=researchData()
+      if(ui.cw&&currentWeek())ui.fcRead=new Set(ui.cw.week(data.day).read)
       if(ui.library?.state.records.length&&currentWeek()&&data.priority){
         request('research-calendar',asOf).then(r=>{
           if(disposed||token!==generation||!data||r.meta?.day!==data.day||r.meta?.source_id!==data.source_id)return
@@ -1348,9 +1509,11 @@ function mountDesk(el,ctx){
           if(token!==generation||disposed||!data)return
           if(w?.meta?.source_id!==data.source_id||w.meta.day!==data.day||!w.rows||!w.ends?.length)throw Error()
           data.waves=w
+          if(ui.cw&&currentWeek()&&w.ends.length>=5&&w.ends.at(-1)===data.day)ui.cw.expire(w.ends.at(-5))
         }).catch(()=>{if(token===generation&&data)data.waveError=true}).finally(()=>{
-          if(token!==generation||disposed||!data||ui.replay||$('.sheet'))return
+          if(token!==generation||disposed||!data||ui.replay)return
           refreshRounds()
+          refreshCarry()
           if(ui.view===0&&!ui.stock){
             fcSyncHome(body,ui,data)
             focusDesk?.sync()
@@ -1367,7 +1530,7 @@ function mountDesk(el,ctx){
             }
             return
           }
-          if(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&root.activeElement?.id!=='ws-query'||ui.view===2&&ui.sub===1)render(box.scrollTop)
+          if(!$('.sheet')&&(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&root.activeElement?.id!=='ws-query'||ui.view===2&&ui.sub===1))render(box.scrollTop)
         })
       }
       if(currentWeek()&&ctx.api.watchlistGroups){
@@ -1377,6 +1540,7 @@ function mountDesk(el,ctx){
         let show=false
         try{show=win.sessionStorage.getItem('weekly-desk.show-lots')==='1'}catch{}
         if(show){
+          ui.cwLots=true
           const original=data
           ctx.api.lotsList().then(({lots})=>{
             if(token!==generation||ui.view!==0||ui.stock||session.account||!currentWeek()||original.day!==data?.day)return
@@ -1390,7 +1554,11 @@ function mountDesk(el,ctx){
               }).catch(()=>{})
             }
             if(!$('.sheet'))render(box.scrollTop)
-          }).catch(()=>{if(token===generation)toast('暂时无法读取登记持仓，请到持仓页刷新')})
+          }).catch(()=>{if(token===generation)toast('暂时无法读取登记持仓，请到持仓页刷新')}).finally(()=>{
+            if(token!==generation)return
+            ui.cwLots=false
+            if(ui.cw&&data)cwCaptureVisible(body,ui,data)
+          })
         }
       }
       if(report&&!data.leadReady)ui.reportError=true
@@ -1415,7 +1583,12 @@ function mountDesk(el,ctx){
   root.addEventListener('click',e=>{
     if(e.target.classList.contains('overlay'))return go('close')
     const el=e.target.closest('[data-a]')
+    if(el?.dataset.fcIndustry!=null&&data){
+      const index=+el.dataset.fcIndustry
+      Object.assign(ui,{mainDay:data.day,mainOrder:'weekly',mainPage:Math.floor(index/8),mainRow:index%8,mainQuery:'',mainAge:0,mainAll:false,mainStart:''})
+    }
     if(el?.dataset.fcStock&&focusDesk&&ui.fcSymbol!==el.dataset.fcStock&&focusDesk.select(el.dataset.fcStock)){
+      if(ui.cw)cwOpened(ui,data,el.dataset.fcStock)
       el.focus({preventScroll:true})
       return
     }
@@ -1426,6 +1599,7 @@ function mountDesk(el,ctx){
     if(e.key==='Escape'&&$('.sheet')){go('close');return}
     if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey||e.target.closest('input,select,textarea,.sheet,[contenteditable],slot'))return
     if(focusDesk&&['ArrowUp','ArrowDown'].includes(e.key)&&focusDesk.move(e.key==='ArrowUp'?-1:1)){
+      if(ui.cw)cwOpened(ui,data,ui.fcSymbol)
       e.preventDefault()
       e.stopPropagation()
       return
@@ -1440,6 +1614,14 @@ function mountDesk(el,ctx){
     e.stopPropagation()
   })
   root.addEventListener('change',e=>{
+    if(e.target.hasAttribute('data-ml-start')){
+      const i=Number(e.target.dataset.mlStart),g=data?.quality?.directions?.[i]
+      if(!g?.cohorts?.some(x=>x.day===e.target.value))return
+      ui.mainStart=e.target.value
+      e.target.closest('[data-ml-cohort]').outerHTML=mlCohort(g,i,ui.mainStart)
+      $('[data-ml-start]')?.focus({preventScroll:true})
+      return
+    }
     if(e.target.id==='wm-kind'){
       ui.midKind=e.target.value;ui.midPage=0
       return render(box.scrollTop)
@@ -1484,6 +1666,8 @@ function mountDesk(el,ctx){
     session.account=null
     disposed=true
     win.removeEventListener('popstate',pop)
+    win.removeEventListener('storage',syncCarry)
+    doc.removeEventListener('visibilitychange',markVisible)
     ++generation
     ++planToken
     clearTimeout(timer)
