@@ -112,3 +112,27 @@ def test_copy_hints_do_not_block_or_flag_permission_messages(tmp_path, capsys):
     assert ui.review_copy(tmp_path) is None
     hints = capsys.readouterr().err
     assert "sample.js:3" in hints and "sample.js:2" not in hints and "sample.js:1" not in hints
+
+
+def test_docker_script_allowlist_covers_the_actual_build_inputs():
+    """Catch missing COPY sources without exposing all the development scripts."""
+    from fnmatch import fnmatchcase
+    import re
+
+    dockerfile = (skills.ROOT / "Dockerfile").read_text(encoding="utf-8")
+    inputs = set(re.findall(r"\bscripts/[\w.-]+\.py\b", dockerfile))
+    rules = (skills.ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+    # This repository uses a top-level scripts/* exclusion and literal
+    # exceptions. Last matching rule wins for these flat file paths.
+    def available(path):
+        visible = True
+        for rule in rules:
+            if fnmatchcase(path, rule.removeprefix("!")):
+                visible = rule.startswith("!")
+        return visible
+
+    assert "scripts/sync_weekly_validation.py" in inputs
+    assert all((skills.ROOT / path).is_file() and available(path) for path in inputs)
+    assert not available("scripts/test_market.py")
+    assert not available("scripts/local-settings.txt")

@@ -50,12 +50,17 @@ packaging
 backend/dist
 backend/build
 
-# ===== 开发脚本(本地启服务用, 镜像不用; generate_manifest.py 例外 — Dockerfile 构建期生成升级保护清单) =====
+# ===== 只保留 Dockerfile 所需的构建检查、行情同步与周线验证脚本 =====
 dev.sh
 dev.ps1
 scripts/*
 !scripts/generate_manifest.py
 !scripts/check_distribution.py
+!scripts/market.py
+!scripts/market_oss.py
+!scripts/market_p0.py
+!scripts/sync_market_archive.py
+!scripts/sync_weekly_validation.py
 **/protection.json
 **/strategy-privacy.json
 **/local_research
