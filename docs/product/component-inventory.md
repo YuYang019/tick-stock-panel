@@ -21,6 +21,9 @@
 | 同周研究与后续复核 | [名单与对比](../../examples/weekly_desk/reading.js)、[路径及复核](../../examples/weekly_desk/backend/reading.py)、[固定研究结果](../../examples/weekly_desk/study.js) | 原周快照只含当时可见数据。后续周收独立请求，公开包不含复核结果或私人顺序 |
 | 行业变化、趋势质量与爆发力 | [行业事件](../../examples/weekly_desk/backend/mainlines.py)、[行业视图](../../examples/weekly_desk/mainlines.js)、[评分](../../examples/weekly_desk/backend/quality.py) | 当周市场横截面与启动周固定样本分开。旧版质量只作同周对照，爆发力不重复加分。主线全榜与原轮动接口分别查询 |
 | 金融 Agent 深研 | [公开任务](../../examples/weekly_desk/backend/research_task.py)、[预览和本机档案](../../examples/weekly_desk/deep_research.js)、[同周证据](../../examples/weekly_desk/backend/evidence.py) | 默认公开参数。带回结论时检查任务、公司与时间。档案不进入正式规则和个人交易 |
+| 趋势候选与限制 | [默认条件](../../examples/weekly_desk/backend/participation.py)、[图旁结论与切换](../../examples/weekly_desk/participation.js) | 先取完整默认趋势池，再比对公开十只。沿用单一主图，分类、翻页和个人试算相互隔离。 |
+| 阅读名额与首达次序 | [按时点比较](../../examples/weekly_desk/backend/reading_lab.py)、[名单对照](../../examples/weekly_desk/comparison.js) | 每种方法独立排除过去四周，换入与挤出同时列。结果只进复盘，补算不能充当前瞻。 |
+| 模拟敏感性与试验记录 | [重放](../../examples/weekly_desk/backend/fragility.py)、[留存](../../examples/weekly_desk/backend/trialbook.py)、[试验簿](../../examples/weekly_desk/trials.js) | 观察期按同一截止日确认，试验与真实仓位无关。旧包可忽略新增字段。 |
 | 策略验证 | [运行与发布](../../examples/weekly_desk/backend/validation.py)、[模拟引擎](../../examples/weekly_desk/backend/validation_engine.py)、[对照页](../../examples/weekly_desk/validation.js) | 三组两种名额分开核账，前瞻仅新收盘数据；同一持有期减半至多一次 |
 | 偏好、隐私、导出 | [宿主偏好](../../frontend/src/lib/uiPrefs.ts)、[首页偏好](../../examples/weekly_desk/recap.js)、[公开研究](../../examples/weekly_desk/hub.js) | 区分持久化设置、当前会话和真实批次。公开研究文件不能混入私人数据和星标顺序 |
 | 路由与历史 | [观察台](../../examples/weekly_desk/desk.js)、[往期](../../examples/weekly_desk/review.js)、[逐日回放](../../examples/weekly_desk/insights.js) | 同一研究任务原地筛选，详情返回原行。切周或更换来源后旧请求不能重写新视图 |

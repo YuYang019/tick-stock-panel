@@ -3,6 +3,16 @@
 import numpy as np
 
 
+def trend_limits(close, ten, thirty, danger, gain):
+    """Default simulator screen for both an array of prices and a single row.
+
+    Use the simulator's strict upper bound. Personal limits are checked by
+    advice.calculate and never change this public reading.
+    """
+    gate = (close > thirty) & (close >= ten) & np.logical_not(danger)
+    return gate & (gain <= 0.50), gate & (gain > 0.50)
+
+
 def acceleration(close):
     """One row per completed market week. Missing history never confirms a high."""
     result = np.zeros_like(close, dtype=bool)

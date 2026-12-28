@@ -138,6 +138,9 @@ def compact(path, revision, stamp, day, version=priority.VERSION):
         ranks={r["symbol"]: r["rank"] for r in frame["rows"]},
         selected=tuple(frame["selected"]),
         alerts=tuple(r["symbol"] for r in frame["rows"] if r["alert"]),
+        leaders=tuple(
+            r["symbol"] for r in frame["rows"] if r.get("ranks", {}).get("leaders")
+        ),
     )
 
 
@@ -530,7 +533,7 @@ def warm_history(root, cut):
 
     view = View(root, cut)
     for day, found in reversed(archive(view, 53).items()):
-        if not found:
+        if not found or found.get("version") != priority.VERSION:
             session = date.fromisoformat(day)
             prior = View(root, session + timedelta(days=4 - session.weekday()))
             if prior.day != day:

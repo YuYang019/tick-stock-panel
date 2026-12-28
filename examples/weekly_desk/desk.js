@@ -334,6 +334,17 @@ function mountDesk(el,ctx){
   }
   function miniCharts(){
     if(ui.cw&&data)cwCaptureVisible(body,ui,data)
+    releaseCharts?.()
+    focusDesk?.destroy()
+    const pending=!!(viewer&&ui.view===0&&ui.pcMode&&body.querySelector('[data-pc-list]'))
+    focusDesk=viewer&&ui.view===0?fcMount(body,ctx,ui,data,target,pending):null
+    const load=()=>{
+      if(pending)focusDesk?.activate()
+      return loadPageCharts()
+    }
+    releaseCharts=pending?pcVisiblePage(doc.defaultView,load):load()
+  }
+  function loadPageCharts(){
     if(viewer&&ui.view===0&&!ui.stock&&!ui.replay){
       journeyList(body,ctx,ui,data)
       repairBoard(body,ctx,ui,data,(k,anchor)=>{
@@ -350,16 +361,13 @@ function mountDesk(el,ctx){
         go('wpReplay:'+k)
       },origin===1?'机会发现':'本周观察')
     }
-    releaseCharts?.()
     const rows=Array.from(body.querySelectorAll('[data-plot]'),el=>{
       const symbol=el.dataset.plot
       const t=data.model.tracks.get(symbol)
       if(t)return t
       return {symbol,path:[],entry:{h4:data.stocks[symbol]?.phase_v1?.h4}}
     })
-    releaseCharts=deskCharts(body,data.model,series,ctx.ui?.mountStockChart,rows)
-    focusDesk?.destroy()
-    focusDesk=viewer&&ui.view===0?fcMount(body,ctx,ui,data,target):null
+    return deskCharts(body,data.model,series,ctx.ui?.mountStockChart,rows)
   }
   function bigChart(){
     const k=ui.stock,r=data.stocks[k]
@@ -400,6 +408,7 @@ function mountDesk(el,ctx){
     const account=recapAccount()
     ui.summary=currentWeek()?session.summary:null
     ui.recapHeld=account?.held
+    ui.pcChecks=account?.checks
     ui.heldKeys=currentWeek()?session.heldKeys:null
     ui.accountBlock=account?.blocked||(account?.held.length>=ui.rules.slots?'持仓名额已满':'')
     ui.tape=currentWeek()&&tape
@@ -464,7 +473,7 @@ function mountDesk(el,ctx){
           },(symbol,day)=>{
             ui.replayAt=day
             go('wpReplay:'+symbol)
-          },symbol=>!!data.stocks[symbol])
+          },symbol=>!!data.stocks[symbol],{day:data.day,source_id:data.source_id})
           return
         }
         if(ui.ledger){
@@ -537,7 +546,7 @@ function mountDesk(el,ctx){
   function reset(view,mode=0,sub=0){
     close()
     ++planToken
-    Object.assign(ui,{view,mode,sub,cwChart:'',fcPanel:'',fcUnread:false,fcPublic:false,fcOptions:false,fcOriginal:null,fcSymbol:'',fcBars:26,study:false,jrFilter:null,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
+    Object.assign(ui,{view,mode,sub,pcMode:false,pcPage:0,pcOnly:false,pcFrom:null,cwChart:'',fcPanel:'',fcUnread:false,fcPublic:false,fcOptions:false,fcOriginal:null,fcSymbol:'',fcBars:26,study:false,jrFilter:null,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
       recap:workbench?'ten':'focus',showPicks:false,filter:mode===6?'intact':'all',qSector:false,group:0,wick:'',qWatch:false,clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
   }
   function syncFollow(){
@@ -620,6 +629,7 @@ function mountDesk(el,ctx){
     ui.origin=ui.view===1&&ui.mode===7?wdLabels[ui.category]+(ui.sector?' · '+ui.sector:'')+' · 第 '+(ui.page+1)+' 页':
       ui.view===0?((ui.recapHeld||ui.summary?.held)?.some(i=>i.symbol===k)?'本周复盘 · 我的持仓':'本周复盘 · 本周观察'):nav[ui.view]
     if(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&typeof wdShortOrigin==='function')ui.origin=wdShortOrigin(ui)
+    if(ui.view===0&&ui.pcMode)ui.origin='本周观察 · 趋势候选 · 第 '+(ui.pcPage+1)+' 页'
     if(ui.view===0&&ui.openedShort)ui.origin='本周复盘 · 优先研究'
     if(parent)ui.origin=parent.cwInspect?'本周变化':parent.cwReturn?'跨周跟踪':parent.lastWeek?'投资复盘 · 名单表现':'往期追踪 · 第 '+(parent.state.reviewState?.page||1)+' 页'
     const keys=ui.view===1?(ui.mode===4&&!ui.qSector?data.sec[ui.sec]?.stocks:weeklyScreens(ui,data).listed()):
@@ -683,7 +693,7 @@ function mountDesk(el,ctx){
   // Keep private filters and symbols in memory. Only an opaque index goes into
   // the host router's history. A new week invalidates the entire stack.
   const win=doc.defaultView,history=win.history,tabState=new Map(),pages=new Map()
-  const fields='cwReview fcPanel fcUnread fcPublic fcOptions fcOriginal fcSymbol fcBars study jrFilter midScope midPage midSearch midKind midSort midDir view sub historyList waveFilter sortBy rdMode rdCap proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
+  const fields='pcMode pcPage pcOnly pcFrom cwReview fcPanel fcUnread fcPublic fcOptions fcOriginal fcSymbol fcBars study jrFilter midScope midPage midSearch midKind midSort midDir view sub historyList waveFilter sortBy rdMode rdCap proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
   let serial=0,active=0
   function remember(){
     const page={asOf,state:Object.fromEntries(fields.map(key=>[key,ui[key]])),y:box.scrollTop,
@@ -834,12 +844,23 @@ function mountDesk(el,ctx){
       $('.vw-fold').innerHTML=ic('list')+(ui.hideRail?'展开名单':'收起名单')
       return
     }
+    if(viewer&&data&&a==='pcExplain')return drawer('趋势候选怎么选',pcExplanation(ui,data))
+    if(viewer&&data&&['pcEnter','pcLeave','pcPage','pcOnly'].includes(a)){
+      pcNavigate(ui,a,v)
+      const y=box.scrollTop
+      render(y)
+      const control=(a==='pcPage'?body.querySelector('[data-pc-page]'):a==='pcOnly'?body.querySelector('[data-a=pcOnly]'):null)||
+        body.querySelector(ui.pcMode?'[data-a=pcLeave]':'[data-a=pcEnter]')
+      control?.focus({preventScroll:true})
+      return
+    }
     if(viewer&&data&&a.startsWith('wm')){
       if(a==='wmFollow')return drawer('近期跟踪',wmFollow(ui,data))
       if(a==='wmLog')return drawer('周中名单',wmLog(ui,data))
       if(a==='wmOpen'&&data.stocks[v]){close();return openStock(v)}
       if(a==='wmHelp')return drawer('周中异动',wmExplain())
       if(a==='wmView'){
+        if(ui.pcMode)pcNavigate(ui,'pcLeave')
         ui.obsPref=v
         ui.original=false
         ui.recap='ten'
@@ -1324,6 +1345,7 @@ function mountDesk(el,ctx){
     else if(a==='watch'){
       if(ui.watches.has(v))ui.watches.delete(v)
       else ui.watches.add(v)
+      if(session.account?.recap)delete session.account.recap.checks
       y=box.scrollTop
       toast(ui.watches.has(v)?'已加入本页研究清单':'已移出研究清单')
     }
@@ -1627,6 +1649,7 @@ function mountDesk(el,ctx){
     e.stopPropagation()
   })
   root.addEventListener('change',e=>{
+    if(e.target.hasAttribute('data-pc-page')&&ui.pcMode)return go('pcPage:'+e.target.value)
     if(e.target.hasAttribute('data-ml-start')){
       const i=Number(e.target.dataset.mlStart),g=data?.quality?.directions?.[i]
       if(!g?.cohorts?.some(x=>x.day===e.target.value))return

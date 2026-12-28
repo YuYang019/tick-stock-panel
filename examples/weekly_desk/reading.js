@@ -76,22 +76,26 @@ function rdToggle(ui,k,r){
   const on=ui.rdCodes?.includes(k)
   return `<button class="rd-toggle" data-a="rdPick:${k}" aria-pressed="${!!on}" aria-label="对比${esc(r.name||k)}" title="${on?'移出对比':'加入同周对比'}">${on?'✓':'□'}</button>`
 }
+function rdCompared(ui,s,review=false){
+  const {btn}=weeklyUI,p=ui.rdCodes||[]
+  return `<div class="flex wrap rd-picked">
+    ${p.map(k=>btn('rdPick:'+k,esc(s.stocks[k]?.name||k)+' ×','','link')).join('')}
+    ${p.length?btn('rdClear','清空对比','','link'):''}
+    ${p.length===1?'<small>再选 1–2 家</small>':p.length>1?btn('rdCompare','对比 '+p.length+' 家','','btn primary'):''}
+    ${review?btn('rdReview','看入选后表现','history','link'):''}
+    </div>`
+}
 function rdTools(ui,s,before,rows){
-  const {btn}=weeklyUI,p=ui.rdCodes||[],order=rdOrder(ui),home=ui.view===0
+  const {btn}=weeklyUI,order=rdOrder(ui),home=ui.view===0
   const notes={position:'先按涨幅上限分组，再按与十周线的距离从近到远排。',path:'上行可比 '+rows.filter(a=>s.quality?.rows[a.symbol]?.reading?.rank).length+' 只，其余列在后面。'}
   const filters=ui.rdCap||!home&&(ui.waveFilter||ui.shortKeyword)
   const restore=order?btn('rdReset','恢复排序','','link'):''
   const clear=filters?btn('rdClearFilters','清除筛选','','link'):''
   const count=`<small>${home&&ui.original?'原始名单':'当前'} <b data-wb-total>${rows.length}</b> 只${ui.rdCap?' · 隐藏 '+(before.length-rows.length)+' 只':''}</small>`
   return `<div class="rd-tools" data-reading>
-    <div class="flex wrap">${home?'<b>优先研究</b>'+rdSort(ui)+'<button class="btn fc-filter" data-a="fcOptions" aria-expanded="'+!!ui.fcOptions+'">'+weeklyUI.ic('filter',14)+'<span>'+(ui.fcOptions?'收起筛选':'分类筛选')+'</span></button>':''}${count}${restore}${clear}
+    <div class="flex wrap">${home?'<b>优先研究</b>'+rdSort(ui)+'<button class="btn fc-filter" data-a="fcOptions" aria-expanded="'+!!ui.fcOptions+'">'+weeklyUI.ic('filter',14)+'<span>'+(ui.fcOptions?'收起筛选':'分类筛选')+'</span></button>':''}${count}${home&&typeof pcSwitch==='function'?pcSwitch(ui,s):''}${restore}${clear}
     ${notes[order]?'<small class="rd-note">'+notes[order]+'</small>':''}</div>
-    <div class="flex wrap rd-picked">
-    ${p.map(k=>btn('rdPick:'+k,esc(s.stocks[k]?.name||k)+' ×','','link')).join('')}
-    ${p.length?btn('rdClear','清空对比','','link'):''}
-    ${p.length===1?'<small>再选 1–2 家</small>':p.length>1?btn('rdCompare','对比 '+p.length+' 家','','btn primary'):''}
-    ${!home&&rows.length?btn('rdReview','看入选后表现','history','link'):''}
-    </div></div>`
+    ${rdCompared(ui,s,!home&&rows.length>0)}</div>`
 }
 function rdFacts(ui,s,k){
   const {ret,num,ratio}=weeklyUI,r=s.stocks[k],q=s.quality?.rows[k],x=q?.reading,b=q?.burst

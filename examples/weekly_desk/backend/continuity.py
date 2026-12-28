@@ -6,7 +6,7 @@ from math import isfinite
 import numpy as np
 from fastapi import HTTPException
 
-from . import extension, lifecycle, priority_snapshot as priority, review
+from . import extension, lifecycle, priority_snapshot as priority, review, reading_lab
 
 WINDOW = 4
 
@@ -63,7 +63,8 @@ def outcomes(days, prices, index, frames):
         base, last = prices[0, j], prices[-1, j]
         ok = isfinite(base) and base > 0
         gain = float(last / base - 1) if ok and isfinite(last) and last > 0 else None
-        dates = None
+        dates = dip = None
+        verdict = "missing"
         peak = trough = peak_day = None
         if gain is not None:
             path = prices[1:, j]
@@ -74,6 +75,16 @@ def outcomes(days, prices, index, frames):
                 hits = np.flatnonzero(path >= base * 1.5 * (1 - 1e-12))
                 if len(hits):
                     dates = days[1 + int(hits[0])]
+                falls = np.flatnonzero(path <= base * (0.8 + 1e-10))
+                if len(falls):
+                    dip = days[1 + int(falls[0])]
+                verdict = (
+                    "win"
+                    if dates and (not dip or dates < dip)
+                    else "loss"
+                    if dip
+                    else "neither"
+                )
         result[k] = dict(
             rank=start["ranks"].get(k)
             if start and start.get("version") == priority.VERSION
@@ -84,11 +95,13 @@ def outcomes(days, prices, index, frames):
             low=trough,
             peak_day=peak_day,
             hit=dates,
+            dip=dip,
+            verdict=verdict,
         )
     return result
 
 
-def report(view, weeks, rebuild=False):
+def report(view, weeks, rebuild=False, *, lens="base"):
     """Batch all start-week names, including those absent from today's universe.
 
     No private list is submitted and no projection extends beyond view.cut.
@@ -105,31 +118,53 @@ def report(view, weeks, rebuild=False):
     latest = extension.archive_paths(view.root, view.day.replace("-", ""))
     if not paths or not latest:
         raise HTTPException(422, "起始周或观察周缺少历史股票池")
-    inputs = [*paths, *latest, *[p for w in calendar for _, p in w]]
+    span = weeks + (reading_lab.LOOKBACK if lens == "compare" else 1 + WINDOW)
+    observed = (
+        calendar
+        if lens == "base"
+        else extension.calendar(view.root, view.cut, count=weeks + 49)
+    )
+    inputs = [*paths, *latest, *[p for w in observed for _, p in w]]
+    if lens == "path":
+        from . import market
+
+        inputs += [p for p in market.index_paths(view.root, observed) if p.is_file()]
     stamp = extension._stamp(inputs)
     extension.check_dates(view.root, latest, calendar, view.cut)
-    archive = lifecycle.archive(view, weeks + 1 + WINDOW)
+    archive = lifecycle.archive(view, span)
     frames = lifecycle.review_boards(archive, days)
     recovered = False
-    if rebuild and origin not in frames:
+    if rebuild and (origin not in frames or lens == "compare"):
         from .agent import View
 
-        lookback = sorted(d for d in archive if d <= origin)[-WINDOW - 1 :]
-        if len(lookback) != WINDOW + 1 or lookback[-1] != origin:
+        lookback = sorted(d for d in archive if d <= origin)[
+            -(reading_lab.HISTORY if lens == "compare" else WINDOW + 1) :
+        ]
+        if len(lookback) < WINDOW + 1 or lookback[-1] != origin:
             raise HTTPException(422, "起点或去重所需的此前四周资料不足")
         # Ask for the latest gap. The regular builder fills up to four
         # consecutive prior weeks without replacing any published snapshot.
         missing = [
             d for d in lookback if (archive[d] or {}).get("version") != priority.VERSION
         ]
-        if missing:
+        while missing:
             at = date.fromisoformat(missing[-1])
             prior = View(view.root, at + timedelta(days=4 - at.weekday()))
             if prior.day != missing[-1]:
                 raise HTTPException(409, "归档周发生变化，请重新扫描")
             priority.read(prior)
-            archive = lifecycle.archive(view, weeks + 1 + WINDOW)
+            archive = lifecycle.archive(view, span)
             frames = lifecycle.review_boards(archive, days)
+            if lens != "compare":
+                break
+            remaining = [
+                d
+                for d in missing
+                if (archive.get(d) or {}).get("version") != priority.VERSION
+            ]
+            if remaining == missing:
+                break
+            missing = remaining
         recovered = origin in frames
     dated = origin.replace("-", "")
     pool, _ = extension.membership(paths, dated, None, False)
@@ -137,8 +172,40 @@ def report(view, weeks, rebuild=False):
     names = dict(pool.select("symbol", "name").iter_rows())
     index, price = review.close_panel(calendar, names)
     rows = outcomes(days, price, index, frames)
+    extra = {}
+    if lens == "compare":
+        sample = reading_lab.choices(view.root, archive, origin)
+        if sample and (
+            origin not in frames
+            or sample["boards"]["S0"] != list(frames[origin]["selected"])
+        ):
+            raise HTTPException(409, "起点名单已变化，请重新核对")
+        extra["comparison"] = reading_lab.with_strength(view, archive, sample)
+    if lens == "path":
+        route = reading_lab.participation(view, days, set(index))
+        if route:
+            signals = route.pop("signals")
+            for symbol, signal in signals.items():
+                rows[symbol]["condition"] = signal
+        extra["participation"] = route
     for symbol, row in rows.items():
         row["name"] = names[symbol] or symbol
+        if lens == "path":
+            for field, day in (
+                ("first", row["first"]),
+                ("condition", row.get("condition", {}).get("day")),
+            ):
+                if day:
+                    start = price[days.index(day), index[symbol]]
+                    end = price[-1, index[symbol]]
+                    row[field + "_gain"] = (
+                        float(end / start - 1)
+                        if day < view.day
+                        and isfinite(start)
+                        and start > 0
+                        and isfinite(end)
+                        else None
+                    )
     if extension._stamp(inputs) != stamp:
         raise HTTPException(409, "行情已变化，请重新核对")
     return view.reply(
@@ -150,6 +217,7 @@ def report(view, weeks, rebuild=False):
             dict(day=view.day, previous_day=origin), frames
         ),
         rebuilt=recovered,
+        **extra,
         covered=[
             day
             for day in days

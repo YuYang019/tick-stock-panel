@@ -97,3 +97,44 @@ test('周中研究数据未到时不缓存缺失结果，重试恢复真实标�
   assert.deepEqual(await read(),flags)
   assert.equal(calls,2)
 })
+
+test('本轮起点与首次深回撤独立，回放不能提前标记收复',()=>{
+ const {phase}=Function('swingValidDay','esc','weeklyUI',js+';return {phase:journeyPhase}')(
+  d=>/^\d{4}-\d\d-\d\d$/.test(d),String,{num:String,pct:String})
+ const item={low_day:'2023-01-01',low:10,start:'2023-02-01',entry:13,peak:22,peak_day:'2023-04-12',double:'2023-03-04',day,
+   first_deep:{deep:'2023-05-06',high:21,high_day:'2023-04-10',back:'2023-05-26',lost:day},state:'再次失守'}
+ assert.equal(phase(item,'2023-06-01',17),'')
+ const html=phase(item,day,17)
+ assert.match(html,/120 日低点 10/)
+ const detail=phase(item,day,17,false,true)
+ assert.match(detail,/本轮起点与首次深回撤/)
+ assert.doesNotMatch(detail,/启动以来/)
+ assert.match(html,/收复后再次失守/)
+ assert.match(html,/前高 21/)
+  assert.ok(html.indexOf("2023-04-12")<html.indexOf("2023-05-06"))
+  assert.ok(html.indexOf("2023-05-26")<html.indexOf("收复后再次失守"))
+ assert.equal(phase({...item,first_deep:{...item.first_deep,lost:'2023-07-08'}},day,17),'')
+})
+
+test('快速翻页略过已离开的页面，第一批核对失败不阻塞新一页',async()=>{
+  const schedule=Function(js+';return journeyVisible')()
+  const model={},calls=[]
+  let reject,visible=1
+  const first=schedule(model,()=>visible===1,()=>{
+    calls.push(1)
+    return new Promise((resolve,bad)=>{reject=bad})
+  })
+  await Promise.resolve()
+  const queue=[]
+  for(let i=2;i<=16;i++){
+    visible=i
+    queue.push(schedule(model,()=>visible===i,async()=>{calls.push(i);return i}))
+  }
+  assert.deepEqual(calls,[1])
+  reject(Error('旧周行情不可用'))
+  await assert.rejects(first)
+  const result=await Promise.all(queue)
+  assert.deepEqual(calls,[1,16])
+  assert.equal(result.at(-1),16)
+  assert.ok(result.slice(0,-1).every(x=>x===null))
+})

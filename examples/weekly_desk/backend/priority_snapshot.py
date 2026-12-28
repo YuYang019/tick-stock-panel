@@ -3,6 +3,7 @@
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -424,7 +425,17 @@ def run(root, now=None):
     cut = extension.complete_friday(now=now)
     if not (root / "research/p0/current.json").is_file():
         return
-    frame = read(View(root, cut), scheduled=True)
+    from . import reading_lab
+
+    view = View(root, cut)
+    frame = read(view, scheduled=True)
+    if frame:
+        # The observation journal is downstream of the public archive.
+        # A failure must never roll back the selected ten or change a score.
+        try:
+            reading_lab.capture(view, now)
+        except (HTTPException, OSError, ValueError, KeyError, TypeError):
+            logging.getLogger(__name__).exception("周线并行名单暂未保存，将在下次核对")
     return frame["day"] if frame else None
 
 

@@ -23,6 +23,12 @@ function decodeSnapshot(raw,key){
 }
 
 // Shipped only with the current selection. Never merge these fields into account inputs.
+function weeklyTrendCheck(board,day){
+  const c=board.context
+  if(c?.day!==day||c.source_id!==board.source_id||c.selection_revision!==board.revision||
+    c.version!=='trend-context-v1'||c.watch_only!==true)return null
+  return c.trend_check
+}
 function weeklyContext(board, day) {
   const c = board.context
   if (!c?.ready || !c.watch_only || c.version !== 'trend-context-v1' ||
@@ -87,7 +93,7 @@ function deskSnapshot(snapshot,board,report,leadFailed=false){
     event:e,name:e.industry,n:e.then.n,now:e.now||{},prev:e.before,route:e.route,
     stocks:e.stocks.map(v=>v.symbol).filter(k=>swingCode(k)&&stocks[k])
   }))
-  return {model,stocks,quality:wdQualitySnapshot(snapshot,stocks),context:weeklyContext(board,snapshot.day),conceptDay:snapshot.conceptDay,day:model.day,market:model.market,top:model.picks,extra,track,sec,
+  return {model,stocks,trendCheck:weeklyTrendCheck(board,snapshot.day),quality:wdQualitySnapshot(snapshot,stocks),context:weeklyContext(board,snapshot.day),conceptDay:snapshot.conceptDay,day:model.day,market:model.market,top:model.picks,extra,track,sec,
     pool:model.rows.map(r=>r.symbol),summary:report?.market||{},prev:report?.previous_market||{},report,leadReady:ready}
 }
 

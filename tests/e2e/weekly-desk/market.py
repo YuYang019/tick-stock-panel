@@ -93,7 +93,9 @@ def seed(root, friday):
                 200000.0 * (2 if week == 0 and i in (0, 22, 23, 98) else 1)
                 for i in range(len(symbols))
             ]
-            index = 3000.0 - 10 * week
+            # A rising interval for historical trend participation, followed
+            # by the original falling market in the recent 26 weeks.
+            index = 3000.0 - 10 * week if week >= -25 else 3500.0 + 10 * week
             for category, codes, prices, volumes in [
                 ("daily", symbols, closing, volume),
                 ("index_daily", ["000985.SH"], [index], [1e7 if week else 5e6]),

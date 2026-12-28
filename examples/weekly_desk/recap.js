@@ -130,7 +130,8 @@ function wdRecapAccount(plan){
   const held=plan.items.filter(i=>i.qty>0).map(({symbol,action,cycle,reason,value,weeks,line})=>
     ({symbol,action,cycle,reason,weight:value/plan.assets,weeks,line}))
   held.sort((a,b)=>order.indexOf(a.action)-order.indexOf(b.action))
-  return {held,exposure:plan.exposure,assets:plan.assets,cash:plan.cash,weight:plan.invested/plan.assets,blocked:plan.blocked,lock:plan.budget.lock}
+  const checks=new Map(plan.items.filter(r=>!r.qty).map(({symbol,action,reason,cap})=>[symbol,{action,reason,cap}]))
+  return {held,checks,exposure:plan.exposure,assets:plan.assets,cash:plan.cash,weight:plan.invested/plan.assets,blocked:plan.blocked,lock:plan.budget.lock}
 }
 
 function wdMidSignals(ui,s){
@@ -297,7 +298,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
       <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>
       ${list.map(observation).join('')||'<div class="empty">'+(!s.quality&&['near','quality'].includes(tab)?'质量资料暂不可用。':'暂无其他符合条件的标的。')+'</div>'}
       `}
-      <div class="row recap-foot"><span>${ten?'优先研究只影响阅读顺序。':info}</span><div class="flex">${ten?link('short:picks','查看全部重点机会'):s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>`}
+      <div class="row recap-foot"><span>${ten?ui.pcMode?'采用默认模拟条件和原趋势顺序，不改变公开十只与个人试算。':'优先研究只影响阅读顺序。':info}</span><div class="flex">${ten?link('short:picks','查看全部重点机会'):s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>`}
       <div class="pt-board" data-pt-board></div>
     </section>
     ${s.insights?wdEvidenceStrip(ui,s,account):''}

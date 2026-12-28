@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task, journey
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.31.0"
+VERSION = "5.32.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -357,11 +357,22 @@ def register(parent, context):
 
         return v.reply(recent_picks=lifecycle.fill_recent(v))
 
+    @internal.get("/reading-tests", include_in_schema=False)
+    def reading_tests(as_of: date | None = None, v: View = Depends(view)):
+        from . import trialbook
+
+        return trialbook.report(v, as_of)
+
     @internal.get("/cohort-review", include_in_schema=False)
-    def cohort_review(weeks: int, rebuild: bool = False, v: View = Depends(view)):
+    def cohort_review(
+        weeks: int,
+        rebuild: bool = False,
+        v: View = Depends(view),
+        lens: Literal["base", "compare", "path"] = "base",
+    ):
         from . import continuity
 
-        return continuity.report(v, weeks, rebuild)
+        return continuity.report(v, weeks, rebuild, lens=lens)
 
     @internal.get("/journey", include_in_schema=False)
     def stock_journey(symbol: advice.Symbol, through: date, v: View = Depends(view)):

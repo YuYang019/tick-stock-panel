@@ -41,7 +41,7 @@ function wdVCurves(rows,metric,group){
     ${labels.map((i,j)=>`<text class="${j%2?'wv-tick':''}" x="${x(i)}" y="231" text-anchor="middle">${dates[i].slice(0,dates.length>1200?4:7)}</text>`).join('')}
     ${paths.join('')}</svg>`
 }
-function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
+function wdValidation(node,ctx,state,cut,ready,replay,canReplay,week){
   const {num,btn,tag,table,pct}=weeklyUI
   const labels=wdValidationGroups,groups=Object.keys(labels)
   const money=v=>Number.isFinite(v)?num(v,2):'—'
@@ -56,6 +56,34 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
   const choices=()=>sub('kind',[['historical','历史回测'],['forward','前瞻验证']],state.kind)
   let current,ticket=0,serial=0,timer,closed=false,restored=false
   const live=()=>!closed&&node.isConnected
+  let trialData=null,trialId=0
+  const journal=()=>'<details class="panel pad gap wv-advanced tx-book" data-tx-book '+(state.txOpen?'open':'')+'><summary>试验簿 · 推荐对照与研究记录</summary><div data-tx-content></div></details>'
+  async function trialLoad(){
+    const area=node.querySelector('[data-tx-content]')
+    if(!area||!live())return
+    const id=++trialId
+    try{
+      if(!trialData){
+        area.innerHTML='<p role="status">正在核对留存时间与完整观察期…</p>'
+        const payload=await api('reading-tests'+(cut&&week?'?as_of='+friday(week.day):''))
+        if(!live()||id!==trialId||!area.isConnected)return
+        trialData=txChecked(payload,week)
+      }
+      area.innerHTML=txJournal(trialData,state)
+    }catch{
+      if(live()&&id===trialId&&area.isConnected)area.innerHTML='<p class="amber">试验记录暂未核对，不影响现有模拟。 <button class="link" data-tx-retry>重试</button></p>'
+    }
+  }
+  function bindJournal(){
+    const book=node.querySelector('[data-tx-book]')
+    if(!book)return
+    book.ontoggle=()=>{
+      if(!book.isConnected)return
+      state.txOpen=book.open
+      if(book.open&&!book.querySelector('[data-tx-content]').childElementCount)trialLoad()
+    }
+    if(book.open)trialLoad()
+  }
   function detail(row,group){
     const c=group==='C',a=group==='A'
     const text=a?'按已完成周的退出线复核，不提前减仓。':c?'周线保护、放量新高顶分型和放量断头铡刀，先确认的条件只减半一次。':'放量触及此前 26 周高点，次周收低，趋势仓模拟减半一次。'
@@ -72,6 +100,7 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     const {kind,slots,group,metric}=state,forward=kind==='forward'
     if(selected()?.length!==3)state.variant='base'
     const rows=selected(),head=current?.head,busy=current?.busy
+    const openRisk=!!node.querySelector('[data-tx-risk]')?.open
     const until=head?.day
     const error=current?.error
     const header=`<div class="row wrap mb"><div class="flex wrap">${choices()}${head?'<small>'+esc(head.start)+' 至 '+esc(until)+'</small>':''}</div>
@@ -82,7 +111,8 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     if(!rows){
       node.innerHTML=header+info+`<section class="panel pad"><h2>${forward?'前瞻验证 · 尚无已发布记录':'三组策略对照 · 暂无已核验回测'}</h2>
         <p class="sm mt">${forward?'启用后从有完整输入的收盘日开始记录，不向过去补填前瞻业绩。':'请核对本地日线、P0、交易日历、涨跌停和停牌记录。可用“重建历史”重新计算。'}</p>
-        <p class="sm mt">模拟独立记账，不读取个人持仓，也不发送委托。</p></section>`
+        <p class="sm mt">模拟独立记账，不读取个人持仓，也不发送委托。</p></section>${journal()}`
+      bindJournal()
       return
     }
     const a=rows.find(x=>x.group===group),pair=current.paired
@@ -103,6 +133,8 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
        <span>${money(r.nav/10000)} 万</span><span>${rate(r.cagr)}</span><span class="amber">${rate(r.dd)}</span><span>${rate(r.average_exposure)}</span><span>${r.closed}</span><span>${r.halves}</span></button>`).join('')}
      <div class="wv-note">${forward||until<'2026-12-11'?'满 52 个新观察周再复核。新规则不会自动写回个人交易设置。':'<b>历史反证 · 2018 至 2026-12-11 审计</b>　相邻五名内重排 100 次，日周联动年化中位数 '+(slots===2?'0.91%，60':'0.13%，50')+' 组盈利。此处曲线按本地数据重建，不能作为未来预期。'}</div>
     </section>
+    ${txRisk(a,forward,openRisk)}
+    ${journal()}
     ${typeof lifeCompare==='function'?lifeCompare(current):''}
     ${lab?`<details class="panel pad gap wv-advanced" data-v-lab ${labOpen?'open':''}><summary>入场试验与压力测试 · ${variant}</summary>${wdLabHeader(current,state,sub)}</details>`:''}
     <div class="wv-pair gap"><section class="panel pad">
@@ -126,6 +158,7 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     <p class="mt">断头铡刀要求放量阴线实体至少 3%，从 5 / 10 / 20 日线上方收至三线下方。顶分型要求中心日放量创 20 日新高，右侧收盘确认。周线触高对照前 26 周，紧接周收低。放量为此前五日或十周日均量的 1.5 倍。每个趋势持有期最多减半一次。</p>
     <p class="mt">使用归档行情和复权等价份额，开盘撮合未模拟盘口排队和卖出冲击。历史输入可能修订。相同标的跨组仓位可不同，单笔回报不能直接相加。</p>
     <small>${esc(current.version)} · ${esc(current.engine)} · 行情 ${esc(head.signature.slice(0,16))} · 记录 ${esc(head.revision.slice(0,16))} · 发布 ${esc(head.created)}</small></details>`
+    bindJournal()
     const trades=node.querySelector('[data-v-trades]')
     if(tradesOpen)lines()
     else trades.ontoggle=()=>{
@@ -180,12 +213,14 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
       const r=await api('validation?'+params())
       if(t!==ticket||!live())return
       current=wdVCheck(r,state.slots,cut)
+      trialData=null
+      ++trialId
       if(current.busy)timer=setTimeout(()=>refresh(),5000)
       draw()
     }catch{
       if(t!==ticket||!live())return
       if(current)draw()
-      else node.innerHTML=choices()
+      else {node.innerHTML=choices()+journal();bindJournal()}
       node.insertAdjacentHTML('beforeend','<div class="hint amber mt">无法核对模拟记录，未改变任何真实持仓。'+pick('refresh',1,'重新读取',false)+'</div>')
     }
     if(!restored){ready();restored=true}
@@ -194,6 +229,9 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
     const b=e.target.closest('button')
     if(!b||!live())return
     const d=b.dataset
+    if(d.txRetry!==undefined){trialData=null;return trialLoad()}
+    if(['monitor','study','runs'].includes(d.txTab)){state.txSection=d.txTab;return trialLoad()}
+    if(['A','B','S'].includes(d.txFilter)){state.txFilter=d.txFilter;return trialLoad()}
     if(d.vRefresh)return refresh()
     if(d.vRebuild)return refresh(true)
     if(d.vReplay)return replay(d.vReplay,d.eventDay)
@@ -217,6 +255,31 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay){
   return ()=>{closed=true;clearTimeout(timer);node.onclick=null}
 }
 const wdValidationCss=`
+.tx-book,.tx-risk{font-size:13px;line-height:1.65}
+.tx-book summary,.tx-risk summary{cursor:pointer}
+.tx-names{font-size:12px;line-height:1.7;margin-block:8px;gap:4px 12px}
+.tx-names .link{font-size:12px}
+.tx-read{margin-top:14px}.tx-read>p,.tx-risk p{margin:8px 0}
+.tx-run,.tx-order,.tx-stats{display:grid;align-items:baseline;gap:8px 16px;margin-top:8px}
+.tx-run,.tx-order{border-top:var(--sep);padding-top:8px}
+.tx-stats{grid-template-columns:repeat(4,minmax(0,1fr));padding:12px 14px;border-radius:6px;background:var(--canvas)}
+.tx-stats small,.tx-stats b{display:block}
+.tx-order{grid-template-columns:1.6fr 1fr 1fr;font-variant-numeric:tabular-nums;text-align:right}
+.tx-order>span:first-child{text-align:left}
+.tx-run{grid-template-columns:1.2fr 2fr 1.3fr}
+.tx-one{border-top:var(--sep);padding:10px 0}
+.tx-one summary{display:flex;gap:8px;justify-content:space-between}
+.tx-one summary>span:last-child{margin-left:auto;color:var(--mut);white-space:nowrap}
+.tx-one summary::before{content:'＋';color:var(--blue)}
+.tx-one[open] summary::before{content:'−'}
+.tx-one p{margin:7px 0;overflow-wrap:anywhere}
+.tx-read small,.tx-read p,.tx-order>*,.tx-run>*{overflow-wrap:anywhere;min-width:0}
+@container(max-width:720px){
+ .tx-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tx-run{grid-template-columns:minmax(0,1fr);gap:3px}
+ .tx-order{grid-template-columns:minmax(0,1.25fr) repeat(2,minmax(0,1fr));gap:4px;font-size:12px}
+ .tx-risk,.tx-book{padding:12px}.tx-read .btn{padding-inline:8px}
+}
 .wv-advanced>summary{color:var(--blue);cursor:pointer;font-weight:550}
 .wv-advanced[open]>summary{margin-bottom:14px}
 .wv-advanced>.panel{border:0;padding:0}

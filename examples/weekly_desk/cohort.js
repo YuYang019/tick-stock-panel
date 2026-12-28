@@ -12,10 +12,13 @@ function crCheck(s,v,n){
   for(const [k,row] of Object.entries(v.rows)){
     if(!swingCode(k)||!row||typeof row.name!=='string'||
       row.rank!=null&&(!Number.isSafeInteger(row.rank)||row.rank<=0)||
-      row.first!=null&&!v.covered.includes(row.first)||[row.peak_day,row.hit].some(day=>day!=null&&days.indexOf(day)<1)||
-      [row.gain,row.peak,row.low].some(x=>x!=null&&(!Number.isFinite(x)||x<=-1)))throw Error('复盘资料不符')
+      row.first!=null&&!v.covered.includes(row.first)||[row.peak_day,row.hit,row.dip].some(day=>day!=null&&days.indexOf(day)<1)||
+      row.condition&&(!v.days.includes(row.condition.day)||!Object.hasOwn(crOpenings,row.condition.status)||
+        row.condition.next_day&&(!swingValidDay(row.condition.next_day)||row.condition.next_day<=row.condition.day||row.condition.next_day>s.day))||
+      row.verdict!=null&&row.verdict!==(row.peak==null||row.low==null?'missing':row.hit&&(!row.dip||row.hit<row.dip)?'win':row.dip?'loss':'neither')||
+      [row.gain,row.peak,row.low,row.first_gain,row.condition_gain].some(x=>x!=null&&(!Number.isFinite(x)||x<=-1)))throw Error('复盘资料不符')
   }
-  return v
+  return v.comparison||v.participation?crCertify(v):v
 }
 function crPersonal(ui,start){
   return ui.cw&&ui.canFollow?ui.cw.week(start):null
@@ -100,7 +103,8 @@ function crCard(ui,s,v,k,shot,record){
   return `<section class="cr-card" data-cr-card="${k}"><div class="row wrap"><h3>${esc(x.name)}　${k.slice(0,6)}</h3>
     <div class="flex wrap">${btn('fcPrior:'+k+':'+v.start,'看起点行情','history','link')}<button class="link" data-cr-detail="">收起</button></div></div>
     ${pair('起点时的名单',(v.public?rank+'，':'')+path+first+'。'+(v.covered.length<v.days.length?'部分周榜缺档，首次仅指可查周次。':''))}
-    ${pair('后续价格',fact)}
+    ${pair('后续价格',fact+(x.dip?' 首次跌两成 '+x.dip+'。':'')+(x.verdict?' 先后结果为“'+crVerdict(x)+'”。':''))}
+    ${v.participation?pair('趋势条件与开盘',crCondition(v,x)):''}
     ${record?pair('本机展示与操作',crReason(k,shot,v)+'。'+(record.opened.includes(k)?'当周有主动打开记录。':'没有当周打开记录，不能推断是否阅读。'))+
       pair('当时的限制',shot?.limits?.[k]||'没有记录到具体限制，交易资格未知。')+
       pair('我的判断',crDecision(ui,k,v.start))+
@@ -118,9 +122,10 @@ function crControls(state,record,v){
     }).join('')}</select></label>`:''
   return `<div class="row wrap cr-controls"><div class="flex wrap"><h2>名单表现</h2>
     ${crPeriods.map(n=>tab('weeks',n,n+' 周',state.n===n)).join('')}</div>
-    <div class="flex wrap">${tab('pool','public','公开优先十只',!state.home)}${record?tab('pool','local','当时首页',state.home):''}</div></div>
+    <div class="flex wrap">${state.lens==='compare'?'':tab('pool','public','公开优先十只',!state.home)}${record&&state.lens!=='compare'?tab('pool','local','当时首页',state.home):''}</div></div>
+    ${crLens(state)}
     ${day?`<div class="row wrap cr-meta"><small>${day} 起点 · 截至 ${v.days.at(-1)} · 固定名单，不补位</small>${select}</div>`:''}
-    ${origin?crDifference(origin,v,state.home):''}`
+    ${origin&&state.lens!=='compare'?crDifference(origin,v,state.home):''}`
 }
 function crDifference(shot,v,home){
   const name=k=>esc(v.rows[k]?.name||k)
@@ -176,7 +181,8 @@ function crScan(ui,v,state,record,shot){
 }
 function crMount(node,ctx,s,ui,restorePosition){
   const {btn}=weeklyUI
-  const state=ui.cwReview||={n:1,home:false,i:0,deep:false,key:'',scope:'winners',page:0,query:''}
+  const state=ui.cwReview||={n:1,lens:'base',method:'S10',budget:3,home:false,i:0,deep:false,key:'',scope:'winners',page:0,query:''}
+  state.lens ||= 'base'
   let v=null,token=0,closed=false,complete=false,recovery=''
   const alive=id=>!closed&&id===token&&node.isConnected
   function show(scroll=false){
@@ -190,9 +196,9 @@ function crMount(node,ctx,s,ui,restorePosition){
     const retry=recovery==='working'?'':'<button class="link" data-cr-rebuild>按当时行情重建</button>'
     const local=record&&!record.shots.length?(ui.cw.off?'本机留存已关闭。':ui.cw.failed?'本机记录暂不可读。':'本机没有当周首页记录，不能用当前偏好还原。'):''
     const head=crControls(state,record,v)
-    const list=pending?'<div class="fc-quiet">'+local+'</div>':
+    const list=state.lens==='compare'?crChoices(state,v,recovery):pending?'<div class="fc-quiet">'+local+'</div>':
       !state.home&&partial?'':!rows.length?'<div class="fc-quiet">本次名单没有股票。</div>':
-      crSummary(rows)+`<div class="fc-last-row cr-row fc-last-header"><span>${title} · ${rows.length} 只</span><span>原榜</span><span>${state.n} 周涨跌</span><span class="cr-stage">当前周线</span><span>复核</span></div>`+
+      state.lens==='path'?crPath(state,v,rows):crSummary(rows)+`<div class="fc-last-row cr-row fc-last-header"><span>${title} · ${rows.length} 只</span><span>原榜</span><span>${state.n} 周涨跌</span><span class="cr-stage">当前周线</span><span>复核</span></div>`+
       rows.map(r=>crRow(s,v,r,state.key===r.k)).join('')
     const key=state.key
     const details=key?crCard(ui,s,v,key,shot,record):''
@@ -201,7 +207,7 @@ function crMount(node,ctx,s,ui,restorePosition){
       ${partial?'<div class="hint amber" role="status">'+partial+' '+retry+'</div>':''}
       ${v.rebuilt||v.public?.reconstructed?'<div class="cr-note">本次已按入选周的行情重建，先用此前四周去重。不能证明当时实际浏览。</div>':''}
       ${list}
-      <div class="row wrap cr-foot"><small>点名称回到入选周 · 缺价不计均值 · 公开名单不代表个人成交。</small>${btn('short:picks','看所选周的机会','next','link')}</div>
+      <div class="row wrap cr-foot"><small>${state.lens==='base'?'点名称回到入选周 · 缺价不计均值':'点行查经过，可打开起点行情'} · 公开名单不代表个人成交。</small>${btn('short:picks','看所选周的机会','next','link')}</div>
       </section>
       ${details}
       <div class="cr-tools row wrap">${prompt}${record?`<div class="flex wrap">${btn('wpLedger:1',ui.cwLedger?'查看我的成交':'核对个人成交','wallet','link')}
@@ -227,7 +233,7 @@ function crMount(node,ctx,s,ui,restorePosition){
       const day=s.quality?.days?.at(-1)===s.day?s.quality.days.at(-2):null
       // Reuse the validated public snapshot for the initial one-week view.
       // On a gap, use the historical pool so a local list can still be checked.
-      const quick=n===1&&!state.deep&&!rebuild&&swingValidDay(day)&&day<s.day?
+      const quick=n===1&&state.lens==='base'&&!state.deep&&!rebuild&&swingValidDay(day)&&day<s.day?
         await rdPreviousBoard(ctx,s,day,()=>alive(id),true).catch(()=>null):null
       if(!alive(id))return
       if(quick){
@@ -242,7 +248,7 @@ function crMount(node,ctx,s,ui,restorePosition){
         v={start:day,weeks:n,public:pub,days:[day,s.day],covered:[day],rows}
         complete=false
       }else{
-        const reply=await ctx.api.extensionRequest('research.weekly-desk','cohort-review?as_of='+friday(s.day)+'&weeks='+n+(rebuild?'&rebuild=true':''),{quiet:true,timeoutMs:rebuild?600000:180000})
+        const reply=await ctx.api.extensionRequest('research.weekly-desk','cohort-review?as_of='+friday(s.day)+'&weeks='+n+(state.lens==='base'?'':'&lens='+state.lens)+(rebuild?'&rebuild=true':''),{quiet:true,timeoutMs:rebuild?600000:180000})
         if(!alive(id))return
         if(rebuild&&(reply?.start!==v.start||!reply.public))throw Error('起点名单仍然缺失')
         v=crCheck(s,reply,n)
@@ -285,6 +291,10 @@ function crMount(node,ctx,s,ui,restorePosition){
       if(item)state.anchor={action:d.a,card:item.hasAttribute('data-cr-card'),top:item.getBoundingClientRect().top}
       return
     }
+    if(['base','compare','path'].includes(d.crLens)&&state.lens!==d.crLens){
+      Object.assign(state,{lens:d.crLens,key:'',deep:false,query:'',page:0,home:false})
+      return load()
+    }
     if(d.crWeeks){
       if(!crPeriods.includes(+d.crWeeks)||state.n===+d.crWeeks)return
       Object.assign(state,{n:+d.crWeeks,i:0,key:'',query:'',page:0})
@@ -292,7 +302,19 @@ function crMount(node,ctx,s,ui,restorePosition){
     }
     if(d.crRetry!=null)return load()
     if(!state.day||!v)return
-    if(d.crRebuild!=null&&!v.public&&recovery!=='working')return load(true)
+    if(d.crRebuild!=null&&(!v.public||state.lens==='compare')&&recovery!=='working')return load(true)
+    if(d.crCommon!=null){
+      state.common=!state.common
+      return show()
+    }
+    if(d.crMethod&&Object.hasOwn(crMethods,d.crMethod)){
+      state.method=d.crMethod;state.key=''
+      return show()
+    }
+    if([3,10].includes(+d.crBudget)){
+      state.budget=+d.crBudget;state.key=''
+      return show()
+    }
     if(d.crPool){
       state.home=d.crPool==='local'
       state.key=''

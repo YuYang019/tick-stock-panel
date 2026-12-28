@@ -10,7 +10,7 @@ function wmFresh(ui,s){
     t.days.includes(s.day)&&t.day<=cutoff()&&Date.parse(t.day)-Date.parse(s.day)<=7*86400000)
 }
 function wmShowing(ui,s){
-  if(!ui.canFollow||!s.priority||!ui.rounds)return false
+  if(ui.pcMode||!ui.canFollow||!s.priority||!ui.rounds)return false
   return ui.obsPref==='mid'||(ui.obsPref!=='week'&&wmFresh(ui,s))
 }
 function wmScore(ui,s,item){

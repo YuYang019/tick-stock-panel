@@ -18,7 +18,7 @@ from uuid import uuid4
 from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
-from . import validation_engine as engine
+from . import fragility, validation_data, validation_engine as engine
 
 ZONE = timezone(timedelta(hours=8))
 VERSION = "desk510-v1"
@@ -219,6 +219,7 @@ def _publish(root, kind, cut, job, now, force):
         and not force
         and old["cut"] == str(cut)
         and old["signature"] == stamp
+        and (kind != "historical" or old.get("diagnostics") == fragility.VERSION)
         and not current.get("error")
     ):
         _load(folder, old)
@@ -250,6 +251,8 @@ def _publish(root, kind, cut, job, now, force):
             raise ValueError("validation input checksum mismatch")
     report = engine.run(root, cut, start, raw=raw)
     _check(report)
+    if kind == "historical":
+        fragility.replay(report, validation_data.sessions(root, cut, start, raw))
     if raw_path(root) != raw or _signature(root, raw, cut) != stamp:
         raise ValueError("inputs changed")
     day = date.fromisoformat(report["day"])
@@ -278,6 +281,8 @@ def _publish(root, kind, cut, job, now, force):
         job=job,
         gaps=gaps,
     )
+    if kind == "historical":
+        head["diagnostics"] = fragility.VERSION
     _atomic(folder / (rev + ".json.gz"), blob)
     _load(folder, head)
     # A historical replay for an older week has its own pointer. It must not
@@ -286,9 +291,12 @@ def _publish(root, kind, cut, job, now, force):
     _atomic(folder / "dates" / (str(cut) + ".json"), _encode(info))
     if not old or old["cut"] <= str(cut):
         _atomic(status, _encode(info))
+    return head
 
 
 def _work(root, kind, limit, job, now, force):
+    from . import trialbook
+
     folder = _ledger(root, kind)
     status = folder / "status.json"
     try:
@@ -297,7 +305,8 @@ def _work(root, kind, limit, job, now, force):
                 cut = _end(root, limit)
                 if kind == "forward" and cut != limit:
                     raise ValueError("P0 late")
-                _publish(root, kind, cut, job, now, force)
+                published = _publish(root, kind, cut, job, now, force)
+                trialbook.record(folder, kind, limit, job, now, force, head=published)
             except Exception as exc:
                 log.warning(
                     "weekly validation %s failed (%s)", kind, type(exc).__name__
@@ -316,6 +325,7 @@ def _work(root, kind, limit, job, now, force):
                     error=error, failed_at=now.isoformat(timespec="seconds"), job=job
                 )
                 _atomic(status, _encode(state))
+                trialbook.record(folder, kind, limit, job, now, force, error=error)
     except sqlite3.OperationalError:
         log.info("weekly validation worker busy")
     finally:
@@ -475,6 +485,7 @@ def summary(root, kind, cut=None, slots=2):
         row["entries"] = len(special)
         row["direct_pnl"] = sum(r["pnl"] for r in special)
         row["pending_count"] = len(a.get("pending", []))
+        row["risk_review"] = fragility.describe(a)
         return row
 
     pair = {k: v for k, v in report["paired"].items() if k != "rows"}

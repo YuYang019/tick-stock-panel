@@ -1,6 +1,22 @@
 // Layout only. The host owns chart colours, fonts, popups and light/dark tokens.
 const fcCss=`
 .wd5{--fc-pad:15px}
+.pc-title{padding:10px var(--fc-pad);gap:8px;border-bottom:var(--sep)}
+.pc-title b,.pc-tools b{font-size:13px}
+.fc-list .pc-switch{color:var(--action);font-weight:600;border:1px solid var(--bd);background:var(--bg)}
+.pc-tools .rd-picked:not(:has(button)){display:none}
+.pc-empty{line-height:1.85}
+.pc-trail{font-size:12px;line-height:1.65;color:var(--mut);padding:7px 12px;border-block:var(--sep)}
+.pc-trail summary{color:var(--blue);cursor:pointer;font-weight:500}
+.pc-trail[open] summary{margin-bottom:6px}
+.pc-trail .row{gap:6px 12px;padding-block:3px}
+.pc-trail span{color:var(--ink);font-variant-numeric:tabular-nums}
+.pc-trail small{font-size:12px}
+.jr-brief+.pc-trail{padding-inline:0;margin-block:8px}
+.pc-panel .fc-name small{font-variant-numeric:tabular-nums}
+.pc-tools .flex{flex-wrap:wrap;gap:7px}
+.pc-tools .select{font-size:12px;min-width:0;padding:4px 6px}
+.pc-title .link{font-size:12px}
 .fc-overview{margin-bottom:12px;overflow:hidden}
 .fc-strip{display:grid;grid-template-columns:minmax(0,1.18fr) repeat(3,minmax(0,1fr))}
 .fc-strip>*{min-width:0}

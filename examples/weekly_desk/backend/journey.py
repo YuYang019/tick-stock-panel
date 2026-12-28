@@ -47,6 +47,10 @@ def trace(days, prices, *, latest_only=False):
                     and x >= 1.3 * window[1:].min()
                 ):
                     start, peak_day, peak, floor = i, day, x, window[1:].min()
+                    low_day = days[
+                        i - 119 + int(np.flatnonzero(window[1:] == floor)[-1])
+                    ]
+                    double_day = None
                     doubled = False
                     incomplete = False
                     events = [dict(day=day, index=i, kind="start", price=float(x))]
@@ -95,6 +99,7 @@ def trace(days, prices, *, latest_only=False):
 
             if not doubled and x >= floor * 2:
                 doubled = True
+                double_day = day
                 add("double")
             if active is None and x <= peak * 0.90:
                 active = dict(
@@ -160,6 +165,28 @@ def trace(days, prices, *, latest_only=False):
         elif active:
             active["gap"] = True
             active["duration"] = i - active["dip_index"]
+        if events and valid and (not latest_only or i == len(prices) - 1):
+            # Snapshot the first deep round separately. The rolling last
+            # three rounds can no longer contain it after a later recovery.
+            deep = next((a for a in rounds if a["deep"]), None)
+            row["episode"] = dict(
+                day=day,
+                low_day=low_day,
+                low=float(floor),
+                start=days[start],
+                entry=float(prices[start]),
+                peak_day=peak_day,
+                peak=float(peak),
+                double=double_day,
+                state=row["state"],
+                incomplete=bool(incomplete),
+                first_deep={
+                    k: deep[k]
+                    for k in ("high", "high_day", "deep", "back", "lost", "gap")
+                }
+                if deep
+                else None,
+            )
         if latest_only:
             continue
         # Never share mutable follow-up fields with a preceding replay day.
@@ -287,15 +314,17 @@ def _project(view, symbols, through, batch):
         for key, session, price in prices.iter_rows():
             values_by_symbol[key][session] = price
         if batch:
-            flags = {}
+            flags, episodes = {}, {}
             days = list(map(str, dates))
             for key, series in values_by_symbol.items():
                 line = np.array([series.get(d, np.nan) for d in dates])
                 latest = trace(days, line, latest_only=True)
                 flags[key] = dict(close=latest["close"], priority=latest["priority"])
+                if latest.get("episode"):
+                    episodes[key] = latest["episode"]
             if ext._stamp(files) != stamp:
                 raise HTTPException(409, "行情已更新，请重试")
-            return dict(through=str(through), flags=flags)
+            return dict(through=str(through), flags=flags, episodes=episodes)
         values = values_by_symbol[symbol]
         close = np.array([values.get(d, np.nan) for d in dates])
         rows = trace([str(d) for d in dates], close)[-SPAN:]

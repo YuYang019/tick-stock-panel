@@ -133,9 +133,13 @@ def _benchmark(root, weeks, state):
 
 
 def project(root, weeks, board, rows, recent):
-    from . import extension, swing
+    from . import extension, participation, swing
 
+    by_symbol = {r["symbol"]: r for r in rows}
     base = dict(
+        trend_check=participation.project(
+            board["market"]["state"], board["candidates"], by_symbol
+        ),
         version=VERSION,
         day=board["day"],
         source_id=board["source_id"],
@@ -149,7 +153,6 @@ def project(root, weeks, board, rows, recent):
     symbols = [r["symbol"] for r in board["candidates"] if r["trend_rank"]]
     result = {}
     try:
-        by_symbol = {r["symbol"]: r for r in rows}
         industries = breadth(rows)
         if symbols:
             close = next(

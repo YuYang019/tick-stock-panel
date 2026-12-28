@@ -131,11 +131,9 @@ def _signals(weeks, axis):
     danger[3:] = np.lib.stride_tricks.sliding_window_view(hot, 4, axis=0).any(-1) & (
         c[3:] < risk.aligned_mean(c, 5)[3:]
     )
-    gate = (c > ma30) & (c >= ma10) & ~danger
     gain = np.full_like(c, np.nan)
     gain[13:] = c[13:] / c[:-13] - 1
-    stretched = gate & (gain > 0.5)
-    gate &= gain <= 0.50
+    gate, stretched = risk.trend_limits(c, ma10, ma30, danger, gain)
     from .waves import setup_flags
 
     tight, cross, _ = setup_flags(c, v, h, ma10, ma30)

@@ -361,9 +361,10 @@ function wdWeekPicks(ui,s){
 }
 
 function wdHomeTable(ui,s){
+  if(ui.pcMode)return pcPanel(ui,s)
   const {btn}=weeklyUI
   const board=s.shortlist
-  if(!board)return '<section data-short-home>'+wdWeekTools(ui,s,'')+'<div class="pad sm" role="status">'+wdShortPending(s)+'</div>'+(s.shortError?'':wdLoadingRows())+'</section>'
+  if(!board)return '<section data-short-home>'+wdWeekTools(ui,s,'')+(typeof pcSwitch==='function'?pcSwitch(ui,s):'')+'<div class="pad sm" role="status">'+wdShortPending(s)+'</div>'+(s.shortError?'':wdLoadingRows())+'</section>'
   const original=wdWeekPicks(ui,s),rows=rdRows(ui,s,original)
   const rotated=!ui.original&&ui.fresh&&board.rotation_ready
   const count=rotated?board.rotation.changes.length:0

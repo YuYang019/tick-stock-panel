@@ -152,3 +152,21 @@ def test_versioned_events_limits_and_job_coalescing(store, monkeypatch):
         v._work(*requests[0])
         assert not c.get("/validation").json()["busy"]
     assert "user_data" not in json.dumps(summary)
+
+
+def test_attempt_history_keeps_failed_run_without_private_state_and_idle_polls(store):
+    from examples.weekly_desk.backend import trialbook
+
+    root, now = store
+    v.run(root, now)
+    v.run(root, now)
+    seen = trialbook.recent(root, None)
+    assert len(seen["entries"]) == 2
+    assert all(row["state"] == "published" for row in seen["entries"])
+    assert not trialbook.recent(root, now.date() - timedelta(days=1))["entries"]
+    (v.raw_path(root) / "cal.parquet").unlink()
+    v.run(root, now + timedelta(days=1))
+    entries = trialbook.recent(root, None)["entries"]
+    assert len(entries) == 4
+    assert all(v["state"] == "failed" and v["error"] for v in entries[:2])
+    assert all("trades" not in x and "cash" not in x for x in entries)

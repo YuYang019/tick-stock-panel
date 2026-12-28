@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-const js=(await Promise.all(['swing','layout','study','carry','cohort'].map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
+const js=(await Promise.all(['swing','layout','study','carry','comparison','cohort'].map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const {check,compare,review,link,participation,trades}=Function('esc',js+';return {check:crCheck,compare:crCompare,review:crPersonal,link:crLinkLedger,participation:crParticipation,trades:crTrades}')(String)
 const start='2026-12-04',day='2026-12-11',a='600001.SH',b='600002.SH',c='600003.SH'
 const s={day,stocks:{[a]:{name:'甲'},[b]:{name:'乙'}},insights:{source_id:'end'}}
@@ -104,4 +104,35 @@ test('初次进入自动补齐历史公开名单，不替换今天的顺序或�
   await warm(ctx,stale,()=>true,notify)
   assert.deepEqual(stale.shortlist.recent_picks,[])
   assert.equal(stale.shortlist.cwBusy,false)
+})
+
+test('等名额比较只使用有效的各自四周排重。换入、挤出和先后顺序可核查',()=>{
+ const {budget,validate}=Function(js+';return {budget:crBudget,validate:crCertify}')()
+ const sample={version:'reading-1',source:'replay',day:start,boards:{S0:[a,b],S10:[b,c],S1:[a,c]},fresh:{S0:[a,b],S10:[b],S1:[]}}
+ const v={...api,comparison:sample,rows:{[a]:{verdict:'win'},[b]:{verdict:'loss'},[c]:{verdict:'missing'}}}
+ const result=budget(validate(v),'S10',3)
+ assert.equal(result.n,1)
+ assert.equal(result.win,-1)
+ assert.equal(result.loss,1)
+ assert.deepEqual(result.added,[b])
+ assert.deepEqual(result.cut,[a])
+ assert.equal(budget(v,'S1',3).n,0)
+ const all=budget(v,'S10',10)
+ assert.equal(all.current.missing,1)
+ assert.equal(all.loss,0)
+ assert.deepEqual(all.cut,[a])
+ assert.deepEqual(all.added,[c])
+ assert.equal(budget(v,'S2',3),null)
+ sample.fresh.S10=[b,b]
+ assert.throws(()=>validate(v),/去重/)
+})
+test('拒绝回填未来开盘和早于首次达到阈值的错误结论',()=>{
+ const row={...api.rows[a],hit:day,verdict:'loss'}
+ const v={...api,rows:{...api.rows,[a]:row}}
+ assert.throws(()=>check(s,v,1))
+ row.verdict='win'
+ row.condition={day,status:'open',next_day:'2026-12-14'}
+ assert.throws(()=>check(s,v,1))
+ row.condition={day,status:'pending',next_day:null}
+ assert.equal(check(s,v,1),v)
 })

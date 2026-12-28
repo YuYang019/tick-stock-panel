@@ -5,7 +5,7 @@ function vwSummary(ui,s,k,item){
   const d=ui.canFollow?wdTracking(ui.tape,s,k):null
   const [action,why,color]=wdConclusion(ui,s,k)
   const signal=item?.level?((item.steady?'连续两日守住 ':'今日站上 ')+num(item.level)+' 元'):item?.reason||wdNextLevel(s,k)
-  const warning=item?.change>.15?'周中涨幅较大，留意回踩。':rdLimit(ui,r)&&!why?.includes('13 周涨幅')?'13 周涨幅超过 '+weeklyUI.pct(ui.rules.maxGain,0,false)+' 上限':x.counter?.[0]
+  const warning=item?.change>.15?'周中涨幅较大，留意回踩。':pcCounter(why,rdLimit(ui,r),ui.rules,x.counter)
   const checks=[...new Set([why,ui.accountBlock,warning].filter(Boolean))]
   return `<section class="vw-summary">
     <div class="row wrap">${tag(esc(item?.reason||x.weekly.stage),'blue')}${tag(esc(action),color)}</div>

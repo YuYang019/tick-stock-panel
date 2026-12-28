@@ -121,7 +121,7 @@ function journeyReview(r,w,detail){
     (r.reclaimed?'<p>从回撤一成算起用 '+q.duration+' 个交易日收复 '+num(r.reclaimed)+' 元。'+(q.deep?'距触及两成 '+r.elapsed+' 日。':'')+'</p>':'')+
     '<div class="jr-next"><b>走势复核</b>　'+next+
       (gap>=.30?' 高出十周线 '+pct(gap,1,false)+'，追高风险较大。':gap<0?' 低于十周线，留意周收风险。':'')+'</div>'+journeyRepairNote(r,detail)+link+'</div>'+
-    (r.incomplete?'<small>本轮有缺价，仅按可见收盘统计。</small>':'')+
+    (r.episode?journeyPhase(r.episode,r.day,p,false,true):r.incomplete?'<small>本轮有缺价，仅按可见收盘统计。</small>':'')+
     (r.gain!=null?'<div class="jr-two"><div><small>首次转强以来</small><b>'+ret(r.gain,2)+'</b><small>'+r.events[0].day.slice(5)+' · '+num(r.events[0].price)+' 元</small></div>'+
       '<div><small>'+(q?(ref>p?'回到前高还需涨':'回到原前高'):'回到十周线')+'</small><b>'+pct(ratio(ref,p),2)+'</b><small>'+num(p)+' → '+num(ref)+' 元</small></div></div>'+
       '<div class="row"><span>距本轮最高收盘</span>'+ret(r.draw,2)+'</div>'+
@@ -321,6 +321,9 @@ function journeySummary(ctx,s,day,keys){
       if(x.unavailable&&x.reason==='archive_pending')return null
       if(x.unavailable||x.meta?.day!==s.day||x.meta.source_id!==s.insights.source_id||
         x.through!==day||!x.flags||keys.some(k=>!Object.hasOwn(x.flags,k)))throw Error('复核日期不一致')
+      if(x.episodes){
+        return Object.fromEntries(keys.map(k=>[k,{...x.flags[k],episode:x.episodes[k]}]))
+      }
       return x.flags
     })
     cache.set(url,pending)
@@ -338,6 +341,17 @@ function journeyQuotes(s,ui,keys,rail){
     quotes[i]?.day===day?quotes[i].close:null)
   return {day,prices}
 }
+// At most one expensive batch is active per weekly model. Once it
+// settles, skip any queued pages the reader has already left.
+const journeyQueues=new WeakMap()
+function journeyVisible(s,alive,read){
+  const prior=journeyQueues.get(s)||Promise.resolve()
+  const pending=prior.then(()=>alive()?read():null)
+  const settle=pending.then(()=>{},()=>{})
+  journeyQueues.set(s,settle)
+  settle.then(()=>{if(journeyQueues.get(s)===settle)journeyQueues.delete(s)})
+  return pending
+}
 function journeyList(root,ctx,ui,s,rail=false){
   const panel=root.querySelector(rail?'.vw-codes':'.wm-card')
   if(!panel||!s?.insights)return
@@ -350,7 +364,7 @@ function journeyList(root,ctx,ui,s,rail=false){
   if(slot){slot.replaceChildren();slot.hidden=true;slot.onclick=null}
   if(!keys.length||keys.length>10)return
   const alive=()=>panel.isConnected&&rows.every(row=>row.isConnected)
-  journeySummary(ctx,s,day,keys).then(flags=>{
+  journeyVisible(s,alive,()=>journeySummary(ctx,s,day,keys)).then(flags=>{
     if(!alive())return
     if(!flags){
       rows.forEach(row=>{row.classList.remove('jr-away','jr-priority');row.querySelector('.jr-pin')?.remove()})
@@ -367,6 +381,13 @@ function journeyList(root,ctx,ui,s,rail=false){
       if(!Number.isFinite(prices[i])||!Number.isFinite(item.close)||
           Math.abs(prices[i]-item.close)>.005||typeof item.priority!=='boolean'){
         missing++;return false
+      }
+      if(!rail&&item.episode&&journeyEpisodeValid(item.episode,day)){
+        let map=journeyEpisodes.get(s)
+        if(!map){map=new Map();journeyEpisodes.set(s,map)}
+        map.set(k,{day,close:item.close,episode:item.episode})
+        const place=panel.querySelector('[data-pc-phase="'+k+'"]')
+        if(place)place.innerHTML=journeyPhase(item.episode,day,item.close,s.stocks[k]?.accelerated)
       }
       return item.priority
     })
@@ -495,4 +516,52 @@ function repairBoard(root,ctx,ui,s,open){
       }
     }
   }).catch(retry)
+}
+
+// The same dated episode feeds the split view, diagnostic and replay.
+// Keep price evidence out of the ranking and private presentation record.
+const journeyEpisodes=new WeakMap()
+function journeyEpisodeValid(x,day){
+  const r=x?.first_deep
+  const known=d=>swingValidDay(d)&&d<=day
+  if(!x||x.day!==day||!known(x.low_day)||!known(x.start)||x.low_day>x.start||
+    !known(x.peak_day)||x.peak_day<x.start||!Number.isFinite(x.low)||x.low<=0||
+    !Number.isFinite(x.entry)||x.entry<x.low||!Number.isFinite(x.peak)||x.peak<x.entry||
+    x.double&&(!known(x.double)||x.double<x.start))return false
+  if(!r)return true
+  return !!(x.double&&Number.isFinite(r.high)&&r.high>0&&known(r.high_day)&&known(r.deep)&&
+    r.high_day>=x.start&&r.high_day<r.deep&&x.double<=r.deep&&
+    (!r.back||known(r.back)&&r.back>r.deep)&&(!r.lost||r.back&&known(r.lost)&&r.lost>r.back))
+}
+function journeyPhase(x,day,close,accelerated=false,detail=false){
+  if(!journeyEpisodeValid(x,day)||!(close>0))return ''
+  const {num,pct}=weeklyUI
+  const deep=x.first_deep
+  const summary=x.incomplete?'本轮有缺价':x.state==='首次转强'?'刚启动':
+    accelerated&&['继续走强','整理中'].includes(x.state)?'周线加速':x.state
+  const events=[
+    [x.low_day,'启动时的 120 日低点 '+num(x.low)+' 元'],
+    [x.start,'首次反弹三成，收盘 '+num(x.entry)+' 元'],
+    [x.peak_day,'本轮最高收盘 '+num(x.peak)+' 元']
+  ]
+  if(x.double)events.push([x.double,'首次较固定低点翻倍'])
+  if(deep){
+    if(deep.high_day!==x.peak_day)events.push([deep.high_day,'首次深回撤前高 '+num(deep.high)+' 元'])
+    events.push([deep.deep,'翻倍后首次回撤两成'])
+    if(deep.back)events.push([deep.back,'已收复前高 '+num(deep.high)+' 元'])
+    else events.push([day,x.incomplete?'收复情况待核对':'尚未收复前高 '+num(deep.high)+' 元'])
+    if(deep.lost)events.push([deep.lost,'收复后再次失守'])
+  }
+  const lines=events.sort(([a],[b])=>a.localeCompare(b)).map(([d,t])=>
+    '<div class="row wrap"><small>'+esc(d)+'</small><span>'+esc(t)+'</span></div>').join('')
+  const heading=detail?(deep?'本轮起点与首次深回撤':'查看本轮启动低点与高点'):
+    esc(summary)+'　启动以来 '+pct(close/x.entry-1,1)+'　·　距最高收盘 '+pct(close/x.peak-1,1)
+  return '<details class="pc-trail"><summary>'+heading+'</summary>'+lines+
+    '<small>按截至 '+esc(day)+' 的前复权日收跟踪，最多 240 个交易日。'+
+    (x.incomplete?'缺价期间的节点无法判断。':'')+'仅提示位置，不改变持仓退出线。</small></details>'
+}
+function journeyPhaseSlot(s,k,day,price){
+  const row=journeyEpisodes.get(s)?.get(k)
+  const v=row?.day===day&&Number.isFinite(price)&&Math.abs(price-row.close)<=.005?row:null
+  return '<div data-pc-phase="'+esc(k)+'">'+(v?journeyPhase(v.episode,day,price,s.stocks[k]?.accelerated):'')+'</div>'
 }

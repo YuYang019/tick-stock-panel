@@ -215,6 +215,7 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
    </section>${latest&&ui.summary?wdPortfolioHome(ui,s):''}`
 }
 function fcSource(row){
+  if(!row)return '综合榜外'
   if(row.reason==='alert')return '独立启动'
   if(row.reason==='fill')return '综合递补'
   if(row.rank<=5)return '综合前五'
@@ -242,7 +243,7 @@ function fcScoreCard(ui,s,k){
 function fcRow(ui,s,row){
   const {num,ret,pct,ratio,btn}=weeklyUI
   const k=row.symbol,r=s.stocks[k],q=s.quality?.rows[k],b=q?.burst,x=q?.reading
-  const order=rdOrder(ui),d=wdTracking(ui.tape,s,k)
+  const order=row.pcRank?'':rdOrder(ui),d=wdTracking(ui.tape,s,k)
   const metric={
     path:(x?.rank?'路径 #'+x.rank+' · ':'')+'上涨效率'+rdEfficiency(x),
     position:'距十周线 '+pct(rdGap(r)),one:'此前三周 '+pct(rdPrior(b)),
@@ -252,9 +253,9 @@ function fcRow(ui,s,row){
   const source=fcSource(row)
   const gain=ratio(r.close,r.prev_close)
   const caution=rdLimit(ui,r)?'13 周涨幅超限':r.close!=null&&r.m10>0&&r.close<r.m10?'跌破十周线':''
-  const reason=metric||caution||source
-  const rank=row.rank?'#'+row.rank:'榜外'
-  return `<article class="recap-row fc-row" role="button" data-source="priority" tabindex="0" data-a="stk:${k}" data-fc-stock="${k}">
+  const reason=row.pcRank?'趋势 '+row.pcRank+' · '+(row.pcSeat==null?'十只待核对':row.pcSeat?'十只内':'十只外'):metric||caution||source
+  const rank=row.rank?'#'+row.rank:s.shortlist?'榜外':'待核对'
+  return `<article class="recap-row fc-row" role="button" data-source="${row.pcRank?'trend-check':'priority'}" tabindex="0" data-a="stk:${k}" data-fc-stock="${k}">
     <div class="fc-name"><b>${esc(r.name||k)}</b><small class="${!metric&&caution?'amber':source==='独立启动'?'violet':''}">${esc(reason)}</small></div>
     <div class="fc-mini"><span class="plot mini" data-plot="${k}" data-mode="mini" data-bars="26"></span></div>
     <div class="end fc-quote">${ret(gain,2)}<small>${num(r.close)}</small>${d?'<small>'+(d.stale?'旧日收 ':'日收 ')+num(d.close)+'</small>':''}</div>
@@ -265,11 +266,11 @@ function fcRow(ui,s,row){
   </article>`
 }
 
-function fcWeek(ui,s,rows,original){
+function fcWeek(ui,s,rows,original,trend){
   const {btn}=weeklyUI
-  return `<div class="fc-split" data-fc-split>
+  return `<div class="fc-split" data-fc-split ${trend?'data-pc-list':''}>
    <div class="fc-list">
-    ${rdTools(ui,s,original,rows)}
+    ${trend?pcTools(ui,s,trend):rdTools(ui,s,original,rows)}
     ${rows.length?`<div class="fc-label"><span>股票 / 依据</span><span>近 26 周</span><span class="end">周涨跌</span><span class="end">综合分</span><span class="end" title="星标用于试算，方框用于对比">星标 对比</span></div>
     ${rows.map(row=>fcRow(ui,s,row)).join('')}
     <div class="fc-list-end"><small class="fc-desktop">↑ ↓ 换股　·　回车看诊断</small><small>点分数看依据</small></div>`:
@@ -281,16 +282,16 @@ function fcWeek(ui,s,rows,original){
 
 function fcDetail(ui,s,k,item){
   const {num,btn,pct,ret,tag,ratio}=weeklyUI,r=s.stocks[k],q=s.quality?.rows[k],x=q?.reading
-  const row=s.shortlist.rows.get(k),recent=wdTracking(ui.tape,s,k)
+  const row=s.shortlist?.rows.get(k),recent=wdTracking(ui.tape,s,k)
   const [action,why,color]=wdConclusion(ui,s,k)
   const over=rdLimit(ui,r),state=s.insights.rows[k]
-  const previous=row?.previous?'上周 #'+row.previous:s.shortlist.previous_day?'上周未入榜':'上周待核对'
+  const previous=row?.previous?'上周 #'+row.previous:s.shortlist?.previous_day?'上周未入榜':'上周待核对'
   const metric=(title,value)=>`<span><small>${title}</small><b>${value}</b></span>`
   const insight=why
-  const risk=over&&!why?.includes('13 周涨幅')?'13 周涨幅超过 '+pct(ui.rules.maxGain,0,false)+' 上限':state.counter?.[0]
+  const risk=pcCounter(why,over,ui.rules,state.counter)
   const daily=item?.d
-  const signal=item?(item.leader?'持续走强':item.reason||item.kind):fcSource(row)
-  const pos=row?'综合榜 #'+row.rank+' · '+previous:'未入上周综合榜'
+  const signal=item?(item.leader?'持续走强':item.reason||item.kind):ui.pcMode?'趋势候选 #'+(s.trendCheck.eligible.indexOf(k)+1):fcSource(row)
+  const pos=row?'综合榜 #'+row.rank+' · '+previous:s.shortlist?'本周综合榜外':'综合榜待核对'
   const level=item?.level?(item.steady?'连续两日守住 ':'站上 ')+num(item.level)+' 元':wdNextLevel(s,k)
   const extra=item?'<small>日涨跌 '+ret(daily.change,2)+' · 五日量比 '+num(daily.ratio5)+'×</small>':recent?`<small>${esc(recent.day)} ${recent.stale?'上次日收':'日收'} ${num(recent.close)} · 周中 ${ret(recent.close/r.close-1)}</small>`:''
   const follow=ui.observed?.has(k)
@@ -304,7 +305,7 @@ function fcDetail(ui,s,k,item){
     </div>
     <div class="fc-caution">${[...new Set([insight,ui.accountBlock,risk].filter(Boolean))].map(esc).join(' · ')}</div>
   </div>`
-  const detail=`${ui.cw?cwHint(ui,s,k):''}<div class="fc-facts">
+  const detail=`${ui.cw?cwHint(ui,s,k):''}${journeyPhaseSlot(s,k,recent?.day||s.day,recent?.close??r.close)}<div class="fc-facts">
      ${metric('上涨效率',rdEfficiency(x))}${metric('半年走势',rdPath(q))}
      ${metric('13 周涨幅',ret(r.r13))}${metric('同业上涨',x?.peers?x.up+' / '+x.peers+' 家':'资料不足')}
    </div>
@@ -313,7 +314,7 @@ function fcDetail(ui,s,k,item){
    <div class="fc-actions row wrap"><div class="flex wrap">
      ${ui.canFollow?`<button data-a="shortFollow:${k}" class="btn" data-short-follow="${k}" aria-pressed="${!!follow}">${weeklyUI.ic('book')}${follow?'已长期观察':'长期观察'}</button>`:''}
      ${btn('watch:'+k,ui.watches.has(k)?'已星标':'星标试算','star',ui.watches.has(k)?'btn on':'btn')}
-     ${!ui.original?btn('omit:'+k,'少看该股','','link'):''}</div>
+     ${!ui.original&&!ui.pcMode?btn('omit:'+k,'少看该股','','link'):''}</div>
      ${btn((item?'midStock:':'stk:')+k,'完整诊断','stock','btn primary')}</div>`
   return {caption,detail}
 }
@@ -348,7 +349,7 @@ function fcFitChart(box,host){
 
 // Mount exactly one host detail chart. Changing the highlighted row updates that portal.
 // A hidden narrow layout must not load charts or leave an old symbol visible.
-function fcMount(root,ctx,ui,s,target){
+function fcMount(root,ctx,ui,s,target,pending=false){
   const split=root.querySelector('[data-fc-split]'),slot=split?.querySelector('[data-fc-chart]')
   if(!slot)return null
   const doc=root.ownerDocument,win=doc.defaultView,reader=slot.closest('.fc-reader')
@@ -386,7 +387,7 @@ function fcMount(root,ctx,ui,s,target){
     reader.querySelector('[data-fc-caption]').innerHTML=detail.caption
     reader.querySelector('[data-fc-detail]').innerHTML=detail.detail
     current=symbol
-    if(stamp===id)return
+    if(pending||stamp===id)return
     if(!ctx.ui?.mountStockChart){
       slot.textContent='当前主程序未提供内嵌行情，可打开完整诊断。'
       return
@@ -416,6 +417,7 @@ function fcMount(root,ctx,ui,s,target){
   sync()
   return {
     sync,
+    activate(){pending=false;sync()},
     select(k){
       if(closed||!reader.offsetWidth||!rows().some(r=>r.dataset.fcStock===k))return false
       sync(k)

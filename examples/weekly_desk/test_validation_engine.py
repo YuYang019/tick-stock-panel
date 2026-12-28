@@ -251,3 +251,52 @@ def test_split_changes_units_only_and_sale_cannot_precede_signal():
     assert a["cash"] == pytest.approx(1e6 - a["fees"])
     with pytest.raises(ValueError, match="重复"):
         engine.replay([*tape({}), *tape({})], START)
+
+
+def test_historical_sensitivity_uses_fresh_ledgers_and_does_not_edit_original_actions():
+    from copy import deepcopy
+    from examples.weekly_desk.backend import fragility
+
+    rows = [
+        dict(week=0, trend=(SYM, "600003.SH", "600002.SH")),
+        {},
+        dict(week=1, quote=dict(close=20.0)),
+    ]
+    report = simulate(*rows)
+    original = deepcopy(report)
+    fragility.replay(report, tape(*rows))
+    a = report["accounts"][0]
+    before = original["accounts"][0]
+    assert a["events"] == before["events"] and a["curve"] == before["curve"]
+    info = fragility.describe(a)
+    assert info["positive"] == SYM and info["marked"]
+    assert info["share"] == pytest.approx(0.5)
+    changed = a["sensitivity"]
+    assert set(changed) == {"rotate", "reverse", "exclude"}
+    assert changed["exclude"]["excluded"] == SYM
+    # Third stock is available at the same price. A subtraction would be wrong.
+    assert changed["exclude"]["cagr"] == a["cagr"]
+    assert changed["reverse"]["cagr"] == a["cagr"]
+    with pytest.raises(ValueError, match="缺少交易日"):
+        fragility.replay(original, tape(*rows[:-1]))
+
+
+def test_empty_pause_is_not_every_cash_session_and_nonpositive_total_has_no_share():
+    from examples.weekly_desk.backend import fragility
+
+    data = dict(
+        nav=800000,
+        curve=[
+            dict(day=f"d{i}", paused=p, count=n, drawdown=-0.32)
+            for i, (p, n) in enumerate(
+                [(False, 0), (True, 1), (True, 0), (True, 0), (True, 0)]
+            )
+        ],
+        trades=[dict(pnl=80, symbol=SYM, exit="2026-12-04")],
+    )
+    got = fragility.describe(data)
+    assert got["cash_pause"] == 3 and got["longest"] == 3 and got["cash_since"] == "d2"
+    assert got["flat_days"] == 4 and got["pause_days"] == 4
+    assert got["share"] is None
+    data["curve"].append(dict(day="d5", paused=False, count=0, drawdown=0))
+    assert fragility.describe(data)["cash_pause"] == 0

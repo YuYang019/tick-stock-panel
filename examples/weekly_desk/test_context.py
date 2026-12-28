@@ -77,6 +77,7 @@ def test_opt_in_swing_projection_preserves_digest_and_missing_market(
         ctx = new.pop("context")
         assert old == new
         assert ctx["ready"] and ctx["watch_only"]
+        assert ctx["trend_check"]["eligible"] is None
         assert ctx["selection_revision"] == old["revision"]
         (item,) = ctx["rows"].values()
         assert item["rs_lead"]["seen"] is None and item["early"]["on_turn"] is None
@@ -107,6 +108,8 @@ def test_older_index_repairs_invalidate_evidence_but_not_market_or_selection(tmp
     partial = read()
     for_market = partial.pop("context")
     assert partial["market"]["state"] == "up"
+    assert for_market["trend_check"]["raw"] == 1
+    assert for_market["trend_check"]["state"] == "up"
     (item,) = for_market["rows"].values()
     assert item["early"]["on_turn"] is None
     quote(dates[-37])

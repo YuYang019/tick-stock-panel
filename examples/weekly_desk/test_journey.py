@@ -192,3 +192,26 @@ def test_midweek_review_waits_for_daily_archive(monkeypatch, tmp_path):
     ):
         assert result["unavailable"] and result["reason"] == "archive_pending"
         assert "flags" not in result and "days" not in result
+
+
+def test_locked_start_and_first_deep_repair_do_not_drift_on_new_rounds():
+    # The latest of tied lows anchors the episode. A later, higher low and
+    # recovery must not change its price or an earlier day's diagnosis.
+    values = [100] * 119 + [104, 130, 210, 168, 211, 185, 215, 250, 199]
+    rows = frames(values)
+    assert "episode" not in rows[119]
+    assert rows[120]["episode"]["low_day"] == rows[118]["day"]
+    assert rows[120]["episode"]["low"] == 100
+    assert rows[120]["episode"]["double"] is None
+    assert rows[122]["episode"]["first_deep"]["back"] is None
+    assert rows[122]["episode"]["first_deep"]["high"] == 210
+    assert rows[-1]["episode"]["first_deep"]["back"] == rows[123]["day"]
+    assert rows[-1]["episode"]["first_deep"]["lost"] == rows[124]["day"]
+    assert rows[-1]["episode"]["first_deep"]["high"] == 210
+    assert rows[-1]["episode"]["peak"] == 250
+    assert rows[-1]["episode"]["double"] == rows[121]["day"]
+    for n in range(121, len(values) + 1):
+        row = trace(
+            [r["day"] for r in rows[:n]], np.array(values[:n], float), latest_only=True
+        )
+        assert row["episode"] == rows[n - 1]["episode"]
