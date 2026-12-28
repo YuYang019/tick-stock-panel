@@ -128,26 +128,38 @@ function journeyReview(r,w,detail){
       (q?'<div class="row"><span>若回到十周线</span>'+ret(ratio(ma,p),2)+'</div>':'')+
       '<small>按当前价格测算，不代表持仓收益。</small>':'<small>近 240 个交易日暂无可确认的本轮起点。</small>')
 }
-function journeyFacts(x,r,k,s){
-  const {pct,ret}=weeklyUI
-  const week=Object.keys(x.weeks).filter(w=>w<=r.day).sort().at(-1)
-  const w=x.weeks[week]
+function journeyPeers(w,week,k,s){
+  const {ret}=weeklyUI
   const name=(symbol,dated)=>esc(dated||s?.stocks[symbol]?.name||symbol)
-  const change=(label,key)=>'<div class="row"><span>'+label+'</span><b>'+[r.before,r.now].map(a=>pct(a?.[key],2,false)).join('　→　')+'</b></div>'
   const peer=p=>{
     const label=name(p.symbol,p.name)
     return p.symbol!==k&&s?.stocks[p.symbol]?
       '<button class="link" data-a="jrPeer:'+esc(p.symbol)+'">'+label+'</button>':label
   }
   const old=w?.old?'<small>四周前领涨 · '+name(w.old,w.old_name)+(w.old===w.leaders[0].symbol?'，仍居首位':'')+'</small>':''
-  return '<section class="jr-facts">'+journeyReview(r,w,!!s)+
-    '<div class="row jr-head"><b>股性变化</b><small>前 20 日　→　近 20 日</small></div>'+change('最大回撤','draw')+change('三日修复率','repair')+
-    '<details><summary>怎么算的？</summary>收盘较 120 日最低收盘首次反弹三成，记为转强。每轮跟踪 240 个交易日，按本轮最高收盘每次回撤一成时固定前高，收回后重新计次。翻倍后回撤两成且未收复时提示优先复核。收复后跟踪 20 日，收盘跌回前高下方单列，低于前高九成标记再次失守。最大回撤按收盘计算。下跌后三日收回跌前价格算修复，只统计已走满三日的下跌。'+
-    (r.now?'近段修复 '+r.now.repaired+' / '+r.now.drops+' 次。':'')+'资料不足显示 —。仅供研究，不改变原有交易规则。</details>'+
-    '<div class="row jr-head"><b>同行对比</b><small>'+(week||'—')+' · 13 周涨幅</small></div>'+
+  return '<div class="row jr-head"><b>同行对比</b><small>'+(week||'—')+' · 13 周涨幅</small></div>'+
     (w?.rank?'<div class="row"><span>'+esc(w.sector)+'</span><b>第 '+w.rank+' / '+w.count+' 名</b></div>'+
       w.leaders.map((p,i)=>'<div class="row '+(p.symbol===k?'blue':'')+'"><span>'+(i+1)+'　'+peer(p)+'</span>'+ret(p.gain,2)+'</div>').join('')+old+
-      (w.count<5?'<small>同行样本较少</small>':''):'<small>缺少同期行业或可比收盘。</small>')+'</section>'
+      (w.count<5?'<small>同行样本较少</small>':''):'<small>缺少同期行业或可比收盘。</small>')
+}
+function journeyFacts(x,r,k,s){
+  const {pct}=weeklyUI
+  const week=Object.keys(x.weeks).filter(w=>w<=r.day).sort().at(-1)
+  const w=x.weeks[week]
+  const change=(label,key)=>'<div class="row"><span>'+label+'</span><b>'+[r.before,r.now].map(a=>pct(a?.[key],2,false)).join('　→　')+'</b></div>'
+  const traits=change('最大回撤','draw')+change('三日修复率','repair')+
+    '<details><summary>怎么算的？</summary>收盘较 120 日最低收盘首次反弹三成，记为转强。每轮跟踪 240 个交易日，按本轮最高收盘每次回撤一成时固定前高，收回后重新计次。翻倍后回撤两成且未收复时提示优先复核。收复后跟踪 20 日，收盘跌回前高下方单列，低于前高九成标记再次失守。最大回撤按收盘计算。下跌后三日收回跌前价格算修复，只统计已走满三日的下跌。'+
+    (r.now?'近段修复 '+r.now.repaired+' / '+r.now.drops+' 次。':'')+'资料不足显示 —。仅供研究，不改变原有交易规则。</details>'
+  const review=journeyReview(r,w,!!s)
+  if(s){
+    const n=r.rounds?.at(-1)?.number
+    return vwHistory(x,r)+vwFold('本轮回撤与修复',n?'本轮共 '+n+' 次':'查看依据',
+      '<div class="jr-facts">'+review+'</div>','data-vw-rounds')+
+      vwFold('回撤与修复速度','前 20 日 → 近 20 日',traits)
+  }
+  return '<section class="jr-facts">'+review+
+    '<div class="row jr-head"><b>股性变化</b><small>前 20 日　→　近 20 日</small></div>'+
+    traits+journeyPeers(w,week,k,s)+'</section>'
 }
 function journeyAttach(root,ctx,s,k,ui,update,open){
   const slot=root.querySelector('[data-journey]'),facts=root.querySelector('[data-journey-facts]')
@@ -166,12 +178,14 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
   ptMount(root.querySelector('[data-pt-detail]'),ctx,s,day,k,(_,anchor)=>open(anchor),'详情')
   async function read(){
     slot.innerHTML='<small>正在核对转强、回撤与修复…</small>'
+    vwJourney(root,ui,s,k,null,'正在核对…')
     try{
       const request=path=>ctx.api.extensionRequest('research.weekly-desk',path+'?as_of='+asOf+'&through='+day+'&symbol='+k,{timeoutMs:120000,quiet:true})
       const repair=request('daily-repair').catch(()=>null)
       const reply=await request('journey')
       if(closed||!slot.isConnected)return
       if(reply.unavailable){
+        vwJourney(root,ui,s,k,null,reply.reason==='archive_pending'?'日线归档待同步':'当日走势资料不足')
         slot.innerHTML=reply.reason==='archive_pending'
           ?'<small>当日研究数据尚未同步，切回周收可查看已完成周的走势。</small>'
           :'<small>截止日行情尚未齐备，请回看周收或更新后重试。</small>'
@@ -179,8 +193,9 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
       }
       const x=journeyCheck(reply,s,k,day,live?.close??s.stocks[k].close),r=x.days.at(-1)
       facts.innerHTML=journeyFacts(x,r,k,s)
+      vwJourney(root,ui,s,k,x)
       slot.innerHTML=journeyRounds(x,r)+'<div class="row"><b>走势回放</b><small>点节点看当日</small><button class="link" data-jump="'+day+'">逐日查看</button></div>'+journeyStrip(x,r)
-      slot.onclick=e=>{
+      facts.onclick=slot.onclick=e=>{
         const at=e.target.closest('[data-jump]')?.dataset.jump
         if(at)open({journey:x,at})
       }
@@ -188,8 +203,9 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
         if(closed||!slot.isConnected)return
         journeyRepairs(data,x)
         if(r.repair){
-          facts.querySelector('.jr-next')?.insertAdjacentHTML('afterend',journeyRepairNote(r,true))
-          facts.onclick=e=>{
+          const target=root.querySelector('[data-vw-repair]')
+          target.innerHTML=journeyRepairNote(r,true)
+          target.onclick=e=>{
             const at=e.target.closest('[data-repair]')?.dataset.repair
             if(at)open({journey:x,at})
           }
@@ -202,6 +218,9 @@ function journeyAttach(root,ctx,s,k,ui,update,open){
       paint()
     }catch{
       if(closed||!slot.isConnected)return
+      vwJourney(root,ui,s,k,null,'走势待核对')
+      facts.insertAdjacentHTML('beforeend',' <button class="link">重试</button>')
+      facts.querySelector('button').onclick=read
       slot.innerHTML='<small>走势暂未核对，原图仍可用。</small> <button class="link">重试</button>'
       slot.querySelector('button').onclick=read
     }

@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | 主题、页面标题、弹窗 | [主题](../../frontend/src/lib/theme.ts)、[PageHeader](../../frontend/src/components/PageHeader.tsx)、[Modal](../../frontend/src/components/Modal.tsx) | 宿主 React 页面优先使用已有控件。扩展复用样式变量和既有抽屉、原生 dialog，检查键盘返回与初始焦点 |
 | 股票搜索 | [宿主 API](../../frontend/src/lib/api.ts) 的 instrumentSearch、[当周检索](../../examples/weekly_desk/research.js) | 查当前标的用已有搜索。历史检索使用当周股票池和当时名称，不能回填未来概念 |
+| 个股详情右栏 | [同一张主图和四个标签](../../examples/weekly_desk/viewer.js)、[价格依据与持仓展示](../../examples/weekly_desk/viewer-read.js)、[实机验证](../../tests/e2e/weekly-desk/viewer.spec.js) | 结论复用工作台的持仓和初筛结果，日线只读已校验的当前标的走势，原观察位绑定记录周。查看价位不修改持仓或推荐顺序 |
 | 个股诊断和长期观察 | [搜索和观察名单](../../examples/weekly_desk/diagnosis.js)、[宿主分组](../../backend/app/services/watchlist.py) | 用当周快照单股查询，已有自选追加分组防止覆盖备注。长期观察独立于试算星标，历史回看不读取当前名单 |
 | 走势回放与股性 | [逐日计算](../../examples/weekly_desk/backend/journey.py)、[诊断与回放](../../examples/weekly_desk/journey.js)、[浏览器用例](../../tests/e2e/weekly-desk/journey.spec.js) | 个股按交易日截断，本周观察按当前页批量复核，保留原榜。同行用当时完整周，和个人持仓、评分、试算隔离 |
 | 主图与缩略图 | [挂载契约](../../frontend/src/extensions/stockChart.tsx)、[内嵌图表](../../frontend/src/extensions/EmbeddedStockChart.tsx)、[原生主图](../../frontend/src/components/StockDailyKChart.tsx)、[缩略图](../../frontend/src/components/stock-table/MiniCandlestick.tsx) | 扩展通过 ctx.ui.mountStockChart 使用 detail 或 mini。切日周月复用主图，按 asOf 截断，回放用 update，退出用 unmount，保留宿主清理 portal 的时机 |

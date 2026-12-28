@@ -49,6 +49,7 @@ def page():
             "journey",
             "patterns",
             "viewer",
+            "viewer-read",
             "viewer.css",
             "narrative",
             "deep_research",

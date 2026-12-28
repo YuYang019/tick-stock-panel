@@ -88,31 +88,118 @@ main.vw-active .foot{display:none}
 .vw-stats small{font-size:11px}
 .vw-stats b{display:block;font:500 14px var(--mono);margin-top:3px}
 .vw-right{overflow-wrap:anywhere}
-.vw-summary{padding:12px 14px;background:var(--tint);border-bottom:var(--sep);max-height:30%;overflow:auto}
-.vw-summary .row{justify-content:flex-start;gap:6px}
-.vw-summary h3{font-size:15px;margin:6px 0}
-.vw-summary p{margin:0;color:var(--mut);font-size:12px;line-height:1.55}
+.vw-reader,.vw-levels{--dim:color-mix(in srgb,var(--mut) 88%,var(--bg))}
+.vw-reader{--inset:15px;--rule:1px solid color-mix(in srgb,var(--bd) 70%,transparent);line-height:1.55}
+.vw-summary{flex:none;padding:13px var(--inset) 14px;background:var(--tint);border-bottom:var(--sep);max-height:32%;overflow:auto}
+.vw-summary .row{color:var(--blue);line-height:20px;font-weight:500}
+.vw-summary time{color:var(--dim);font-size:12px;white-space:nowrap;font-weight:400}
+.vw-summary h3{font-size:19px;line-height:1.5;margin:6px 0 4px}
+.vw-summary p{margin:0;color:var(--mut);font-size:13px;line-height:1.6}
 .vw-summary small{display:block;margin-top:4px}
-.vw-tabs{display:flex;gap:3px;padding:0 7px;border-bottom:var(--sep)}
-.vw-tabs button{flex:1;text-align:center;white-space:nowrap;padding:11px 0;color:var(--mut);font-size:13px}
+.vw-mobile-stock{display:none}
+.vw-tabs{flex:none;display:flex;gap:3px;padding:0 7px;border-bottom:var(--sep)}
+.vw-tabs button{flex:1;text-align:center;white-space:nowrap;height:43px;color:var(--mut);font-size:13px}
 .vw-tabs button[aria-pressed=true]{color:var(--blue);box-shadow:inset 0 -2px var(--action);font-weight:600}
-.vw-actions{order:3;border-top:var(--sep);padding:9px 12px}
-.vw-actions .row{margin-bottom:7px;flex-wrap:wrap;gap:5px}
-.vw-actions .btn{flex:1;justify-content:center}
-.vw-basics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 13px;gap:8px;font-size:12px;color:var(--mut);border-block:var(--sep)}
-.vw-basics b{font-weight:500;color:var(--ink)}
-.vw-right .dx-report,.vw-right .dr-block,.vw-right .wq-detail,.vw-right .life-box{padding:12px 14px}
-.vw-right .dx-report dl>div{padding:6px 0;line-height:1.5;grid-template-columns:75px 1fr}
+.vw-actions{flex:none;order:3;border-top:var(--sep);padding:3px 12px 10px}
+.vw-actions .row{margin-bottom:1px;flex-wrap:wrap;gap:5px}
+.vw-actions .link{min-height:32px;gap:4px}
+.vw-actions .btn{flex:1;justify-content:center;height:36px;gap:5px;padding-inline:6px}
+.vw-actions .btn.primary,.vw-actions .btn.primary:not(:disabled):hover{
+ background:color-mix(in srgb,var(--action) 82%,black);
+ border-color:transparent
+}
+.vw-reader .vw-pane{scroll-padding-block:6px}
+.vw-reader button:focus-visible,.vw-disclosure>summary:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .vw-right h2{font-size:14px}
-.vw-pane .life-band,.vw-pane .wb-proof{margin:8px;line-height:1.6}
-.vw-pane .wd-topics,.vw-more{margin:10px 13px;padding:8px 0;cursor:pointer;font-size:12px;color:var(--blue)}
-.vw-more[open]{color:var(--ink)}
-.vw-more .pad,.vw-more .insight{padding:10px 3px}
-.ws-story{padding:10px 14px;border-bottom:var(--sep);line-height:1.65;font-size:12px}
-.ws-story summary{color:var(--blue);cursor:pointer;font-size:13px}
-.ws-story details[open]{padding-bottom:6px}
-.ws-story .row>span:last-child{font-variant-numeric:tabular-nums}
+.vw-reader .wq-detail,.vw-reader .vw-logic{padding:0;border:0;font-size:13px;line-height:inherit}
+.vw-block{padding:15px var(--inset) 14px;border-bottom:var(--sep)}
+.vw-heading{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:0 0 9px}
+.vw-heading h3{font-size:14px;line-height:1.5;flex:none}
+.vw-heading>span{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim);text-align:right}
+.vw-heading .link{min-height:20px;gap:1px}
+.vw-anchors{padding-bottom:7px}
+.vw-anchors .vw-heading{margin-bottom:4px}
+.vw-watch,.vw-step,.vw-recent{white-space:normal}
+.vw-watch{width:100%;display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;text-align:left}
+.vw-watch+.vw-watch,.vw-step+.vw-step{border-top:var(--rule)}
+.vw-unit{display:grid;place-items:center;width:27px;height:29px;background:var(--tint);border-radius:6px;font-size:13px;font-weight:600}
+.vw-unit.amber{background:color-mix(in srgb,var(--amber) 12%,transparent)}
+.vw-watch b,.vw-watch small{display:block}
+.vw-watch b{font-size:14px}
+.vw-watch small{margin-top:3px;line-height:1.55}
+.vw-watch span:last-child{text-align:right;white-space:nowrap}
+.vw-watch span:last-child b{font:600 18px/1.24 var(--mono);letter-spacing:-.35px}
+.vw-point{display:grid;grid-template-columns:30px minmax(0,1fr);gap:9px;line-height:1.65;color:var(--mut)}
+.vw-point+.vw-point{margin-top:7px}
+.vw-point span:not(.amber){color:var(--dim)}
+.vw-content .life-band,.vw-content .wb-proof{margin:8px 0;line-height:1.6;flex-wrap:wrap}
+.vw-pane .wd-topics{margin:10px 13px;padding:8px 0;cursor:pointer;font-size:12px;color:var(--blue)}
+.vw-content .pad,.vw-content .insight,.vw-content .life-box{padding:10px 0}
+.vw-disclosure,.vw-recent{border-bottom:var(--rule)}
+.vw-disclosure>summary,.vw-recent{display:flex;align-items:center;gap:5px;min-height:46px;padding:10px var(--inset);cursor:pointer;font-size:13px;list-style:none}
+.vw-disclosure>summary::-webkit-details-marker{display:none}
+.vw-disclosure>summary>b,.vw-recent>b{font-weight:500;flex:none}
+.vw-disclosure>summary>span,.vw-recent span{margin-left:auto;text-align:right;font-size:12px;line-height:1.5;color:var(--dim)}
+.vw-disclosure>summary svg,.vw-recent svg{color:var(--dim);flex:none}
+.vw-disclosure[open]>summary,.vw-disclosure>summary:hover,.vw-recent:hover{background:var(--lift);color:var(--blue)}
+.vw-disclosure[open]>summary>svg{transform:rotate(90deg)}
+.vw-content{padding:5px var(--inset) 12px;background:var(--lift);font-size:12px;line-height:1.7}
+.vw-content>p{color:var(--mut);margin-top:6px}
+.vw-content .row,.vw-content .kv{gap:6px;flex-wrap:wrap}
+.vw-content .kv b{text-align:right}
+.vw-content .jr-facts{padding:0}
+.vw-content .life-box{background:none;border:none}
+.vw-content .life-events{grid-template-columns:minmax(0,1fr)}
+.vw-content .life-events button{grid-template-columns:minmax(0,1fr) auto;gap:1px 5px;padding:8px 10px}
+.vw-content .life-events b{grid-area:2 / 1 / 3 / -1;line-height:1.6}
+.vw-content button,.vw-diagnosis .jr-repair{white-space:normal;overflow-wrap:anywhere}
+.vw-content .life-events button small{font-variant-numeric:tabular-nums}
+.vw-content .life-reasons button,.vw-content .pt-detail{min-width:0;max-width:100%}
+.vw-content .row>*,.vw-content .kv>*{min-width:0;max-width:100%}
+.vw-reader .vw-step:focus-visible{outline-offset:-2px}
+.vw-reader .vw-heading h3{color:var(--ink)}
+.vw-reader [data-vw-repair]:empty{display:none}
+.vw-reader [data-vw-repair] .jr-repair{margin:0}
+.vw-reader [data-vw-repair] .row{flex-wrap:wrap}
+.vw-recent{width:100%;border:0}
+.vw-recent>span{color:var(--blue)}
+.ws-story .vw-content>.row{font-variant-numeric:tabular-nums;padding-block:3px}
 .ws-story small{display:block;margin-top:3px;line-height:1.55}
+.ws-story strong{font-weight:500}
+.vw-grades,.vw-gains{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.vw-grades{background:var(--tint);border-radius:6px;padding:10px 12px;margin-bottom:8px}
+.vw-grades .row{flex-direction:column;gap:3px;align-items:flex-start;font-size:12px;color:var(--dim)}
+.vw-grades b{font-size:17px}
+.vw-reader .wq-detail .kv,.vw-reader .wq-detail [data-burst]{margin:0}
+.vw-reader .wq-detail .vw-block{padding-block:12px}
+.vw-reader [data-vw-pane="1"] .vw-disclosure>summary,.vw-reader [data-vw-pane="2"] .vw-disclosure>summary{min-height:41px;padding-block:8px}
+.vw-grades .row:last-child b{color:var(--blue)}
+.vw-reader .vw-block .kv{font-size:13px;line-height:1.65;padding-block:4px}
+.vw-gains{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.vw-gains b{display:block;font:500 15px/1.55 var(--mono);letter-spacing:-.25px;margin-top:3px}
+.vw-step{display:grid;grid-template-columns:49px minmax(0,1fr) auto;align-items:baseline;width:100%;gap:9px;padding:8px 0;text-align:left;color:var(--mut)}
+.vw-step time{color:var(--dim);font:13px/20px var(--mono)}
+.vw-step b{font:500 14px/1.45 var(--mono);color:var(--ink)}
+button.vw-step:hover span{text-decoration:underline}
+.vw-steps .vw-heading{margin-bottom:4px}
+.vw-reader .dr-headline,.vw-reader .dr-excerpt{display:block;overflow:visible;color:var(--ink);font-size:15px;line-height:1.6}
+.vw-reader .vw-logic small{display:block;margin-top:5px;line-height:1.65}
+.vw-logic .nr-summary{margin:0;padding:14px var(--inset);border-radius:0}
+.vw-logic p{line-height:1.7}
+.vw-levels .row{flex-wrap:wrap;margin-bottom:10px}
+.vw-levels p{margin:10px 0}
+.vw-levels .kv{gap:10px;flex-wrap:wrap}
+.vw-rung{position:relative;display:grid;grid-template-columns:12px minmax(50px,auto) minmax(50px,1fr) minmax(0,auto);align-items:center;gap:6px;min-height:43px;padding:5px 4px;isolation:isolate;font-size:13px;overflow-wrap:anywhere}
+.vw-rung:before,.vw-rung:after{position:absolute;content:"";width:1px;height:50%;left:9px;top:0;background:var(--bd);z-index:-1}
+.vw-rung:after{top:50%}
+.row+.vw-rung:before,.vw-rung:last-of-type:after{display:none}
+.vw-rung i{height:8px;width:8px;border:1.5px solid var(--dim);background:var(--bg);border-radius:50%;margin-left:1.5px}
+.vw-rung b{font:600 15px/1.3 var(--mono)}
+.vw-rung small{text-align:right}
+.vw-rung.current{background:var(--tint);color:var(--blue);border-radius:4px}
+.vw-rung.current i{background:var(--blue);border-color:var(--blue)}
+.vw-rung.current small{color:var(--blue)}
+.vw-rung.mine{font-weight:600}
 .vw-grade{padding:12px 14px 7px;border-bottom:var(--sep)}
 .vw-factor{margin-top:7px;display:grid;grid-template-columns:68px 1fr 70px;gap:6px;align-items:center;font-size:12px}
 .vw-factor small{text-align:right;font:11px var(--mono)}
@@ -128,14 +215,26 @@ main.vw-active .foot{display:none}
  .vw-rail .vw-codes button{padding-block:3px}
  .vw-rail .vw-codes button small{margin-top:1px}
  .vw-rail>small{padding-block:6px}
- .vw-summary{padding:8px 11px}
- .vw-summary h3{margin:3px 0}
- .vw-actions{padding-block:6px}
- .vw-right .dx-report{padding:9px 11px}
- .vw-factor{margin-top:4px}
- .vw-grade{padding:8px 11px}
- .vw-tabs button{padding-block:8px}
- .vw-right .dx-report dl>div{padding-block:4px}
+ @container(min-width:806px){
+  .vw-reader{--inset:13px}
+  .vw-summary{padding-block:8px}
+  .vw-summary .row{line-height:18px}
+  .vw-summary h3{margin:3px 0 2px}
+  .vw-actions{padding-block:2px 7px}
+  .vw-actions .link{min-height:28px}
+  .vw-actions .btn{height:34px}
+  .vw-tabs button{height:36px}
+  .vw-block{padding-block:9px}
+  .vw-heading{margin-bottom:5px}
+  .vw-anchors{padding-block:9px 3px}
+  .vw-anchors .vw-heading{margin-bottom:1px}
+  .vw-watch{padding-block:5px}
+  .vw-watch small{margin-top:1px}
+  .vw-evidence{padding-block:8px}
+  .vw-evidence .vw-heading{margin-bottom:4px}
+  .vw-point+.vw-point{margin-top:4px}
+  .vw-disclosure>summary,.vw-recent{min-height:32px;padding-block:5px}
+ }
 }
 @container(max-width:1050px){
  .vw .vw-shell{grid-template-columns:minmax(0,1fr) 316px}
@@ -149,6 +248,14 @@ main.vw-active .foot{display:none}
  .vw-shell>.vw-center{height:705px;flex:none}
  .vw-shell>.vw-right{min-height:0;overflow:visible}
  .vw-summary{max-height:none}
+ .vw-mobile-stock{display:block;margin-bottom:4px;font-size:14px}
+ .vw-reader{--inset:14px}
+ .vw-reader .vw-pane{scroll-margin-top:104px}
+ .vw-heading .link{min-height:30px}
+ .vw-reader .vw-pane .vw-disclosure>summary,.vw-recent{min-height:48px}
+ .vw-actions .link{min-height:36px}
+ .vw-actions .btn{height:40px}
+ .vw-watch{padding-block:11px}
  .vw-pane{overflow:visible;flex:auto}
  .vw-stats{display:none}
  .vw-top .btn,.vw-top .link{font-size:12px;padding-inline:6px}
@@ -206,6 +313,12 @@ main.vw-active .foot{display:none}
  .vw-center .chartwrap{height:535px;flex:none}
 }
 @container(max-width:420px){
+ .vw-reader{--inset:11px}
+ .vw-watch{grid-template-columns:24px minmax(0,1fr) auto;gap:7px}
+ .vw-unit{width:24px;height:27px}
+ .vw-actions{padding-inline:9px}
+ .vw-actions .link{gap:2px}
+ .vw-gains b{font-size:14px}
  .jr-track{padding-inline:5px}
  .jr-nodes button{font-size:11px;white-space:normal}
  .jr-nodes small{font-size:10px}

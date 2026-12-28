@@ -1,19 +1,4 @@
 // All four panes share a single native chart and a frozen source order.
-function vwSummary(ui,s,k,item){
-  const {num,tag,ret}=weeklyUI
-  const r=s.stocks[k],x=s.insights.rows[k]
-  const d=ui.canFollow?wdTracking(ui.tape,s,k):null
-  const [action,why,color]=wdConclusion(ui,s,k)
-  const signal=item?.level?((item.steady?'连续两日守住 ':'今日站上 ')+num(item.level)+' 元'):item?.reason||wdNextLevel(s,k)
-  const warning=item?.change>.15?'周中涨幅较大，留意回踩。':pcCounter(why,rdLimit(ui,r),ui.rules,x.counter)
-  const checks=[...new Set([why,ui.accountBlock,warning].filter(Boolean))]
-  return `<section class="vw-summary">
-    <div class="row wrap">${tag(esc(item?.reason||x.weekly.stage),'blue')}${tag(esc(action),color)}</div>
-    <h3>${item?'周五复核':'下周关注'}　${esc(signal)}</h3>${wdPosition(x,true)}
-    <p>${checks.map(esc).join(' · ')}</p>
-    ${d?`<small>${esc(d.day)} ${d.stale?'上次日收':esc(d.state)}　周中 ${ret(d.close/r.close-1,2)}</small>`:''}
-  </section>`
-}
 function vwSignal(item){
   if(!item)return ''
   return '<section class="vw-grade"><b>周中异动</b>　'+esc(item.slot||item.kind)+' · '+(item.steady?'连续两日守住':'待确认')+'</section>'
@@ -46,29 +31,38 @@ function vwValuation(s,k){
 }
 
 function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
-  const {btn,tag,ret,ratio,num,link}=weeklyUI
+  const {btn,tag,ret,ratio,num,link,kv}=weeklyUI
   const r=s.stocks[k],x=s.insights.rows[k],item=ui.moveGroup?.get(k)
   const recent=wdTracking(ui.tape,s,k),d=ui.live&&recent
   const rail=ui.source.length>1
   const change=d?d.change:ratio(r.close,r.prev_close)
-  const alert=weeklyAlert(s,r)
-  const basics=[['13 周涨幅',ret(r.r13)],['周量比',num(r.vol)+'×'],['距十周线',ret(ratio(r.close,r.m10))],
-    ['距前四周高点',ret(ratio(r.close,x.h4))]]
-  if(alert)basics.push([s.settings.alert_weeks+' 周涨幅',ret(r.alert_return)],[s.settings.alert_weeks+' 周 RPS',num(r.alert_rps,1)])
-  const context='<div class="vw-basics">'+basics.map(([n,v])=>'<span>'+n+'　<b>'+v+'</b></span>').join('')+'</div>'
-  const panes=[
-    ['诊断',vwSignal(item)+wdDiagnosis(ui,s,k)+
-      `<div data-rank-for="${k}">${wdRankStory(s,k)}</div><div data-dx-note></div>`+
-      '<div class="pt-detail" data-pt-detail></div><div data-journey-facts></div>'+
-      (typeof wmProof==='function'?wmProof(ui,s,k):'')+`<div data-shift-for="${k}">${wdShiftDetail(s,k)}</div>`+
-      wdWaveDetail(ui,s,k,true)+
-      '<details class="vw-more"><summary>本周证据 · 名单与风险</summary>'+notes+evidence+'</details>'],
-    ['趋势质量','<div data-vw-rs></div>'+context+wdQualityDetail(s.quality?.rows[k],r,x.scores.general.total)+
-      '<details class="vw-more"><summary>评分、月线与量价证据</summary>'+wdEvidenceDetail(ui,s,k)+'</details>'],
-    ['历史节点',(typeof wmProof==='function'?wmProof(ui,s,k):'')+'<section data-life class="life-box"></section>'+btn('past:'+k,'看历周突破记录','history','link pad')+
-      '<div class="pad">'+(ui.watches.has(k)?link('v:2','查看买卖与仓位建议'):'加入星标后，在我的投资查看仓位建议。')+'</div>'],
-    ['投资逻辑',drCard(ui,s,k,true)+concepts]
-  ]
+  const view=vwReading(ui,s,k)
+  const evidencePanel=vwFold('入榜与量价依据',esc(view.route),
+    vwSignal(item)+wdPosition(x,true)+'<div data-shift-for="'+k+'">'+wdShiftDetail(s,k)+'</div>'+
+    wdWaveDetail(ui,s,k,true)+notes+evidence,'data-vw-evidence')
+  const diagnosis='<div class="vw-diagnosis" data-vw-diagnosis="'+k+'">'+
+    '<div data-vw-anchors>'+vwAnchors(view)+'</div><div data-vw-signals>'+vwFacts(view)+'</div>'+
+    '<div data-vw-record>'+vwRecord(vwCarry(ui,s,k))+'</div>'+
+    vwHolding(ui,s,view)+'<div data-rank-for="'+k+'">'+wdRankStory(s,k)+'</div>'+
+    '<button class="vw-recent" data-a="vwHistory"><b>近期变化</b><span data-vw-recent>正在核对…</span>'+weeklyUI.ic('next',14)+'</button>'+
+    '<div class="jr-facts" data-vw-repair></div><div data-dx-note></div></div>'
+  const basics=kv('周量比',num(r.vol)+' 倍')+kv('距十周线',ret(ratio(r.close,r.m10)))+
+    kv('距前四周高点',ret(ratio(r.close,x.h4)))+
+    (weeklyAlert(s,r)?kv(s.settings.alert_weeks+' 周涨幅',ret(r.alert_return))+
+      kv(s.settings.alert_weeks+' 周 RPS',num(r.alert_rps,1)):'')
+  const quality=wdQualityDetail(view.q,r,x.scores.general.total,true)+
+    '<div data-vw-peers></div>'+
+    vwFold('相对强度曲线','个股 / 中证全指','<div data-vw-rs></div>','data-vw-relative')+
+    vwFold('日、周、月走势',esc(x.weekly.stage),basics+wdEvidenceDetail(ui,s,k,true),'data-vw-periods')+
+    evidencePanel
+  const momentum=typeof wmProof==='function'?wmProof(ui,s,k):''
+  const history='<div data-journey-facts><p class="pad sm">正在核对近期走势…</p></div>'+
+    vwFold('周线关键节点','入榜与历周名次','<section data-life class="life-box"></section>'+
+      btn('past:'+k,'看历周突破记录','history','link pad')+
+      '<div class="pad">'+(ui.watches.has(k)?link('v:2','查看买卖与仓位建议'):'加入星标后，在我的投资查看仓位建议。')+'</div>','data-vw-weeks')+
+    vwFold('日线形态与提示',momentum?'含持续走强记录':'近 240 日',
+      momentum+'<div class="pt-detail" data-pt-detail></div>','data-vw-patterns'+(momentum&&item?' open':''))
+  const panes=[['诊断',diagnosis],['趋势质量',quality],['历史节点',history],['投资逻辑',drCard(ui,s,k,true)+concepts]]
   const active=ui.pane||0
   const stats=[['周收 '+s.day.slice(5),num(r.close)],['周中涨幅',recent?ret(recent.close/r.close-1,2):'—'],
     [recent?'五日量比':'周量比',num(recent?recent.ratio5:r.vol)+'×'],['十周线',num(r.m10)],['二十周线',num(x.ma20)]]
@@ -94,8 +88,8 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
      <div class="jr-track" data-journey></div>
      <div class="vw-stats">${stats.map(([n,v])=>`<div><small>${n}</small><b>${v}</b></div>`).join('')}</div>
     </section>
-    <aside class="panel vw-right">
-      ${vwSummary(ui,s,k,item)}
+    <aside class="panel vw-right vw-reader">
+      ${vwSummary(view)}
       <div class="vw-tabs">${panes.map(([title],i)=>`<button data-a="vwPane:${i}" aria-pressed="${i===active}">${title}</button>`).join('')}</div>
       <div class="vw-actions">
         <div class="row">${ui.canFollow?'<button class="link" data-follow data-a="follow:'+k+'">加入长期观察</button>':''}
@@ -111,6 +105,7 @@ function vwFit(box,root,host){
   const shell=root.querySelector('.vw-shell')
   if(!shell)return ()=>{}
   const win=box.ownerDocument.defaultView
+  const clearFolds=vwFitFolds(root)
   const chart=shell.querySelector('.vw-center>.chartwrap')
   const release=chart&&host&&typeof fcFitChart==='function'?fcFitChart(chart,host):null
   function fit(){
@@ -125,5 +120,5 @@ function vwFit(box,root,host){
   win.addEventListener('resize',fit)
   observer?.observe(root.querySelector('header'))
   observer?.observe(root.querySelector('.vw-top'))
-  return ()=>{release?.();observer?.disconnect();win.removeEventListener('resize',fit)}
+  return ()=>{clearFolds();release?.();observer?.disconnect();win.removeEventListener('resize',fit)}
 }

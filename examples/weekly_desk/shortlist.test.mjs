@@ -142,3 +142,23 @@ test('归档构建冲突只重试一次，切周、来源冲突和其他失败�
     }else assert.equal(s.shortError,true,mode)
   }
 })
+
+test('当周排名未到仍保留唯一研究分，权重自设时不生成虚假的名次变化',()=>{
+  const story=Function('esc',source+';return wdRankStory')(String)
+  const {s,raw}=fixture(),k=key(1)
+  const score={total:72.8,coverage:100,parts:[20,22,15,10,5.8]}
+  s.insights.rows={[k]:{scores:{general:score}}}
+  s.insights.weights={general:[20,25,20,20,15]}
+  const loading=story(s,k)
+  assert.match(loading,/72.8 分.*名次待核对/)
+  assert.doesNotMatch(loading,/本周榜外|上升|下降/)
+  s.shortError=true
+  assert.match(story(s,k),/重试/)
+  s.shortlist=check(s,raw)
+  const ranked=story(s,k)
+  assert.match(ranked,/公开榜 #1/)
+  assert.match(ranked,/自设权重/)
+  assert.match(ranked,/行业广度/)
+  assert.equal(ranked.split('72.8 分').length,2)
+  assert.doesNotMatch(ranked,/上升|下降|undefined|NaN/)
+})

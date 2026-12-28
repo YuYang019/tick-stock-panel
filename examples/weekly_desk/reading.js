@@ -118,22 +118,30 @@ function rdPrior(b){
 }
 function rdDetail(q,r){
   const x=q.reading
+  if(!x)return '<p>缺少完整周收，暂不判断上涨效率。</p>'
+  const {ret,kv}=weeklyUI
+  const grade=rdEfficiency(x)
+  const weeks=(v,n)=>Number.isInteger(v)?v+' / '+n+' 周':'资料不足'
+  return '<div class="vw-grades">'+
+    '<div class="row"><span>上涨效率</span><b class="'+(grade==='高'?'blue':['低','净下行'].includes(grade)?'amber':'')+'">'+grade+'</b></div>'+
+    '<div class="row"><span>半年走势</span><b>'+rdPath(q)+'</b></div></div>'+
+    kv('守住上行十周线',weeks(q.hold??x.hold,26))+
+    kv('强度进入市场前 20%',weeks(r.strong_weeks??q.strong_weeks,13))+
+    kv('半年最大周收回撤',ret(x.drawdown??q.drawdown,2))
+}
+function rdDetailsMath(q,r){
+  const x=q.reading
   if(!x)return ''
   const {num,ret,ratio,kv}=weeklyUI
-  const grade=rdEfficiency(x)
-  return `<div class="rd-quality mt" data-rd-quality>
-    <div class="row wrap"><b>上涨效率</b><b class="${grade==='高'?'blue':['低','净下行'].includes(grade)?'amber':''}">${grade}</b></div>
-    ${kv('上行路径',rdPath(q)+(x.rank?' · #'+x.rank+' / '+x.total:''))}
-    ${q.rank?kv('守住上行十周线',rdBand(q.percentiles[1],['经常守住','表现一般','较少守住'])+' · '+q.hold+'/26 周'):x.hold!=null?kv('守住上行十周线',x.hold+'/26 周'):''}
-    ${kv('距 52 周高点',ret(ratio(r.close,x.high52),2))}
-    ${kv('同业本周 · 不含本股',rdPeers(x))}
-    ${!q.rank?kv('半年最大周收回撤',ret(x.drawdown)):''}
-    <details><summary>查看数值与口径</summary>
-    ${kv('方向效率 ER',num(x.er,3))}
-    ${Number.isFinite(x.er)?`<p>每累计波动 1 元，净${x.er>=0?'涨':'跌'} ${num(Math.abs(x.er),3)} 元。</p>`:''}
-    <p>近 26 周净价差除以每周绝对价差之和。净上涨股票按当周效率分三档，单边上涨直接记高。${x.er_total?'共 '+x.er_total+' 只，分位 '+num(x.er_pct,1)+'。':''}</p>
-    <p>路径排名只看流畅度和守住上行十周线的周数，两项分位等权。各项在上行组内分三档。效率不加分。</p>
-</details></div>`
+  return kv('距 52 周高点',ret(ratio(r.close,x.high52),2))+
+    kv('同业本周 · 不含本股',rdPeers(x))+
+    (x.rank?kv('上行路径排名','#'+x.rank+' / '+x.total):'')+
+    (q.rank?kv('上行十周线',rdBand(q.percentiles?.[1],['经常守住','表现一般','较少守住'])):'')+
+    kv('方向效率 ER',num(x.er,3))+
+    (Number.isFinite(x.er)?'<p>每累计波动 1 元，净'+(x.er>=0?'涨':'跌')+' '+num(Math.abs(x.er),3)+' 元。</p>':'')+
+    '<p>近 26 周净价差除以每周绝对价差之和。净上涨股票按当周效率分三档，单边上涨直接记高。'+
+    (x.er_total?'共 '+x.er_total+' 只，分位 '+num(x.er_pct,1)+'。':'')+'</p>'+
+    '<p>路径排名只看流畅度和守住上行十周线的周数，两项分位等权。效率不加分。</p>'
 }
 function rdCompare(ui,s){
   const {ret,pct,num,ratio,btn}=weeklyUI,keys=ui.rdCodes

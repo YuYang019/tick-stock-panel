@@ -73,9 +73,11 @@ async function tableReady(app) {
 
 // Evaluate resolved styles inside the real shadow root. The tags have a
 // translucent fill, so composite each background back to the opaque card.
-function measure(row) {
+function measure(row, plainText = false) {
   function rgba(value) {
     const rgb = value.match(/[\d.]+/g).map(Number)
+    // Chromium serializes color-mix(in srgb, ...) as unscaled color(srgb ...).
+    if (value.startsWith('color(srgb ')) for (let i = 0; i < 3; i++) rgb[i] *= 255
     if (rgb.length === 3) rgb.push(1)
     return rgb
   }
@@ -90,7 +92,7 @@ function measure(row) {
       )
   }
   const cell = row.querySelector('.pick-cell'),
-    tag = cell.querySelector('.pick-tag')
+    tag = plainText ? row : cell.querySelector('.pick-tag')
   const style = getComputedStyle(tag),
     color = style.color
   let bg = [0, 0, 0],
@@ -103,6 +105,8 @@ function measure(row) {
   if (remaining > 0.0001) throw Error('No opaque background found for tag')
   const a = luminance(rgba(color)),
     b = luminance(bg)
+  const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  if (plainText) return contrast
   const rect = row.getBoundingClientRect(),
     text = cell.getBoundingClientRect()
   const mini = row.querySelector('.mini svg').getBoundingClientRect()
@@ -110,7 +114,7 @@ function measure(row) {
   return {
     label: tag.textContent,
     color,
-    contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    contrast,
     padding: Math.min(text.top - rect.top, rect.bottom - text.bottom),
     icon: !!tag.querySelector('svg path'),
     intrudes: others.some((n) => {

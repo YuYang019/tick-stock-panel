@@ -97,7 +97,7 @@ function lifeSummary(info){
   return `<div class="row wrap"><h3>关键节点　<small>近 ${info.weeks.length} 周 · 周收 / 名次</small></h3>${btn('lifeAt:'+info.day,'逐周复核','history','link')}</div>
     <div class="row wrap sm mt"><span>${visits} 次趋势突破　·　${status}</span><label><input type="checkbox" data-life-markers> 显示行情标记</label></div>
     ${dates?`<details class="mt" data-strength-history><summary>首次与最近出现 · ${history.best_rank?'最高 #'+history.best_rank:'暂无名次'}</summary>${dates}<small>只统计窗口内可核对的周，缺档不代表没上榜。</small></details>`:''}
-    <div class="life-events">${events.map(x=>`<button data-a="lifeAt:${x.day}" class="${x.type.startsWith('lost')?'life-warn':''}"><span>${x.day}</span><b>${x.label}</b><small>${num(info.weeks.find(w=>w.day===x.day)?.close)}　${x.rank?'#'+x.rank:'—'}</small></button>`).join('')||'<small>暂无满足条件的节点</small>'}</div>
+    <div class="life-events">${events.reverse().map(x=>`<button data-a="lifeAt:${x.day}" class="${x.type.startsWith('lost')?'life-warn':''}"><span>${x.day}</span><b>${x.label}</b><small>${num(info.weeks.find(w=>w.day===x.day)?.close)}　${x.rank?'#'+x.rank:'—'}</small></button>`).join('')||'<small>暂无满足条件的节点</small>'}</div>
     <small>行情重建 · 名次有归档 ${info.archive_weeks}/${info.weeks.length} 周。${legacy?legacy+' 周为旧版排名，行业分算法不同。':''}达标只核对市场与价格，未计名额和现金。点日期查看当时信息。</small>`
 }
 function lifeMount(node,ctx,s,k,update,ui){

@@ -155,21 +155,34 @@ function drCard(ui,s,k,compact=false){
   const e=s.insights.rows[k]
   const lenses=(e.lenses||[]).map(id=>s.insights.methods?.[id]).filter(Boolean)
   const lens=lenses[0]
-  const caution=e.counter?.[0]||(!e.complete?'部分行情缺失':'经营逻辑仍需外部验证')
-  return `<section class="dr-block">
-    <div class="row wrap"><h3>投资逻辑</h3>${r?tag(esc(v.priority),'blue'):tag(drModes[mode],'blue')}</div>
-    ${lenses.length?'<small>研究线索　'+lenses.map(l=>esc(l.name)).join(' · ')+'</small>':''}
-    <b class="dr-headline">${esc(v?.thesis||lens?.question||drTitles[mode])}</b>
-    ${old?'<small>上次 '+esc(old.priority)+' → 本次 '+esc(v.priority)+' · '+esc(r.task.day)+'</small>':''}
-    <div><span>支持</span><div class="dr-excerpt">${esc(v?.fact||e.support?.slice(0,2).join('、')||e.weekly.stage)}</div></div>
-    <div><span>风险</span><div class="dr-excerpt">${esc(v?.counter||[e.counter?.[0],lens?.reversal].filter(Boolean).join(" · ")||caution)}</div></div>
-    <div><span>再看</span><div class="dr-excerpt">${esc(v?.next_check||lens?.checks||(mode==='risk'?'查公告、订单变化和同业是否同步走弱':mode==='profit'?'核查利润兑现、产能扩张与估值预期':'核实收入来源、客户订单与现金回款'))}</div></div>
-    ${nrSummary(e.relative_windows,v?.narrative,old?.narrative)}
-    ${r?'<small>'+(r.server?'Agent 档案':'本浏览器研究')+' · '+r.task.day+' · '+(v.sources.length?v.sources.length+' 条待核原文':'无可验证来源')+'</small>':''}
-    ${compact?'':'<div class="flex wrap">'+btn('export',r?'更新研究':'发起深研','agent','link')+btn('contrast','对比持仓','list','link')+btn('archive:'+k,r?'对照历次判断':'研究档案','book','link')+'</div>'}
-  </section>`
+  const headline=esc(v?.thesis||lens?.question||drTitles[mode])
+  const origin=r?tag(esc(v.priority),'blue'):tag(drModes[mode],'blue')
+  const prior=old?'<small>上次 '+esc(old.priority)+' → 本次 '+esc(v.priority)+' · '+esc(r.task.day)+'</small>':''
+  const source=r?'<small>'+(r.server?'Agent 档案':'本浏览器研究')+' · '+esc(r.task.day)+' · '+
+    (v.sources.length?v.sources.length+' 条待核原文':'无可验证来源')+'</small>':''
+  const support=esc(v?.fact||e.support?.slice(0,2).join('、')||e.weekly.stage)
+  const risk=esc(v?.counter||e.counter?.find(t=>!t.includes('默认新增上限'))||
+    (!e.complete?'部分行情缺失':'仅凭价格无法确认经营变化。'))
+  const check=esc(v?.next_check||lens?.checks||(mode==='risk'?'查公告、订单变化和同业是否同步走弱':
+    mode==='profit'?'核查利润兑现、产能扩张与估值预期':'核实收入来源、客户订单与现金回款'))
+  const attention=lens?.reversal&&!v?'<small>留意是否出现「'+esc(lens.reversal)+'」</small>':''
+  const clues=lenses.length?'<small>研究线索　'+lenses.map(l=>esc(l.name)).join(' · ')+'</small>':''
+  const narrative=nrSummary(e.relative_windows,v?.narrative,old?.narrative)
+  if(compact){
+    const point=(label,body,tone='')=>'<div class="vw-point"><span class="'+tone+'">'+label+'</span><div>'+body+'</div></div>'
+    return '<section class="dr-block vw-logic">'+
+      vwBlock(v?'已记录的研究判断':'最值得核实的问题',origin,'<b class="dr-headline">'+headline+'</b>'+prior+clues+source)+
+      vwBlock(v?'研究依据与反证':'行情能说明什么',esc(s.stocks[k].l3_name||''),point('支持',support)+point(v?'反证':'局限',risk,'amber'))+
+      vwBlock('还需要外部核实','待查证','<p>'+check+'</p>'+attention)+narrative+'</section>'
+  }
+  return '<section class="dr-block"><div class="row wrap"><h3>投资逻辑</h3>'+origin+'</div>'+
+    clues+'<b class="dr-headline">'+headline+'</b>'+prior+
+    '<div><span>支持</span><div class="dr-excerpt">'+support+'</div></div>'+
+    '<div><span>风险</span><div class="dr-excerpt">'+risk+'</div></div>'+
+    '<div><span>再看</span><div class="dr-excerpt">'+check+'</div></div>'+attention+narrative+source+
+    '<div class="flex wrap">'+btn('export',r?'更新研究':'发起深研','agent','link')+btn('contrast','对比持仓','list','link')+
+    btn('archive:'+k,r?'对照历次判断':'研究档案','book','link')+'</div></section>'
 }
-
 
 function drSaveFile(doc,name,obj){
   const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'})

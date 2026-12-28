@@ -83,7 +83,7 @@ function wdTape(ui,s){
     (rows.map(r=>'<div class="row wrap cut pad">'+(s.stocks[r.symbol]?btn('stk:'+r.symbol,esc(s.stocks[r.symbol].name)+' '+r.symbol,'','link'):esc(r.symbol))+
       '<span>'+esc(s.insights.labels[r.type]||r.type)+' · '+esc(r.confirmed_on)+'</span></div>').join('')||'<p class="mt">暂无可展示的盘后预警。</p>')
 }
-function wdEvidenceDetail(ui,s,k){
+function wdEvidenceDetail(ui,s,k,scoreInDiagnosis=false){
   const {btn,num,pct,kv,tag}=weeklyUI
   const x=s.insights.rows[k],d=x.daily,r=s.stocks[k]
   const anchor=x.anchors
@@ -100,7 +100,7 @@ function wdEvidenceDetail(ui,s,k){
     kv('近五日阳 / 阴', (d.positive??'—')+' / '+(d.negative??'—')+' · 平均实体 '+pct(d.red,2,false)+' / '+pct(d.green,2,false))+
     '<div class="flex wrap mt">'+flags+'</div>'+
     '<p class="sm mt">'+(r.close<r.m10?'周收低于十周线，不能用局部反弹确认反转。':d.lower?'收破下沿复核风险，收复上沿看延续。':'价格领先还需核实订单、盈利和产业地位。')+'</p>'+
-    '<details class="mt"><summary>评分与原始数据</summary>'+wdRankDetails(s,k)+'</details>'+
+    (scoreInDiagnosis?'':'<details class="mt"><summary>评分与原始数据</summary>'+wdRankDetails(s,k)+'</details>')+
     '<h3 class="mt">日线预警与周末复核</h3>'+(!x.complete?'<small>日线覆盖不全，不跨缺口推断。</small>':'')+
     (logs||'<small>本周没有新确认的日线结构。</small>')+
     ['h2','l2'].map((id,i)=>anchor[id+'_t']?kv(i?'前谷':'前峰',num(anchor[id])+' · '+esc(anchor[id+'_t'][0])+' 发生 / '+esc(anchor[id+'_t'][1])+' 确认'):'').join('')+

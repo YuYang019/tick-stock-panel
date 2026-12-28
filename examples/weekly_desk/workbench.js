@@ -133,11 +133,14 @@ function wdStrengthStage(s,k){
   const shift=wdShiftLabel(s.waves?.rows[k]?.shift)
   return stage+(shift?' · '+shift:lead?.sustained?' · 持续强势':lead?.rising?' · 强度提速':'')
 }
+function wdPositionRisk(p){
+  return p.gap>=.2||p.gap<0||p.upper
+}
 function wdPosition(x,detail=false){
   const p=x?.position
   if(!p?.zone||p.gap==null)return ''
   const flag=p.upper?'放量长上影':p.pair?'连续大阳':p.rush?'四周急涨':''
-  const risk=p.gap>=.2||p.gap<0||p.upper
+  const risk=wdPositionRisk(p)
   return `<small data-price-zone class="${risk?'amber':''}">${flag?flag+' · ':''}${esc(p.zone)}${detail?' · 距十周线 '+weeklyUI.ret(p.gap,1):''}</small>`
 }
 function wdStrengthProof(s,k){

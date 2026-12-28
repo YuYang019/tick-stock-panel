@@ -816,6 +816,7 @@ function mountDesk(el,ctx){
   }
   function refreshCarry(){
     if(!ui.cw||!data)return
+    if(viewer&&ui.stock&&!ui.replay)vwRefreshRecord(body,ui,data)
     const panel=$('[data-cw-key]')
     if(panel&&!panel.contains(root.activeElement)){
       const sheet=panel.closest('.sheet')
@@ -831,8 +832,20 @@ function mountDesk(el,ctx){
       if(ui.source.includes(v))return go('vwPick:'+v)
       return diagnose(v)
     }
+    if(viewer&&ui.stock&&!ui.replay&&(a==='vwPrices'||a==='vwSource')){
+      return vwPriceSheet(body,ui,data,v,drawer)
+    }
+    if(viewer&&ui.stock&&a==='vwHistory'){
+      go('vwPane:2')
+      const pane=body.querySelector('[data-vw-pane="2"]')
+      pane.scrollTop=0
+      body.querySelector('[data-a="vwPane:2"]').focus({preventScroll:true})
+      if(win.getComputedStyle(pane).overflowY==='visible')pane.scrollIntoView({block:'start'})
+      return
+    }
     if(viewer&&ui.stock&&a==='vwPane'){
       ui.pane=Number(v)
+      $('.vw').dataset.pane=v
       for(const pane of body.querySelectorAll('[data-vw-pane]'))pane.hidden=pane.dataset.vwPane!==v
       for(const b of body.querySelectorAll('.vw-tabs button'))b.setAttribute('aria-pressed',String(b.dataset.a===action))
       if(pages.has(active))pages.get(active).pane=ui.pane

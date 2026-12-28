@@ -43,39 +43,31 @@ function wdQualityNote(q, r) {
     ${text?'<div class="md mt6">'+text+'</div>':''}</div>`
 }
 
-function wdQualityDetail(q,r,score) {
-  if (!q) return ''
-  const {btn,kv,pct,num,tag} = weeklyUI
-  const missing = {direction:'半年涨幅或趋势斜率未转正',history:'连续有效周线不足 36 周',invalid:'价格异常'}
-  const risk = q.broken || r.close != null && r.m10 && r.close < r.m10
-  const state = risk ? '周收跌破十周线' : q.intact ? r.trend_rank?'本周突破':'趋势延续' : '均线待确认'
-  return `<section class="wq-detail">
-    ${risk?'<div class="hint amber"><b>失守十周线 · 查看持仓退出条件</b><div>周收 '+num(r.close)+'，低于十周线 '+num(r.m10)+'。不同仓位类型使用各自的退出线。</div></div>':''}
-    <div class="row"><h3>综合研究分</h3><b class="blue" data-research-score>${Number.isFinite(score)?num(score,1)+' 分':'资料不足'}</b></div>
-    <div class="row mt"><h3>趋势质量 <small>近 26 周</small></h3>${btn('qhelp','怎么看','help','link')}</div>
-    ${typeof rdDetail==='function'?rdDetail(q,r):''}
-    ${q.burst?`<div class="hint mt" data-burst>
-      <div class="row wrap"><b>爆发力</b><b>${rdSurge(q.burst)}</b></div>
-      ${kv('本周 '+pct(q.burst.gain1,2),'分位 '+num(q.burst.pct1,1))}
-      ${kv('近四周 '+pct(q.burst.gain4,2),'分位 '+num(q.burst.pct4,1))}
-      ${kv('此前三周',pct(rdPrior(q.burst),2))}</div>`:'<p class="sm mt">短期涨幅资料不足</p>'}
-    ${q.gain26!=null?`<div data-gain-path class="mt">${kv('完整半年涨跌',pct(q.gain26,2))}
-      ${q.best_weeks?.length?`<details><summary>涨幅最强的几周</summary>
-       ${q.best_weeks.map(w=>kv(esc(w.day),pct(w.gain,2))).join('')}
-       <small>这些涨幅全部计入。单周强势和后续表现分别核对。</small></details>`:''}</div>`:''}
-    ${q.rank?`<div class="flex wrap mt6">${tag(state,risk?'amber':'teal')}${!risk&&!r.trend_rank?'本周无新突破':''}</div>
-    <div class="mt" data-quality-path>
-      ${kv('拟合周涨幅',pct(q.weekly_rate,2))}
-      ${kv('连续守住十周线',q.consecutive!=null?q.consecutive+' 周':'—')}
-      ${kv('最大周收回撤',pct(q.drawdown,2))}
-    </div>
-    ${(r.strong_weeks??q.strong_weeks)!=null?kv('13 周持续强度',(r.strong_weeks??q.strong_weeks)+' / 13 周'):''}`:
-    `<div class="hint mt">未入上行榜 · ${q.reason==='direction'&&q.gain26>0&&q.weekly_rate!=null?'半年收涨，但拟合周涨幅为 '+pct(q.weekly_rate,2)+'，近期走强单独跟踪':missing[q.reason] || '资料不足'}。单独保留本周启动及突破信号。</div>`}
-    ${wdQualityNote(q,r)}
-    ${btn('qtrail:'+r.symbol,'历周趋势与名次','history','link mt')}
-    </section>`
+function wdQualityDetail(q,r,score,scoreInDiagnosis=false) {
+  if(!q)return '<div class="pad sm">本周趋势质量资料不足。</div>'
+  const {btn,kv,pct,num,ret}=weeklyUI
+  const missing={direction:'半年涨幅或趋势斜率未转正',history:'连续有效周线不足 36 周',invalid:'价格异常'}
+  const risk=q.broken||r.close!=null&&r.m10&&r.close<r.m10
+  const state=risk?'周收跌破十周线':q.intact?r.trend_rank?'本周突破':'趋势延续':'均线待确认'
+  const b=q.burst
+  const metric=(key,value)=>'<div><small>'+key+'</small><b>'+ret(value,2)+'</b></div>'
+  const gains='<div class="vw-gains" data-burst>'+metric('本周',b?.gain1)+metric('近四周',b?.gain4)+metric('近 13 周',r.r13)+'</div>'
+  const path=q.rank?'<div data-quality-path>'+kv('拟合周涨幅',pct(q.weekly_rate,2))+
+    kv('连续守住十周线',q.consecutive!=null?q.consecutive+' 周':'—')+
+    kv('周线状态',state+(!risk&&!r.trend_rank?' · 本周无新突破':''))+'</div>':
+    '<p>未入上行榜 · '+(q.reason==='direction'&&q.gain26>0&&q.weekly_rate!=null?'半年收涨，但拟合周涨幅为 '+pct(q.weekly_rate,2):missing[q.reason]||'资料不足')+'。单独保留本周启动及突破信号。</p>'
+  const recent=(b?kv('本周涨幅分位',num(b.pct1,1))+kv('近四周涨幅分位',num(b.pct4,1))+kv('此前三周',pct(rdPrior(b),2)):'')+
+    '<div data-gain-path>'+kv('完整半年涨跌',ret(q.gain26,2))+
+    (q.best_weeks?.length?'<h4>涨幅最强的几周</h4>'+q.best_weeks.map(w=>kv(esc(w.day),ret(w.gain,2))).join('')+
+      '<small>这些涨幅全部计入，单周强势与后续表现分别核对。</small>':'')+'</div>'
+  return '<section class="wq-detail" data-rd-quality>'+
+    (scoreInDiagnosis?'':kv('综合研究分',Number.isFinite(score)?num(score,1)+' 分':'资料不足'))+
+    vwBlock('趋势走得稳吗？','近 26 周',rdDetail(q,r)+
+      (risk?'<p class="amber">周收低于十周线，不同仓位按各自退出线复核。</p>':''))+
+    vwBlock('涨势来自哪里？',rdSurge(b),gains)+
+    vwFold('趋势与爆发力','查看数值与口径',path+recent+wdQualityNote(q,r)+rdDetailsMath(q,r)+
+      '<div class="row wrap">'+btn('qhelp','怎么看','help','link')+btn('qtrail:'+r.symbol,'历周趋势与名次','history','link')+'</div>','data-vw-math')+'</section>'
 }
-
 function wdQualityView(ui,s,tools) {
   const {btn,link,tag,pct,num,bar,search,block,options,ret,ic} = weeklyUI
   const {spark,star,pager,st,matches,strategy,results}=tools

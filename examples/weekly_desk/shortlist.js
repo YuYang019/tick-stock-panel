@@ -38,12 +38,20 @@ function wdDefaultParts(score,weights=wdModels.general[1]){
 }
 function wdRankStory(s,k){
   const {num}=weeklyUI,board=s.shortlist
-  if(!board)return '<div class="pad sm">'+wdShortPending(s)+'</div>'
-  const row=board.rows.get(k)
-  if(!row)return '<div class="pad sm">未进入本周综合榜，仍可查看个股诊断。</div>'
-  const x=s.insights.rows[k],score=wdListScore(s,row)
-  const custom=s.insights.weights?.general?.some((n,i)=>n!==wdModels.general[1][i])
-  if(custom)return '<section class="ws-story" data-rank-story>综合研究分 '+num(score.total,1)+' · 公开榜 #'+row.rank+'<small>使用自设权重，公开名次保持不变。</small></section>'
+  const row=board?.rows.get(k),x=s.insights.rows[k]
+  const score=row?wdListScore(s,row):x?.scores?.general
+  if(!board&&!Number.isFinite(score?.total))return '<div class="pad sm">'+wdShortPending(s)+'</div>'
+  const weights=s.insights.weights?.general
+  const custom=weights?.some((n,i)=>n!==wdModels.general[1][i])
+  const mark=Number.isFinite(score?.total)?num(score.total,1)+' 分':'资料不足'
+  const rank=row?(custom?'公开榜 #':'第 ')+row.rank+(custom?'':' 名'):board?'本周榜外':'名次待核对'
+  const story=content=>'<details class="vw-disclosure ws-story" data-rank-story><summary><b>综合研究分</b>'+
+    '<span><strong data-research-score>'+mark+'</strong> · '+rank+'</span>'+weeklyUI.ic('next',14)+'</summary>'+
+    '<div class="vw-content">'+content+
+    (x?.breadth_fill?'<small data-breadth>'+esc(wdBreadthText(s.stocks[k],x))+'</small>':'')+'</div></details>'
+  if(custom||!row)return story((!board?wdShortPending(s):row?'':'未进入本周综合榜，仍可查看个股诊断。')+
+    (custom?'<small>使用自设权重，公开名次保持不变。</small>':'')+
+    (score?.parts&&score.coverage>0?'<div class="ws-factors">'+wdDefaultParts(score,weights)+'</div>':''))
   const prev=row.previous_score,step=row.previous==null?null:row.previous-row.rank
   const change=step==null?(board.previous_day?'上周榜外':'暂无上周排名'):
     !step?'排名持平':(step>0?'上升':'下降')+Math.abs(step)+' 名'
@@ -61,15 +69,11 @@ function wdRankStory(s,k){
   const stage=row.previous_stage&&row.previous_stage!==row.stage?row.previous_stage+' → '+row.stage:row.stage
   const driver=main?main.name+' '+signed(main.diff)+' 分':prev&&!comparable?'可用分项变化':prev?'总分持平':leader?'主要得分来自'+leader.name:'有效权重不足'
   const reason=driver+' · '+stage
-  return `<section class="ws-story" data-rank-story>
-    <details><summary><b>综合 #${row.rank} / ${board.full.toLocaleString()}</b>　${num(score.total,1)} 分　${change}</summary>
-      <div class="row"><small>综合研究分</small><small>上周　→　本周　　变化</small></div>
+  return story(`<div class="row"><b>综合 #${row.rank} / ${board.full.toLocaleString()}</b><span>${change}</span></div>
+      <div class="row"><small>分项</small><small>上周　→　本周　　变化</small></div>
       ${[...lines,{name:'合计',a:score.total,b:prev?.total,diff:delta}].map(t=>`<div class="row"><span>${t.name}</span><span>${num(t.b??null,1)}　→　${num(t.a,1)}　　${t.diff==null?'—':signed(t.diff)}</span></div>`).join('')}
       <small>${esc(board.previous_day||'上周缺榜')} / ${esc(s.day)} · 有效权重 ${score.coverage}%。排名也受其他股票得分影响。</small>
-      <div>${esc(reason)}</div>
-    </details>
-    ${x.breadth_fill?'<small data-breadth>'+esc(wdBreadthText(s.stocks[k],x))+'</small>':''}
-  </section>`
+      <div>${esc(reason)}</div>`)
 }
 function wdShortPending(s){
   const busy=wdShortRequests.get(s.insights)?.busy
@@ -326,7 +330,13 @@ function wdShortLoad(ctx,ui,s,current,body,miniCharts,refreshCarry){
     refreshCarry?.()
     if(ui.stock){
       const target=body.querySelector('[data-rank-for]')
-      if(target?.dataset.rankFor===ui.stock)target.innerHTML=wdRankStory(s,ui.stock)
+      if(target?.dataset.rankFor===ui.stock){
+        const open=target.querySelector('[data-rank-story]')?.open,focused=target.querySelector('summary:focus')
+        target.innerHTML=wdRankStory(s,ui.stock)
+        const next=target.querySelector('[data-rank-story]')
+        if(open&&next)next.open=true
+        if(focused)next?.querySelector('summary')?.focus({preventScroll:true})
+      }
       return
     }
     if(ui.view>1)return
