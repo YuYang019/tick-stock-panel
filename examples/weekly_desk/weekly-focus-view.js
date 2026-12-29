@@ -47,7 +47,8 @@ function wfExplain(ui,s,plan){
       <p>先排除持仓和少看项。最多两个方向各取一只，综合取五只，独立启动取三只，最后一席机动。每个三级行业最多三只。这里只调整阅读顺序，交易条件不变。</p></details></div>`
 }
 const wfStyle=`
-.wf-bar{padding:6px var(--fc-pad);background:var(--tint);font-size:12px;gap:6px;color:var(--ink)}
+.fc-home .wm-week-tools .wp-compare{min-height:34px}
+.wf-bar{min-height:34px;display:flex;align-items:center;padding:6px var(--fc-pad);background:var(--tint);font-size:12px;gap:6px;color:var(--ink)}
 .wf-bar b,.wf-pick .link{color:var(--blue)}
 .wf-bar .link,.wf-pick .link{font-size:12px;white-space:normal}
 .wf-info{line-height:1.65;overflow-wrap:anywhere}

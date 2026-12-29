@@ -375,12 +375,16 @@ function wdHomeTable(ui,s){
   const board=s.shortlist
   if(!board)return '<section data-short-home>'+wdWeekTools(ui,s,'')+(typeof pcSwitch==='function'?pcSwitch(ui,s):'')+'<div class="pad sm" role="status">'+wdShortPending(s)+'</div>'+(s.shortError?'':wdLoadingRows())+'</section>'
   if(s.linesLoading&&!s.lines&&!ui.original&&!(ui.fresh&&board.rotation_ready))
-    return '<section data-short-home data-wf-wait class="pad sm" role="status">正在核对主线和周收名单…</section>'
+    return '<section data-short-home data-wf-wait>'+wdWeekTools(ui,s,'')+
+      '<div class="pad sm" role="status">正在核对主线和周收名单…</div></section>'
   const plan=typeof wfPlan==='function'?wfPlan(ui,s):null
   const original=plan?.rows||wdLegacyPicks(ui,s),rows=rdRows(ui,s,original)
   const rotated=!ui.original&&ui.fresh&&board.rotation_ready
   const count=rotated?board.rotation.changes.length:0
   const status=ui.original?'原始名单':plan?'主线联动':rotated?(count?'已替换 '+count+' 只':'本周无替换'):'已应用偏好'
+  const fallback=ui.original?'公开十只 · 不应用个人偏好和主线名额':
+    rotated?'少看重复 · 关闭后恢复个人周选':
+    (s.linesError?'主线资料待补':'本周没有符合条件的主线代表')+'，沿用个人周选'
   const detail=rotated?`<button class="link wm-changes" data-a="freshInfo" title="查看替换说明">${status}</button>`:status
   const controls=`<div class="row wrap wp-compare">
     <small title="按个人研究偏好分配阅读名额">${detail} · ${original.length} 只</small>
@@ -390,6 +394,6 @@ function wdHomeTable(ui,s){
     <div class="fc-filter-tools flex wrap">${rdCapButton(ui)}${btn('prefs','研究偏好','filter','link')}${btn('boards','全部榜单','','link')}
     ${btn('fcPanel:industries',ui.fcPanel==='industries'?'收起行业':'行业入围家数','','link')}
     ${btn('rdReview','看入选后表现','history','link')}</div></div>
-   ${plan?wfBanner(s,plan):!ui.original&&!rotated&&(s.linesError||s.lines?.pulse)?
-     '<div class="wf-bar">'+(s.linesError?'主线资料待补':'本周没有符合条件的主线代表')+'，沿用个人周选</div>':''}${fcWeek(ui,s,rows,original)}</section>`
+   ${plan?wfBanner(s,plan):s.linesError||s.lines?.pulse?
+     '<div class="wf-bar">'+fallback+'</div>':''}${fcWeek(ui,s,rows,original)}</section>`
 }
