@@ -11,6 +11,8 @@ from . import (
     extension,
     lifecycle,
     line_review,
+    line_scope,
+    line_pulse,
     line_signals,
     priority_snapshot as journal,
 )
@@ -44,7 +46,7 @@ def _members(groups):
 
 
 @lru_cache(maxsize=256)
-def _saved(path, stamp):
+def _saved(path, stamp, compact=True):
     saved = journal.load(path, path.stem, VERSION)
     if (
         not saved
@@ -85,6 +87,8 @@ def _saved(path, stamp):
     # without ever rewriting the original on disk.
     if not line_review.valid(saved):
         return None
+    if "scope" in saved:
+        saved["scope"] = line_scope.retained(saved["scope"], path.stem, compact)
     return saved if seen == saved["facts"].keys() else None
 
 
@@ -127,7 +131,7 @@ def capture(view, now=None):
     if path.is_file():
         # Do not replace a damaged original with a later reconstruction.
         return bool(_saved(path, extension._stamp([path])[0]))
-    frames = line_signals.frames(view, 1)
+    frames = line_signals.frames(view, 4)
     if not frames:
         return False
     frame = frames[-1]
@@ -147,6 +151,7 @@ def capture(view, now=None):
     record = dict(
         **_origin(frame),
         checks=line_review.check(frame, prior),
+        scope=line_scope.freeze(view, frames),
         version=VERSION,
         revision=view.day,
         source_id=view.source,
@@ -272,7 +277,7 @@ def _project(frames, entries):
     )
 
 
-def read(view):
+def read(view, *, live=False):
     """Recent weeks can be rebuilt from prices. Older frozen groups stay accessible."""
     _check(view)
     stamps = line_signals.revisions(view, WINDOW)
@@ -286,13 +291,20 @@ def read(view):
         saved = {}
         errors = 0
         for item in catalog:
-            prior = _saved(item[0], item)
+            prior = _saved(item[0], item, item[0].stem != view.day)
             if prior:
                 saved[prior["day"]] = prior
             else:
                 errors += 1
         result = _project(frames, saved)
         result["invalid"] = errors
+        scope = saved.get(view.day, {}).get("scope") or line_scope.freeze(view, frames)
+        if scope:
+            result["_discovery"] = (
+                scope,
+                saved,
+                line_pulse.archive(scope, saved, frames),
+            )
         return result
 
     for _ in range(2):
@@ -313,6 +325,13 @@ def read(view):
             break
     else:
         raise HTTPException(409, "留存名单已变化，请重新核对。")
+    result = dict(result)
+    scope = result.pop("_discovery", None)
+    if scope:
+        anchor, saved, batches = scope
+        pulse = line_pulse.project(view, anchor, saved, live)
+        result["pulse"] = dict(**pulse, archive=batches)
+        _check(view)
     return dict(
         **result,
         scheduled=journal.scheduled,

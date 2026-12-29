@@ -1,6 +1,6 @@
 // The weekly snapshot owns industry signals, candidate order and cap checks.
 // A drawer selection stays local until the user opens a row on the workbench.
-function lbIndustries(s){
+function lbIndustries(s,ui={}){
   const lines=s.lines
   if(!s.day||lines?.day!==s.day||!Array.isArray(lines.industries))return []
   return lines.industries.flatMap((group,index)=>{
@@ -13,7 +13,8 @@ function lbIndustries(s){
       if(fact?.industry!==group.name)return []
       return [{code,name:swingString(fact.name)||code,leader:fact.leader,over:fact.over}]
     })
-    return [{group,index,candidates,s,incomplete:!available||symbols.length!==candidates.length}]
+    const shown=ui.preferences&&!ui.original?candidates.filter(c=>pdVisible(ui,s,c.code)):candidates
+    return [{group,index,candidates:shown,s,incomplete:!available||symbols.length!==candidates.length}]
   })
 }
 
@@ -101,37 +102,47 @@ function lbResults(rows,ui){
 }
 
 function wdLineBoard(s,ui){
-  const rows=lbIndustries(s),mode=lbMode(rows,ui)
+  const rows=lbIndustries(s,ui),mode=lbMode(rows,ui)
+  const pulse=s.lines?.pulse&&typeof pdFeed==='function'&&(pdFeed(ui,s).length||s.lines.pulse.archive.length)
+  const active=pulse&&!ui.lineMode
   const tab=(key,label)=>{
     const count=rows.some(r=>lbKnown(r.group,key))?rows.filter(r=>r.group[key]===true).length:'待补'
-    return `<button type="button" data-lb-mode="${key}" aria-pressed="${mode===key}">${label} ${count}</button>`
+    return `<button type="button" data-lb-mode="${key}" aria-pressed="${!active&&mode===key}">${label} ${count}</button>`
   }
-  const tabs=rows.length?tab('early','提前观察')+tab('lasting','半年领先'):''
+  const tabs=rows.length?(pulse?'<button type="button" data-lb-mode="pulse" aria-pressed="'+!!active+'">主线变化</button>':'')+tab('early','提前观察')+tab('lasting','半年领先'):''
   const status=s.linesLoading?'正在读取本周行业资料…':s.linesError||'暂无可核对的当周二级行业资料，可查看细分周榜。'
   return `<div class="ml-panel lb-board" data-line-board>
     <div class="row wrap ml-toolbar">
       <div class="ml-sort" role="group" aria-label="产业主线分组">${tabs}<button type="button" data-a="mainOrder:weekly">细分周榜</button></div>
-      ${rows.length?`<input class="field" type="search" data-lb-search placeholder="搜索行业或股票" aria-label="搜索行业或股票" value="${esc(ui.lineBoardQuery||'')}">`:''}
+      ${rows.length?`<input class="field" type="search" ${active?'hidden':''} data-lb-search placeholder="搜索行业或股票" aria-label="搜索行业或股票" value="${esc(ui.lineBoardQuery||'')}">`:''}
     </div>
-    <small class="lb-day">${esc(s.day)} 周收${lbStamp(s)} · 细分周榜按申万三级行业统计</small>
+    ${active?pdPanel(ui,s):`<small class="lb-day">${esc(s.day)} 周收${lbStamp(s)} · 细分周榜按申万三级行业统计</small>
     ${rows.length&&s.lines.queue_ready===false?'<div class="hint mt">个股总市值资料不足，暂不显示突破候选和顺序。</div>':''}
-    ${rows.length?`<div data-lb-results>${lbResults(rows,ui)}</div>`:`<div class="hint mt" role="status">${esc(status)}</div>`}
+    ${rows.length?`<div data-lb-results>${lbResults(rows,ui)}</div>`:`<div class="hint mt" role="status">${esc(status)}</div>`}`}
   </div>`
 }
 
 function wdBindLineBoard(node,s,ui){
   const board=node.querySelector('[data-line-board]'),search=board?.querySelector('[data-lb-search]')
   if(!search)return
-  const rows=lbIndustries(s),results=board.querySelector('[data-lb-results]')
-  ui.lineMode=lbMode(rows,ui)
+  const rows=lbIndustries(s,ui),results=board.querySelector('[data-lb-results]')
+  if(results)ui.lineMode=lbMode(rows,ui)
+  if(!results)pdBind(node,s,ui)
   const redraw=()=>{
     ui.lineBoardQuery=search.value
     results.innerHTML=lbResults(rows,ui)
   }
-  search.oninput=redraw
+  if(results)search.oninput=redraw
   board.onclick=e=>{
     const tab=e.target.closest('[data-lb-mode]')
     if(tab){
+      if(!results||tab.dataset.lbMode==='pulse'){
+        ui.lineMode=tab.dataset.lbMode==='pulse'?'':tab.dataset.lbMode
+        ui.lineBoardQuery=''
+        node.innerHTML=wdLineBoard(s,ui)
+        wdBindLineBoard(node,s,ui)
+        return
+      }
       ui.lineMode=tab.dataset.lbMode
       board.querySelectorAll('[data-lb-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b===tab)))
       search.value=''

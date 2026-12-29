@@ -1,9 +1,9 @@
 
 // Market evidence has its own clock. It never changes the public list or account.
-async function ltLoad(ctx,day,source,field){
+async function ltLoad(ctx,day,source,field,follow=false){
   const path=field==='cycle'?'market-cycle':'mainline-tracking'
   const result=await ctx.api.extensionRequest('research.weekly-desk',
-    path+'?as_of='+day+'&source_id='+encodeURIComponent(source),{timeoutMs:120000,quiet:true})
+    path+'?as_of='+(follow?cutoff():day)+'&source_id='+encodeURIComponent(source)+(follow?'&live=true':''),{timeoutMs:120000,quiet:true})
   const payload=result?.[field],meta=result?.meta
   const bad=()=>{throw Error('周收资料已变化，请重新扫描')}
   if(meta?.source_id!==source||payload?.day!==meta.day||!swingValidDay(meta.day)||meta.as_of&&meta.as_of!==day)bad()
@@ -23,8 +23,8 @@ async function ltLoad(ctx,day,source,field){
   return payload
 }
 
-function ltBest(s){
-  const groups=s.lines?.industries||[]
+function ltBest(s,ui={}){
+  const groups=(s.lines?.industries||[]).filter(g=>!ui.preferences||ui.original||g.candidates.some(k=>pdVisible(ui,s,k)))
   const first=(key,rank)=>groups.filter(g=>g[key]).sort((a,b)=>a[rank]-b[rank])
   const early=first('early','rank13'),steady=first('lasting','rank26')
   return early.find(g=>g.candidates.length)||steady.find(g=>g.candidates.length)||early[0]||steady[0]
@@ -46,7 +46,8 @@ function ltAnchor(ui,s){
 function ltSelect(ui,s,index,k){
   const g=s.lines?.industries[index]
   if(!g||!g.candidates.length||k&&!g.candidates.includes(k))return false
-  k=k||g.candidates[0]
+  k=k||g.candidates.find(v=>!ui.preferences||ui.original||pdVisible(ui,s,v))
+  if(!k)return false
   const same=ui.lineGroup===g.name&&ltAnchor(ui,s)?.group.candidates.includes(k)
   const day=same?ui.lineDay:s.day
   const hasOrigin=ltOrigins(s,g.name).some(o=>o.day===day&&o.group.candidates.includes(k))
@@ -63,7 +64,7 @@ function ltRestore(ui,s){
   const selected=ltGroup(ui,s)
   let choices=ltOrigins(s,ui.lineGroup)
   if(!selected&&!choices.length){
-    const g=ltBest(s)
+    const g=ltBest(s,ui)
     const prior=s.lines.history.slice().reverse().find(h=>h.groups.length)
     ui.lineGroup=g?.name||prior?.groups[0]?.name||''
     choices=ltOrigins(s,ui.lineGroup)
@@ -115,6 +116,7 @@ function ltState(ui,s,k){
 function ltList(ui,s){
   const anchor=ltAnchor(ui,s),group=ltGroup(ui,s),lines=s.lines
   const ids=(ui.lineNow||!anchor?group:anchor.group)?.candidates||[]
+  // This is the complete public cohort, never renumber it by a personal filter.
   const keys=ids.filter(k=>!ui.lineCap||lines.facts[k]?.over===false)
   const score=k=>s.insights?.rows[k]?.scores?.general?.total??-1
   const move=k=>s.stocks[k]?.prev_close>0?s.stocks[k].close/s.stocks[k].prev_close:-Infinity

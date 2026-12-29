@@ -1,14 +1,18 @@
 
 // Only the selected reading surface changes. Never feed these rows into the
 // priority ledger, personal preferences or any order calculation.
-function ltBoardTitle(s){
-  const g=ltBest(s)
+function ltBoardTitle(s,ui={}){
+  const a=s.lines?.pulse&&pdFeed(ui,s)[0]
+  if(a?.front)return a.name+' · '+a.g.stage
+  const g=ltBest(s,ui)
   if(!g)return s.linesLoading?'正在核对行业…':s.linesError?'行业资料待补':
     s.lines?.industries.some(v=>v.early_known||v.lasting_known)?'本周无新增方向':'行业资料不足'
   const v=s.lines?.cycles?.[g.name]
   return g.name+(v?.weak?'近期走弱':g.early?'提速':'半年领先')
 }
-function ltBoardHint(s){
+function ltBoardHint(s,ui={}){
+  const a=s.lines?.pulse&&pdFeed(ui,s)[0]
+  if(a?.front)return s.lines.pulse.follow?pdCounts(a.g):"周收观察 · "+a.g.stats.total+" 只样本"
   const v=s.lines?.industries||[],early=v.filter(r=>r.early)
   return early.length?'提前观察 '+early.length+' 个行业':v.some(r=>r.lasting)?'半年领先 '+v.filter(r=>r.lasting).length+' 个行业':'查看行业与细分周榜'
 }
@@ -128,7 +132,7 @@ function ltTable(ui,s){
 function ltAddEvents(ui,s,items,held,add){
   let added=0
   for(const [k,e]of ltEvents(s)){
-    if(held.has(k)||e.kind==='new')continue
+    if(held.has(k)||e.kind==='new'||ui.preferences&&!pdVisible(ui,s,k))continue
     const existing=items.find(a=>a.k===k)
     const text=ltWords[e.kind]+(e.review&&Object.hasOwn(ltWords,e.review.kind)?' · '+ltWords[e.review.kind]:'')
     if(existing){
@@ -148,10 +152,10 @@ function ltCycleCaption(s){
   const a=wdCycleSummary(s.cycle)
   return `<span class="${a.thin?'amber':''}">大盘周期 · ${esc(a.title)}</span>`
 }
-function ltBoardTile(s){
+function ltBoardTile(s,ui={}){
   return `<span class="fc-kicker">${weeklyUI.ic('grid')}产业主线</span>
-    <b>${esc(ltBoardTitle(s))} ${weeklyUI.ic('next',13)}</b>
-    <small>${esc(ltBoardHint(s))}</small>`
+    <b>${esc(ltBoardTitle(s,ui))} ${weeklyUI.ic('next',13)}</b>
+    <small>${esc(ltBoardHint(s,ui))}</small>`
 }
 function ltMarket(s){
   if(s.cycleLoading)return '<p class="sm mt">正在核对三指与板块宽度…</p>'
@@ -161,7 +165,7 @@ function ltMarket(s){
 function ltPartial(root,ui,s,field){
   if(field==='lines'){
     const tile=root.querySelector('[data-lt-board]')
-    if(tile)tile.innerHTML=ltBoardTile(s)
+    if(tile)tile.innerHTML=ltBoardTile(s,ui)
     const nav=root.querySelector('[data-lt-nav]')
     if(nav)nav.outerHTML=ltHomeNav(ui,s)
     const sheet=root.querySelector('[data-line-board]')?.closest('#sheet-content')
@@ -177,8 +181,8 @@ function ltPartial(root,ui,s,field){
   }
 }
 
-function ltChanges(s){
-  const entries=ltEvents(s).filter(([,v])=>v.kind!=='new')
+function ltChanges(s,ui={}){
+  const entries=ltEvents(s).filter(([k,v])=>v.kind!=='new'&&(!ui.preferences||pdVisible(ui,s,k)))
   return `<p class="sm">按行业首次纳入的跟踪记录定位，跌破十周线和资料不足优先。新加入的候选在产业主线查看。</p>
     ${entries.map(([k,e])=>`<button class="lt-group row" data-a="lineEvent:${k}"><span>
       <b>${esc(s.stocks[k].name||k)}</b>　${esc(e.industry)}</span>

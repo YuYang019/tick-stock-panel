@@ -10,6 +10,9 @@ def evidence(frame, groups):
 
 
 def _flagged(record):
+    yield from record.get("watch", {}).items()
+    if record.get("scope"):
+        yield from record["scope"]["flagged"].items()
     for group in record["groups"]:
         name = group["name"]
         if record.get("cycles", {}).get(name, {}).get("caution") is True:

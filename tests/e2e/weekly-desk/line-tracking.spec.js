@@ -161,3 +161,62 @@ test('周期依据只读，切原批核对固定前排后保留原始顺位和�
   await expect(active).toHaveAttribute('data-fc-stock',first)
   await nativeChart(page)
 })
+
+test('细分主线固定样本、同屏复核、主图返回和公开导出边界', async ({desk,page}) => {
+  const { app, click, capture, day } = desk
+  // Exercise the actual route on the synthetic host, supplying a deterministic
+  // discovery cohort even when the fixture contains no concept archive.
+  await page.route('**/research.weekly-desk/mainline-tracking?*',async route=>{
+    const response=await route.fetch()
+    const json=await response.json()
+    const keys=Array.from({length:12},(_,i)=>'6000'+String(11+i)+'.SH')
+    const stats={week:8,total:12,up:10,active:9,valid:12,high:3,volumes:12,comparable:12,live:9,priced:12}
+    const g={name:'合成细分',kind:'三级行业',stage:'扩散',change:'首次扩散',gain:.11,
+      leaders:keys.slice(0,4),keys,stats,trail:[[day,8,12]]}
+    const stocks=Object.fromEntries(keys.map(k=>[k,{price:10,level:9.5,average:9,change:.02,high:true,streak:3}]))
+    json.lines.pulse={day,follow:day,saved:false,sessions:20,bundles:[[g],[{...g,name:'合成修复',weak:true,stage:'反弹',leaders:[]}]],stocks,archive:[]}
+    await route.fulfill({response,json})
+  })
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expect(app.locator('[data-lt-board]')).toContainText('合成细分',{timeout:60000})
+  // The preference reload must use the real route and may outlive the test.
+  await page.unroute('**/research.weekly-desk/mainline-tracking?*')
+  await click('lineBoard')
+  await expect(app.locator('[data-pulse]')).toContainText('成交额放大')
+  await click('pdCompare')
+  await expect(app.locator('.pd-compare')).toContainText('合成修复')
+  await click('pdReturn')
+  await click('pdAll')
+  const input=app.locator('[data-pd-find]')
+  await input.fill('600011')
+  await expect(app.locator('button.pd-row')).toHaveCount(1)
+  await click('pdStock:600011.SH')
+  await nativeChart(page)
+  await click('back')
+  await expect(input).toHaveValue('600011')
+  await click('pdExport')
+  const prompt=await app.locator('[data-ml-prompt]').inputValue()
+  expect(prompt).toContain('600022.SH')
+  expect(prompt).not.toMatch(/preferences|watchlist|holdings|account|notes/)
+  await click('pdReturn')
+  await click('pdAll')
+  for(const width of [390,320]){
+    await page.setViewportSize({width,height:850})
+    for(const n of ['.sheet','[data-pulse]','.pd-content','[data-pd-list]'])
+      await expect.poll(()=>app.locator(n).evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  await capture('line-pulse-small',app.locator('.sheet'))
+  await click('close')
+  await page.setViewportSize({width:1420,height:950})
+  await click('fcOptions')
+  await click('prefs')
+  const port=app.locator('input[name=port]')
+  await expect(port).toBeChecked()
+  await port.uncheck()
+  await app.locator('.wp-prefs button[type=submit]').click()
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expect(app.locator('.wp-reason').first()).toBeVisible({timeout:60000})
+  await click('fcOptions')
+  await click('prefs')
+  await expect(port).not.toBeChecked()
+})

@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task, journey
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.36.0"
+VERSION = "5.37.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -363,11 +363,20 @@ def register(parent, context):
 
     @internal.get("/mainline-tracking", include_in_schema=False)
     def line_tracking(
-        v: View = Depends(view), source_id: str | None = Query(None, max_length=128)
+        v: View = Depends(view),
+        source_id: str | None = Query(None, max_length=128),
+        live: bool = False,
     ):
         from . import line_log
 
-        return observation(v, source_id, line_log.read, "lines")
+        return observation(
+            v,
+            source_id,
+            (lambda current: line_log.read(current, live=True))
+            if live
+            else line_log.read,
+            "lines",
+        )
 
     @internal.get("/reading-review", include_in_schema=False)
     def reading_review(v: View = Depends(view)):

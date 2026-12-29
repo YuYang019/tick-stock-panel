@@ -241,6 +241,9 @@ function cwCollect(ui,s){
         if(!consistent)Object.assign(r,{status:'旧价已修订，待核对',event:false,revised:true,original:stamp[1]})
         else if(Math.abs(stamp[1]-r.level)>.005)r.rebased=true
       }
+      // A personal record or risk cannot be hidden by an industry preference.
+      if(!mine&&!stamp&&!ui.original&&!ui.heldKeys?.includes(k)&&s.stocks[k]&&
+         ui.preferences&&typeof wdOmit==='function'&&wdOmit(ui.preferences,k,s.stocks[k]))continue
       const muted=!!saved?.muted.includes(id)
       results.push({...r,k,id,mine,muted,sources,rank:batch?.items?.find(x=>x.symbol===k)?.rank,
         listed:board?board.selected.includes(k):null})

@@ -57,6 +57,7 @@ function ltShowBoard(drawer,s,ui,locate=false){
   ui.lineBoardGroup=locate&&group?group.name:''
   ui.lineBoardQuery=locate&&group&&!group.early&&!group.lasting?group.name:''
   ui.lineMode=locate&&group?(group.early?'early':'lasting'):''
+  if(typeof pdResetState==='function'&&ui.pdDay!==s.day)pdResetState(ui,s.day)
   const node=drawer('产业主线',wdLineBoard(s,ui))
   node.closest('.sheet').classList.add('wp-wide','ml-wide')
   wdBindLineBoard(node,s,ui)
@@ -93,7 +94,7 @@ function ltAction(action,opts){
     }
     return
   }
-  if(id==='lineChanges')return drawer('各行业主线变化',ltChanges(s))
+  if(id==='lineChanges')return drawer('各行业主线变化',ltChanges(s,ui))
   if(id==='lineArchiveList')return drawer('自动跟踪的行业',ltOriginSwitch(s,ui))
   const open=(name,day,code)=>{
     if(!ui.lineView)ui.lineBack=ltBookmark(ui)
@@ -103,10 +104,10 @@ function ltAction(action,opts){
   }
   if(id==='lineOpen'){
     if(ui.lineView)return go('lineArchiveList')
-    const g=ltBest(s),t=s.lines.history.slice().reverse().find(r=>r.groups.length)
-    const selected=g?.candidates.length?g:t?.groups[0]
+    const g=ltBest(s,ui),t=s.lines.history.slice().reverse().find(r=>r.groups.some(z=>!ui.preferences||ui.original||z.candidates.some(k=>pdVisible(ui,s,k))))
+    const selected=g?.candidates.length?g:t?.groups.find(z=>!ui.preferences||ui.original||z.candidates.some(k=>pdVisible(ui,s,k)))
     if(!selected)return go('lineBoard')
-    open(selected.name,g?.candidates.length?s.day:t.day)
+    open(selected.name,g?.candidates.length?s.day:t.day,selected.candidates.find(k=>!ui.preferences||ui.original||pdVisible(ui,s,k)))
   }else if(id==='linePick'){
     if(ui.view!==0||ui.stock||ui.replay)opts.home()
     if(!ltSelect(ui,s,+arg,k))return toast('当周候选已变化，请重新选择')

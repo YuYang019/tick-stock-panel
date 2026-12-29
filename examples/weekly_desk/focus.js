@@ -96,6 +96,7 @@ function fcTasks(ui,s){
     scNotice(ui,s,result,held,add,tracks)
   }
   if(s.lines&&typeof ltAddEvents==='function')ltAddEvents(ui,s,result,held,add)
+  if(s.lines?.pulse&&typeof pdAdd==='function')pdAdd(ui,s,result,held,add)
   const g=fcDirection(s,ui)
   if(g){
     const event=g.event
@@ -103,7 +104,8 @@ function fcTasks(ui,s){
     add('industry',g.name,'行业方向',g.name,signal,`${g.weekly_up}/${g.valid} 家上涨 · ${g.ma??'—'}/${g.valid} 站上十周线`,'fcSector:'+s.quality.directions.indexOf(g))
   }
   // A late archive or a new event must never inherit a previous read action.
-  const items=['held','watch','industry','auto','market'].flatMap(group=>result.filter(x=>x.group===group))
+  const items=['held','watch','industry','auto','market'].flatMap(group=>result.filter(x=>x.group===group&&
+    (!['auto','market'].includes(group)||!ui.preferences||!s.stocks[x.k]||!wdOmit(ui.preferences,x.k,s.stocks[x.k]))))
   return {items,industry:g}
 }
 
@@ -209,7 +211,7 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
      <span class="fc-kicker">${ic('shield')}我的持仓${!latest?' · 历史回看':h?' · '+held.length+' 只':''}</span>
      <b class="${holdAlert||ui.accountBlock?'amber':''}">${esc(label)}</b><small class="clip">${esc(info)}</small></button>
     <div class="wb-changed" data-fc-watch>${overview}</div>
-    ${lines?'<button class="fc-tile" data-lt-board data-a="lineBoard">'+ltBoardTile(s)+'</button>':`<button class="fc-tile" ${g?'data-fc-industry="'+(g.week_rank-1)+'"':''} data-a="${s.quality?.directions?.length?'mainlines':'fcPanel:industries'}">
+    ${lines?'<button class="fc-tile" data-lt-board data-a="lineBoard">'+ltBoardTile(s,ui)+'</button>':`<button class="fc-tile" ${g?'data-fc-industry="'+(g.week_rank-1)+'"':''} data-a="${s.quality?.directions?.length?'mainlines':'fcPanel:industries'}">
      <span class="fc-kicker">${ic('grid')}行业方向${g?' · 周涨幅第 '+g.week_rank:''}</span>
      ${g?'<b>'+esc(g.name)+' '+ret(g.gain1,1)+'</b><small>'+g.weekly_up+'/'+g.valid+' 上涨 · '+(typeof mlHeadline==='function'?mlHeadline(g):'看产业主线')+'</small>':
       '<b>查看行业共振</b><small>周涨幅比较资料不足</small>'}

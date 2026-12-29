@@ -343,23 +343,53 @@ function wdReadPreferences(){
     const v=JSON.parse(localStorage.getItem(wdPreferenceKey)??localStorage.getItem('weekly-desk.research.v1'))
     if(typeof v?.bank==='boolean'&&typeof v.insurance==='boolean'&&Array.isArray(v.exclude)&&v.exclude.every(k=>swingCode(k)))return v
   }catch{}
-  return {bank:true,insurance:true,exclude:['600900.SH']}
+  return {bank:true,insurance:true,port:true,exclude:['600900.SH']}
 }
 function wdOmit(p,k,r){
   if(!p)return false
   const sectors=[r.l1_name,r.l2_name,r.l3_name].filter(Boolean)
-  return p.exclude.includes(k)||p.bank&&sectors.some(n=>/银行|城商行|农商行/.test(n)&&!n.includes('非银'))||
+  return p.exclude?.includes(k)||(p.port!==false&&r.l3_name==='港口')||
+    (Array.isArray(p.sectors)&&[1,2,3].some(i=>r['l'+i+'_name']&&p.sectors.includes(i+'|'+r['l'+i+'_name'])))||p.bank&&sectors.some(n=>/银行|城商行|农商行/.test(n)&&!n.includes('非银'))||
     p.insurance&&sectors.some(n=>/保险/.test(n))
 }
-function wdPreferences(el,prefs,stocks,save){
+function wdPreferences(el,prefs,stocks,save,picks=[]){
   const selected=new Set(prefs.exclude)
+  const sectors=new Set(Array.isArray(prefs.sectors)?prefs.sectors.filter(x=>typeof x==='string'&&/^[123]\|.+/.test(x)):[])
+  const names=new Set()
+  for(const r of Object.values(stocks))for(const i of [1,2,3]){
+    const name=r['l'+i+'_name']
+    if(name&&!(i===3&&name==='港口')&&!(i===1&&name==='银行')&&!(i===2&&/保险/.test(name)))names.add(i+'|'+name)
+  }
+  const options=[...names].sort((a,b)=>a.localeCompare(b,'zh'))
+  const label=v=>'一二三'[Number(v[0])-1]+'级 · '+v.slice(2)
   el.innerHTML='<form class="wp-prefs"><p class="hint">同步调整首页方向和观察名单。行业统计按全行业计算，持仓和原榜保留。</p>'+
     '<h3 class="mt">不优先展示</h3><div class="flex wrap mt">'+
-    [['bank','银行 · 一级行业'],['insurance','保险 · 二级行业']].map(([k,n])=>'<label><input type="checkbox" name="'+k+'" '+(prefs[k]?'checked':'')+'>'+n+'</label>').join('')+'</div>'+
+    [['bank','银行 · 一级行业'],['insurance','保险 · 二级行业'],['port','港口 · 三级行业']].map(([k,n])=>'<label><input type="checkbox" name="'+k+'" '+((k==='port'?prefs.port!==false:prefs[k])?'checked':'')+'>'+n+'</label>').join('')+'</div>'+
+    '<h3 class="gap">少看这些行业</h3><div class="flex wrap mt"><select class="select" data-sector-choice aria-label="选择行业"><option value="">选择一、二、三级行业</option>'+
+    options.map((v,i)=>'<option value="'+i+'">'+esc(label(v))+'</option>').join('')+'</select><button type="button" class="btn" data-sector-add>加入行业</button></div><div data-sector-list></div>'+
     '<h3 class="gap">少看这些股票</h3><div class="flex wrap mt"><input class="select" placeholder="股票名或六位代码" aria-label="少看股票"><button type="button" class="btn" data-add>加入</button></div><small role="status"></small><div class="mt" data-excluded></div>'+
-    '<p class="sm mt">同类顺位递补，合适标的不足则留空。偏好保存在当前浏览器。</p><footer><button class="btn primary" type="submit">保存研究偏好</button></footer></form>'
+    '<div data-pref-preview class="sm mt"></div><p class="sm mt">同类顺位递补，合适标的不足则留空。偏好保存在当前浏览器。</p><footer><button class="btn primary" type="submit">保存研究偏好</button></footer></form>'
   const form=el.querySelector('form'),field=form.querySelector('.select'),rows=form.querySelector('[data-excluded]')
+  const choice=form.querySelector('[data-sector-choice]'),list=form.querySelector('[data-sector-list]')
+  form.querySelector('[data-sector-add]').onclick=()=>{
+    if(choice.value&&options[choice.value]){sectors.add(options[choice.value]);choice.value='';render()}
+  }
+  list.onclick=e=>{
+    const id=e.target.dataset.restoreSector
+    if(id!=null){sectors.delete([...sectors][id]);render()}
+  }
+  const draft=()=>({bank:form.elements.bank.checked,insurance:form.elements.insurance.checked,
+    port:form.elements.port.checked,sectors:[...sectors],exclude:[...selected]})
+  const preview=()=>{
+    const p=draft()
+    const hidden=picks.map(r=>r.symbol).filter(k=>stocks[k]&&wdOmit(p,k,stocks[k]))
+    form.querySelector('[data-pref-preview]').textContent=picks.length?
+      (hidden.length?'公开名单中 '+hidden.length+' 只让位 · '+hidden.map(k=>stocks[k].name||k).join('、'):'本周公开名单没有被排除的股票'):''
+  }
+  form.onchange=preview
   const render=()=>{
+    preview()
+    list.innerHTML=[...sectors].map((v,i)=>'<div class="row cut pad">'+esc(label(v))+'<button type="button" class="link" data-restore-sector="'+i+'">恢复推荐</button></div>').join('')
     rows.innerHTML=[...selected].map(k=>'<div class="row cut pad">'+esc((stocks[k]?.name||'')+' '+k)+'<button type="button" class="link" data-restore="'+esc(k)+'">恢复推荐</button></div>').join('')||'未单独排除股票'
   }
   rows.onclick=e=>{if(e.target.dataset.restore){selected.delete(e.target.dataset.restore);render()}}
@@ -371,7 +401,7 @@ function wdPreferences(el,prefs,stocks,save){
   field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();form.querySelector('[data-add]').click()}}
   form.onsubmit=e=>{
     e.preventDefault()
-    save({bank:form.elements.bank.checked,insurance:form.elements.insurance.checked,exclude:[...selected]})
+    save(draft())
   }
   render()
 }
