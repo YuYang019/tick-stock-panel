@@ -1,6 +1,42 @@
 const {test,expect}=require('./desk')
 const {fit,nativeChart,theme,measure}=require('./visual')
 
+test('行业资料在诊断页先返回，随后同周排名补到已展开的明细',async({desk,page})=>{
+  const {app}=desk
+  const changes=url=>url.pathname.endsWith('/research.weekly-desk/changes')
+  const ranking=url=>url.pathname.endsWith('/research.weekly-desk/priority')&&url.searchParams.get('view')==='all'
+  let releaseReport,releaseRank,requests=0
+  const report=new Promise(resolve=>{releaseReport=resolve})
+  const rank=new Promise(resolve=>{releaseRank=resolve})
+  await page.route(changes,async route=>{await report;await route.continue()})
+  await page.route(ranking,async route=>{requests++;await rank;await route.continue()})
+  try{
+    await page.reload({waitUntil:'domcontentloaded'})
+    await expect(app.locator('[data-short-wait]').first()).toBeVisible({timeout:60000})
+    const field=app.locator('#dx-input')
+    await field.fill('600098')
+    await field.press('Enter')
+    const story=app.locator('[data-rank-for="600098.SH"] [data-rank-story]')
+    await expect(story).toContainText('名次待核对')
+    await story.locator('summary').click()
+    await expect(story).toHaveAttribute('open','')
+    const response=page.waitForResponse(r=>changes(new URL(r.url())))
+    releaseReport()
+    const result=await response
+    expect(result.ok()).toBe(true)
+    await result.finished()
+    await expect(story).toContainText('名次待核对')
+    releaseRank()
+    await expect(story.locator('.vw-content')).toContainText(/综合\s*#\d+\s*\//,{timeout:30000})
+    await expect(story).toHaveAttribute('open','')
+    await expect(story.locator('summary')).toBeFocused()
+    expect(requests).toBe(1)
+  }finally{
+    releaseReport()
+    releaseRank()
+  }
+})
+
 test('诊断首屏、价位来源与四个标签共用已选行情，折叠和返回不丢位置',async({desk,page})=>{
   const {app,click,capture,day}=desk
   const field=app.locator('#dx-input')
@@ -46,6 +82,9 @@ test('诊断首屏、价位来源与四个标签共用已选行情，折叠和�
   await capture('details-levels')
   await click('close')
   await expect(list).toBeFocused()
+  // The initial score can fit without scrolling while the full ranking is loading.
+  // Exercise the scroll and restoration checks with the completed comparison.
+  await expect(grade.locator('.vw-content')).toContainText(/综合\s*#\d+\s*\//,{timeout:60000})
   await grade.locator('summary').click()
   await expect(grade.locator('.vw-content')).toBeVisible()
   await expect.poll(()=>grade.evaluate(d=>d.getBoundingClientRect().bottom<=d.closest('.vw-pane').getBoundingClientRect().bottom+1)).toBe(true)

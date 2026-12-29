@@ -533,14 +533,20 @@ function mountDesk(el,ctx){
         }
       }
     }
-    if(data?.priority&&!ui.replay&&typeof wdShortLoad==='function'&&((ui.view<=1&&!ui.stock)||(ui.cw&&ui.view===2&&ui.sub===1&&!ui.stock&&!data.shortlist)||(ui.stock&&!data.shortlist&&body.querySelector('[data-rank-for]')))){
-      const captured=data
-      wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,boardReady)
-    }
+    bindShortlist()
     box.scrollTop=y
     if($('#wm-find'))$('#wm-find').value=ui.midSearch
     const selected=$('.vw-codes [aria-pressed=true]')
     if(selected)selected.parentNode.scrollTop=Math.max(0,selected.getBoundingClientRect().top-selected.parentNode.getBoundingClientRect().top-selected.parentNode.clientHeight/2)
+  }
+  function bindShortlist(){
+    if(!data?.priority||ui.replay||typeof wdShortLoad!=='function')return
+    const needsRank=ui.stock
+      ?!data.shortlist&&body.querySelector('[data-rank-for]')
+      :ui.view<=1||(ui.cw&&ui.view===2&&ui.sub===1&&!data.shortlist)
+    if(!needsRank)return
+    const captured=data
+    wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,boardReady)
   }
   function basicList(){
     const rows=snapshot.stocks.filter(r=>r.trend||r.reclaim&&!r.repeated)
@@ -1469,13 +1475,12 @@ function mountDesk(el,ctx){
     data.lifeRequests=previous.lifeRequests
     data.waves=previous.waves;data.waveError=previous.waveError;data.drCalendar=previous.drCalendar
     ui.reportError=!data.leadReady
-    if(ui.view===0&&!ui.stock&&!ui.replay&&data.priority){
-      const captured=data
-      if(typeof wdShortLoad==='function')wdShortLoad(ctx,ui,captured,()=>!disposed&&captured===data,body,miniCharts,boardReady)
+    // Reuse the pending ranking request on the new view object. Its previous
+    // callback is stale even when the same stock and chart are still visible.
+    if((ui.view===0&&data.priority)||ui.view>=2||ui.stock||ui.replay||$('#drawer').firstChild){
+      bindShortlist()
       return controlsForWeek()
     }
-    // Do not tear down a chart, an open form or a read-only account on late arrival.
-    if(ui.view>=2||ui.stock||ui.replay||$('#drawer').firstChild)return controlsForWeek()
     const field=root.activeElement
     const typing=['query','ws-query'].includes(field?.id)
     const cursor=typing?field.selectionStart:0
