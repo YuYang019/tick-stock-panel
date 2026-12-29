@@ -70,6 +70,8 @@ def page():
             "deep_research",
             "deep_research.css",
             "lifecycle",
+            "weekly-focus",
+            "weekly-focus-view",
             "workbench",
             "workbench.css",
             "shortlist",

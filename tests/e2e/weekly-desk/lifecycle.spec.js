@@ -131,7 +131,7 @@ test('本周观察的日期和分类合并为两行，切换去重、原榜和�
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await click('recap:focus')
-  await expect(card.locator('.wm-week-tabs .on')).toHaveText('本周重点')
+  await expect(card.locator('.wm-week-tabs .on')).toHaveText('分类精选')
   await click('homeTen')
   await expect(rows).toHaveCount(10)
 })

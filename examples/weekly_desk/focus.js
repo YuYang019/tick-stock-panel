@@ -225,6 +225,7 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
 }
 function fcSource(row){
   if(!row)return '综合榜外'
+  if(row.focus)return row.focus.role+(row.focus.flex?' · 机动':'')
   if(row.reason==='alert')return '独立启动'
   if(row.reason==='fill')return '综合递补'
   if(row.rank<=5)return '综合前五'
@@ -262,16 +263,16 @@ function fcRow(ui,s,row){
   const source=fcSource(row)
   const gain=ratio(r.close,r.prev_close)
   const caution=rdLimit(ui,r)?'13 周涨幅超限':r.close!=null&&r.m10>0&&r.close<r.m10?'跌破十周线':''
-  const reason=row.pcRank?'趋势 '+row.pcRank+' · '+(row.pcSeat==null?'十只待核对':row.pcSeat?'十只内':'十只外'):metric||caution||source
+  const reason=row.pcRank?'趋势 '+row.pcRank+' · '+(row.pcSeat==null?'十只待核对':row.pcSeat?'十只内':'十只外'):metric||(row.focus?source:caution||source)
   const rank=row.rank?'#'+row.rank:s.shortlist?'榜外':'待核对'
-  return `<article class="recap-row fc-row" role="button" data-source="${row.pcRank?'trend-check':'priority'}" tabindex="0" data-a="stk:${k}" data-fc-stock="${k}">
-    <div class="fc-name"><b>${esc(r.name||k)}</b><small ${order==='position'?'data-sc-position="'+k+'"':''} class="${!metric&&caution?'amber':source==='独立启动'?'violet':''}">${esc(reason)}</small>${row.pcRank?'<small class="sc-transition" data-sc-change="'+k+'">'+esc(scChange(s,k))+'</small>':''}</div>
+  return `<article class="recap-row fc-row" role="button" ${row.focus?'data-wf-role="'+row.focus.role+'"':''} data-source="${row.pcRank?'trend-check':'priority'}" tabindex="0" data-a="stk:${k}" data-fc-stock="${k}">
+    <div class="fc-name"><b>${esc(r.name||k)}</b><small ${order==='position'?'data-sc-position="'+k+'"':''} class="${!metric&&caution?'amber':source==='独立启动'?'violet':''}">${esc(reason)}</small>${row.focus&&caution&&!metric?'<small class="amber">'+esc(caution)+'</small>':''}${row.pcRank?'<small class="sc-transition" data-sc-change="'+k+'">'+esc(scChange(s,k))+'</small>':''}</div>
     <div class="fc-mini"><span class="plot mini" data-plot="${k}" data-mode="mini" data-bars="26"></span></div>
     <div class="end fc-quote">${ret(gain,2)}<small>${num(r.close)}</small>${d?'<small>'+(d.stale?'旧日收 ':'日收 ')+num(d.close)+'</small>':''}</div>
     <button class="fc-score" data-a="fcScore:${k}" aria-label="${esc(r.name||k)}评分明细">
       <b>${num(wdListScore(s,row).total,1)}</b><small>${rank}</small></button>
     <div class="fc-buttons">${btn('watch:'+k,'','star',ui.watches.has(k)?'star on':'star','星标'+esc(r.name||k))}${rdToggle(ui,k,r)}</div>
-    <div class="fc-mobile-info"><span>${esc(wdNextLevel(s,k))}</span><span>量比 ${num(r.vol)}×</span><span class="clip">${esc(r.l3_name||r.l1_name||k)}</span></div>
+    <div class="fc-mobile-info"><span>${esc(row.focus?wfLevel(s,row):wdNextLevel(s,k))}</span><span>量比 ${num(r.vol)}×</span><span class="clip">${esc(r.l3_name||r.l1_name||k)}</span></div>
   </article>`
 }
 
@@ -293,7 +294,8 @@ function fcWeek(ui,s,rows,original,trend){
 function fcDetail(ui,s,k,item){
   if(ui.lineView&&s.lines&&!item)return ltDetails(ui,s,k)
   const {num,btn,pct,ret,tag,ratio}=weeklyUI,r=s.stocks[k],q=s.quality?.rows[k],x=q?.reading
-  const row=s.shortlist?.rows.get(k),recent=wdTracking(ui.tape,s,k)
+  const chosen=!item&&!ui.pcMode&&typeof wfPlan==='function'?wfPlan(ui,s)?.rows.find(r=>r.symbol===k):null
+  const row=chosen||s.shortlist?.rows.get(k),recent=wdTracking(ui.tape,s,k)
   const [action,why,color]=wdConclusion(ui,s,k)
   const over=rdLimit(ui,r),state=s.insights.rows[k]
   const previous=row?.previous?'上周 #'+row.previous:s.shortlist?.previous_day?'上周未入榜':'上周待核对'
@@ -302,16 +304,17 @@ function fcDetail(ui,s,k,item){
   const risk=pcCounter(why,over,ui.rules,state.counter)
   const daily=item?.d
   const signal=item?(item.leader?'持续走强':item.reason||item.kind):ui.pcMode?'趋势候选 #'+(s.trendCheck.eligible.indexOf(k)+1):fcSource(row)
-  const pos=row?'综合榜 #'+row.rank+' · '+previous:s.shortlist?'本周综合榜外':'综合榜待核对'
-  const level=item?.level?(item.steady?'连续两日守住 ':'站上 ')+num(item.level)+' 元':wdNextLevel(s,k)
+  const pos=row?.rank?'综合榜 #'+row.rank+' · '+previous:s.shortlist?'本周综合榜外':'综合榜待核对'
+  const level=item?.level?(item.steady?'连续两日守住 ':'站上 ')+num(item.level)+' 元':row?.focus?wfLevel(s,row):wdNextLevel(s,k)
   const extra=item?'<small>日涨跌 '+ret(daily.change,2)+' · 五日量比 '+num(daily.ratio5)+'×</small>':recent?`<small>${esc(recent.day)} ${recent.stale?'上次日收':'日收'} ${num(recent.close)} · 周中 ${ret(recent.close/r.close-1)}</small>`:''
   const follow=ui.observed?.has(k)
   const caption=`<div class="fc-head">
     <div class="row wrap"><div class="flex wrap"><h2>${esc(r.name||k)}</h2><small>${k.slice(0,6)} · ${esc(r.l3_name||r.l1_name||'行业待补')}</small></div>
     <div class="flex"><b class="fc-price">${num(daily?.close??r.close)}</b>${ret(item?.change??ratio(r.close,r.prev_close),2)}<small>${item?esc(daily.day.slice(5))+' 周中':'周收'}</small></div></div>
     <div class="row wrap fc-sub"><div class="flex wrap">${tag(esc(signal),row?.reason==='alert'?'violet':'blue')}
+       ${row?.focus?.name?btn('wfLine:'+row.focus.index+':'+row.focus.part,esc(row.focus.name),'next','link'):''}
        <small>${pos}</small>${extra}</div>${tag(esc(action),color)}</div>
-    <div class="row wrap fc-level"><b>${item?'周五复核':'下周关注'}　${esc(level)}</b>
+    <div class="row wrap fc-level"><b>${item||row?.focus?.name?'周收复核':'下周关注'}　${esc(level)}</b>
       <div class="flex">${[26,52].map(n=>`<button class="ch${ui.fcBars===n?' on':''}" data-a="fcBars:${n}" aria-pressed="${ui.fcBars===n}">${n} 根</button>`).join('')}</div>
     </div>
     <div class="fc-caution">${[...new Set([insight,ui.accountBlock,risk].filter(Boolean))].map(esc).join(' · ')}</div>
@@ -328,7 +331,10 @@ function fcDetail(ui,s,k,item){
      ${btn('watch:'+k,ui.watches.has(k)?'已星标':'星标试算','star',ui.watches.has(k)?'btn on':'btn')}
      ${!ui.original&&!ui.pcMode?btn('omit:'+k,'少看该股','','link'):''}</div>
      ${btn((item?'midStock:':'stk:')+k,'完整诊断','stock','btn primary')}</div>`
-  return {caption,detail}
+  const reference=chosen?.focus?.name?s.lines.pulse.stocks[k]:null
+  // The chart uses the same 13-week reference as the highlighted direction.
+  const levelPrice=reference?.level>0?reference.level:s.insights.rows[k].h4
+  return {caption,detail,levelPrice}
 }
 
 // Account for wrapped chart controls and indicators after the host has laid
@@ -394,9 +400,9 @@ function fcMount(root,ctx,ui,s,target,pending=false){
       el.setAttribute('aria-current',String(row===el))
     }
     if(!reader.offsetWidth){detach();return}
-    const r=s.stocks[symbol],id=symbol+':'+ui.fcBars
-    const item=moves?.get(symbol)
+    const r=s.stocks[symbol],item=moves?.get(symbol)
     const detail=fcDetail(ui,s,symbol,item)
+    const id=symbol+':'+ui.fcBars+':'+(detail.levelPrice??'')
     reader.querySelector('[data-fc-caption]').innerHTML=detail.caption
     reader.querySelector('[data-fc-detail]').innerHTML=detail.detail
     current=symbol
@@ -413,7 +419,7 @@ function fcMount(root,ctx,ui,s,target,pending=false){
       target.append(host)
       releaseSpace=fcFitChart(slot,host)
     }
-    const level=item?item.level:s.insights.rows[symbol].h4
+    const level=item?item.level:detail.levelPrice??s.insights.rows[symbol].h4
     const options={mode:'detail',symbol,asOf:item?item.d.day:s.day,expectedClose:item?item.d.close:r.close,
       period:item?'daily':'weekly',visibleBars:ui.fcBars||26,
       ...(level>0?{level}:{})}

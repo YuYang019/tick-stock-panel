@@ -173,7 +173,7 @@ function wdMidweek(ui,s,latest){
 
 function wdWeekTools(ui,s,controls){
   const {btn}=weeklyUI
-  const tabs=[['focus','本周重点'],['start','刚刚启动'],['quality','优质趋势'],['near','回踩观察'],['cycle','周期反转']]
+  const tabs=[['focus','分类精选'],['start','刚刚启动'],['quality','优质趋势'],['near','回踩观察'],['cycle','周期反转']]
   const ten=ui.rounds&&s.priority&&(!ui.recap||ui.recap==='ten')
   const tab=ui.recap||'focus'
   const choices=tabs.map(([key,text])=>btn('recap:'+key,text,'',!ten&&tab===key?'on':'')).join('')
@@ -309,9 +309,9 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
 }
 
 function wdRecapHelp(){
-  return `<div class="hint teal">优先十只和各分类按已完成周筛选。周中用最新可核对的日收看变化，周收确认后再更新正式名单。</div>
-    <p class="mt">优先十只先看综合前五，再由启动预警和原榜补位。少看重复只调整前五中近四周重复出现的席位，点替换数量可查看明细。</p>
-    <p class="mt">本周重点默认看两只质量前 10% 且结构完好的股票、一只趋势突破、一只回踩和一只放量收复。按各榜顺序取样，已登记持仓单列，同股不重复，允许留空。研究偏好只改变首页展示，完整名单可随时对照。它们没有共同的买入排名。</p>
+  return `<div class="hint teal">本周重点先按完整周选股，周中只允许确认替换一个机动位。点「入选与让位」查看依据。交易规则不变。</div>
+    <p class="mt">先排除少看项和持仓。主线最多两席，综合领先五席，独立启动两席，末席先给启动。主线与综合可连续出现。缺少合格方向时沿用个人周选。「对照原始名单」查看原公开十只。「少看重复」单独采用原榜轮换逻辑。</p>
+    <p class="mt">分类精选默认看两只质量前 10% 且结构完好的股票、一只趋势突破、一只回踩和一只放量收复。按各榜顺序取样，已登记持仓单列，同股不重复，允许留空。研究偏好只改变首页展示，完整名单可随时对照。它们没有共同的买入排名。</p>
     <h3 class="gap">四类观察</h3>
     <p class="mt">刚刚启动并列展示趋势突破与启动预警，预警本身不能开仓。优质趋势要求守住上行十周线。周期反转展示放量收复，行业周期仍需另行验证。</p>
     <p class="mt">回踩观察为试用筛选。在结构完好的质量前 10% 中，取周收回落、未触发正式趋势突破、距上行十周线不超过 3% 的标的。按距离由近到远展示，接近均线不代表支撑已经确认，不触发买入或追加。</p>

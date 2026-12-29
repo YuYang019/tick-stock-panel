@@ -160,3 +160,62 @@ def test_compact_history_keeps_leader_basis_and_rejects_future_sample():
     assert len(v["rows"]) == 10
     v["concept_day"] = "2026-12-29"
     assert scope.retained(v, v["day"], False) is None
+
+
+def test_personal_focus_filters_style_and_stale_concepts_at_read_time():
+    for label in [
+        "红利股",
+        "券商金股",
+        "权重股",
+        "价值股",
+        "HS300_",
+        "中特估",
+        "行业龙头",
+        "超级品牌",
+    ]:
+        assert scope.style(label)
+    seed = sample()
+    seed["concept_day"] = "2026-12-18"
+    seed["groups"].append(dict(seed["groups"][0], kind="三级行业", name="机床"))
+    out = pulse._public(seed, [], None, None)
+    assert [g[0]["name"] for g in out["bundles"] if g[0].get("focus")] == ["机床"]
+
+
+def test_focus_confirms_only_as_of_each_session_and_keeps_earlier_event():
+    seed = sample()
+    week = {k: (10, 10, 12) for k in seed["rows"]}
+    split = {k: (10.5, 10.5, 15) for k in week}
+    move = {k: (12, 12, 25) for k in week}
+    rollback = {k: (8, 8, 4) for k in week}
+    dates = ["2026-12-28", "2026-12-29", "2026-12-30"]
+
+    def checks(quotes):
+        days = dates[: len(quotes) - 1]
+        out = pulse._public(seed, quotes, days[-1] if days else None, None, days)
+        return out["bundles"][0][0]["focus"]["checks"]
+
+    assert checks([week]) == []
+    assert checks([week, split]) == []
+    hits = checks([week, split, move])
+    assert len(hits) == 1 and hits[0]["day"] == dates[1]
+    assert hits[0]["codes"]["0"]["level"] == 11
+    assert checks([week, split, move, rollback]) == hits
+    seed["groups"][0]["weak"] = True
+    assert "focus" not in pulse._public(seed, [], None, None)["bundles"][0][0]
+
+
+def test_focus_requires_expanding_intersection_and_expanding_origin():
+    core = dict(leaders=["a", "b"], kind="交集", weak=False)
+    group = dict(name="样本", leaders=["a", "b", "outside"], kind="概念", weak=False)
+    data = {k: dict(price=12, high=True, level=11, ratio=1.4) for k in group["leaders"]}
+    data["b"]["ratio"] = 1
+    data["a"]["high"] = False
+    for active in [(False, True), (True, False), (True, True)]:
+        first = dict(core, _spread=[active[0]])
+        parent = dict(group, _spread=[active[1]])
+        pulse._focus([first, parent], ["2026-12-29"], [(data, 100)], True)
+        hits = first["focus"]["checks"]
+        assert bool(hits) == all(active)
+        if hits:
+            assert list(hits[0]["codes"]) == ["outside"]
+        assert "_spread" not in first and "_spread" not in parent

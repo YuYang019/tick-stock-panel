@@ -358,11 +358,15 @@ function wdLabHeader(report,state,sub){
   ${report.kind==='historical'&&report.head.day>='2026-12-11'?'<details class="mt"><summary>历史压力测试与反证</summary><p class="sm mt">2018 至 2026-12-11 既有研究，固定原退出。剔除智光电气、五粮液、鼎泰高科、石大胜华后，合并入口两只持仓年化从 17.81% 降至 6.56%，同期基准 8.19%。相邻五名轮换 100 次，两只和三只持仓收益与回撤同时改善 34 次、31 次。没有据此启用真实优先权。</p></details>':''}</section>`
 }
 
-function wdWeekPicks(ui,s){
+function wdLegacyPicks(ui,s){
   const board=s.shortlist
   if(!board)return []
   const source=ui.original?board.picks:[...lifeReading(ui,s).map(k=>board.rows.get(k)),...board.scan]
   return [...new Map(source.filter(r=>ui.original||!wdOmit(ui.preferences,r.symbol,s.stocks[r.symbol])&&!ui.heldKeys?.includes(r.symbol)).map(r=>[r.symbol,r])).values()].slice(0,10)
+}
+
+function wdWeekPicks(ui,s){
+  return (typeof wfPlan==='function'&&wfPlan(ui,s)?.rows)||wdLegacyPicks(ui,s)
 }
 
 function wdHomeTable(ui,s){
@@ -370,18 +374,22 @@ function wdHomeTable(ui,s){
   const {btn}=weeklyUI
   const board=s.shortlist
   if(!board)return '<section data-short-home>'+wdWeekTools(ui,s,'')+(typeof pcSwitch==='function'?pcSwitch(ui,s):'')+'<div class="pad sm" role="status">'+wdShortPending(s)+'</div>'+(s.shortError?'':wdLoadingRows())+'</section>'
-  const original=wdWeekPicks(ui,s),rows=rdRows(ui,s,original)
+  if(s.linesLoading&&!s.lines&&!ui.original&&!(ui.fresh&&board.rotation_ready))
+    return '<section data-short-home data-wf-wait class="pad sm" role="status">正在核对主线和周收名单…</section>'
+  const plan=typeof wfPlan==='function'?wfPlan(ui,s):null
+  const original=plan?.rows||wdLegacyPicks(ui,s),rows=rdRows(ui,s,original)
   const rotated=!ui.original&&ui.fresh&&board.rotation_ready
   const count=rotated?board.rotation.changes.length:0
-  const status=ui.original?'原始名单':rotated?(count?'已替换 '+count+' 只':'本周无替换'):'已应用偏好'
+  const status=ui.original?'原始名单':plan?'主线联动':rotated?(count?'已替换 '+count+' 只':'本周无替换'):'已应用偏好'
   const detail=rotated?`<button class="link wm-changes" data-a="freshInfo" title="查看替换说明">${status}</button>`:status
   const controls=`<div class="row wrap wp-compare">
-    <small title="前五与启动补位">${detail} · ${original.length} 只</small>
+    <small title="按个人研究偏好分配阅读名额">${detail} · ${original.length} 只</small>
     ${ui.original?'':lifeRotation(ui,s,true)}
     ${btn('original',ui.original?'应用研究偏好':'对照原始名单','','link')}</div>`
   return `<section data-short-home><div class="fc-options" ${ui.fcOptions?'':'hidden'}>${wdWeekTools(ui,s,controls)}
     <div class="fc-filter-tools flex wrap">${rdCapButton(ui)}${btn('prefs','研究偏好','filter','link')}${btn('boards','全部榜单','','link')}
     ${btn('fcPanel:industries',ui.fcPanel==='industries'?'收起行业':'行业入围家数','','link')}
     ${btn('rdReview','看入选后表现','history','link')}</div></div>
-   ${fcWeek(ui,s,rows,original)}</section>`
+   ${plan?wfBanner(s,plan):!ui.original&&!rotated&&(s.linesError||s.lines?.pulse)?
+     '<div class="wf-bar">'+(s.linesError?'主线资料待补':'本周没有符合条件的主线代表')+'，沿用个人周选</div>':''}${fcWeek(ui,s,rows,original)}</section>`
 }

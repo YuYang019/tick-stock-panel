@@ -48,7 +48,12 @@ function crSummary(rows){
 function crReason(k,shot,v){
   if(!shot)return '没有当周首页记录'
   const at=shot.codes.indexOf(k)
-  if(at>=0)return '首页第 '+(at+1)+' 位'+(shot.picks.includes(k)?'':' · 仅首页')
+  if(at>=0){
+    const role=shot.reasons?.[k]
+    const note=shot.switched?.in===k&&swingValidDay(shot.switched.day)?' · '+shot.switched.day+' 换入':''
+    return '首页第 '+(at+1)+' 位'+(shot.picks.includes(k)?'':' · 仅首页')+
+      (['主线代表','综合领先','独立启动','周中确认','综合递补','原榜保留'].includes(role)?' · '+role:'')+note
+  }
   if(shot.picks.includes(k))return '仅公开 · '+(shot.causes[k]||'未展示')
   return shot.picks?'两份名单均未展示':'未在本机名单'
 }

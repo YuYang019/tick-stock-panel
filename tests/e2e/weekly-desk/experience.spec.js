@@ -74,6 +74,8 @@ test('周中收盘变化、持仓默认日线、手动切周与历史隔离', as
   await page.reload({waitUntil:'domcontentloaded'})
   await expect(app.locator('.wm-asof')).toContainText(monday,{timeout:60000})
   await expect(app.locator('.wm-asof')).toContainText(day)
+  await expect(app.locator('[data-a="wmView:week"]')).toHaveClass(/on/)
+  await click('wmView:mid')
   await expect(app.locator('[data-a="wmView:mid"]')).toHaveClass(/on/)
   await click('wmScope:all')
   await expect(app.locator('.wm-row[data-a="midStock:600000.SH"]')).toContainText('5.00%')
@@ -115,6 +117,7 @@ test('异动全表翻页看图，切股后保留排序，查找和星标互不�
     day:monday,stale:false,events,tracking:{day:monday,days:[day,monday],stale:false,rows},
   }}))
   await page.reload({waitUntil:'domcontentloaded'})
+  await click('wmView:mid')
   const results=app.locator('.wm-row[role=button]')
   const order=()=>results.evaluateAll(nodes=>nodes.map(n=>n.dataset.a))
   await expect(results).toHaveCount(10,{timeout:60000})
@@ -171,6 +174,7 @@ test('持续走强与原十只共表，切榜和跨日核对保留首次记录',
   await page.route('**/research.weekly-desk/after-close',route=>route.fulfill({json:tape}))
   await page.clock.setFixedTime(new Date(monday+'T18:00:00+08:00'))
   await page.reload()
+  await click('wmView:mid')
   const items=app.locator('.wm-row[role=button]')
   await expect(items).toHaveCount(10,{timeout:60000})
   const first=(await items.first().getAttribute('data-a')).split(':')[1]

@@ -1,8 +1,8 @@
 // Local reading priority only. No changes to the original lists, account or exports.
 const wmPref='weekly-desk.observation.v1'
 function wmMode(){
-  try{const x=localStorage.getItem(wmPref);if(['week','mid'].includes(x))return x}catch{}
-  return 'auto'
+  try{const x=localStorage.getItem(wmPref);if(['week','mid','auto'].includes(x))return x}catch{}
+  return 'week'
 }
 function wmFresh(ui,s){
   const t=ui.tape?.tracking
@@ -80,8 +80,8 @@ function wmRows(ui,s,board){
 function wmControls(ui,s){
   const {btn}=weeklyUI
   const mid=wmShowing(ui,s)
-  return `<div class="wm-views">${btn('wmView:week','周线精选','',!mid?'on':'')+btn('wmView:mid','周中异动','',mid?'on':'')}
-    <button class="wm-auto" data-a="wmView:auto" aria-pressed="${ui.obsPref==='auto'}" title="有更新的有效日收时自动显示周中异动，否则看周线推荐。手动选择会固定名单。">${ui.obsPref==='auto'?'自动切换':'恢复自动'}</button></div>`
+  return `<div class="wm-views">${btn('wmView:week','本周重点','',!mid?'on':'')+btn('wmView:mid','周中异动','',mid?'on':'')}
+    <button class="wm-auto" data-a="wmView:auto" aria-pressed="${ui.obsPref==='auto'}" title="有更新的有效日收时自动显示周中异动，否则看周线推荐。手动选择会固定名单。">${ui.obsPref==='auto'?'自动切换中':'自动切换'}</button></div>`
 }
 function wmExplain(){
   return `<h2>周中先看哪十只？</h2>
@@ -93,7 +93,7 @@ function wmExplain(){
 }
 function wmSection(ui,s,spark){
   const {btn}=weeklyUI
-  if(!wmFresh(ui,s))return '<section class="empty">尚无可核对的周中新日收。'+btn('wmView:week','看周线精选','next','link')+'</section>'
+  if(!wmFresh(ui,s))return '<section class="empty">尚无可核对的周中新日收。'+btn('wmView:week','看本周重点','next','link')+'</section>'
   if(!s.shortlist)return '<section data-short-home class="pad">'+wdShortPending(s)+'</section>'
   const board=wmBoard(ui,s)
   const link=(key,text)=>btn('wmScope:'+key,text,'',key===ui.midScope?'on':'')

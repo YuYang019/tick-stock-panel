@@ -7,7 +7,7 @@ from statistics import median
 from fastapi import HTTPException
 import polars as pl
 
-from . import daily_watch, extension
+from . import daily_watch, extension, line_scope
 
 
 def pairs(groups):
@@ -165,7 +165,42 @@ def _group(g, snapshot, changes, amount, previous):
     )
 
 
-def _public(snapshot, quotes, stamp, old):
+def _focus(bundle, dates, periods, same_day):
+    """Only price evidence crosses the API. User-specific seat selection stays local."""
+    first = bundle[0]
+    spread = [g.pop("_spread", []) for g in bundle]
+    if first["weak"] or not first["leaders"]:
+        return
+    if any(
+        g["kind"] == "概念" and (not same_day or line_scope.style(g["name"]))
+        for g in bundle
+    ):
+        return
+    checks = []
+    first["focus"] = {"checks": checks}
+    if len(dates) != len(periods):
+        return
+    for i, day in enumerate(dates):
+        if not spread[0][i]:
+            continue
+        eligible = {}
+        facts = periods[i][0]
+        # A joint direction needs its own breadth AND confirmation in the
+        # member's actual parent. A member can lead only one of the parents.
+        for j in range(1, len(bundle)) if len(bundle) > 1 else (0,):
+            if not spread[j][i]:
+                continue
+            for code in bundle[j]["leaders"]:
+                r = facts.get(code)
+                if r and r["high"] and (r["ratio"] or 0) > 1:
+                    eligible[code] = dict(
+                        price=r["price"], level=r["level"], ratio=r["ratio"], part=j
+                    )
+        if eligible:
+            checks.append(dict(day=day, codes=eligible))
+
+
+def _public(snapshot, quotes, stamp, old, dates=()):
     # Recreate transitions for the few trading days since the anchor rather
     # than generating a fresh alert on every visit. Use the identical pool
     # for the numerator and both turnover-share denominators.
@@ -189,6 +224,7 @@ def _public(snapshot, quotes, stamp, old):
         if not values:
             return _group(g, snapshot, {}, 0, prior)
         last = values[-1]
+        last["_spread"] = [v["stage"] == "扩散" for v in values]
         prev = values[-2]["stats"] if len(values) > 1 else None
         m = last["stats"]
         if last["stage"] == "扩散" and not any(
@@ -209,7 +245,13 @@ def _public(snapshot, quotes, stamp, old):
         return last
 
     rows = snapshot["rows"]
-    groups = [details(g) for g in snapshot["groups"]]
+    # Previously sealed records can contain style labels. Keep their original
+    # archive but do not let them claim a new intersection or a home seat.
+    groups = [
+        details(g)
+        for g in snapshot["groups"]
+        if g["kind"] != "概念" or not line_scope.style(g["name"])
+    ]
     matches = pairs(groups)
     used = set()
     bundles = []
@@ -231,6 +273,8 @@ def _public(snapshot, quotes, stamp, old):
         rank = ["扩散", "观察", "分化", "待补", "反弹", "仍弱"].index(g["stage"])
         return (rank, not g["leaders"], -g["stats"]["high"], -g["gain"], g["name"])
 
+    for bundle in bundles:
+        _focus(bundle, dates, periods, snapshot["concept_day"] == snapshot["day"])
     bundles.sort(key=order)
     facts = {}
     for k, r in rows.items():
@@ -294,7 +338,8 @@ def project(view, snapshot, history, live):
                 logging.getLogger(__name__).warning("盘后主线资料待补", exc_info=True)
                 quotes = []
                 error = True
-    result = _public(snapshot, quotes, stamp, old)
+    dates = [d.isoformat() for d, _ in sessions[1:]] if stamp else []
+    result = _public(snapshot, quotes, stamp, old, dates)
     result["error"] = error or bool(
         stamp and not any("change" in r for r in result["stocks"].values())
     )

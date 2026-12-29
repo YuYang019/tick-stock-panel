@@ -9,7 +9,7 @@ const cwChartKey=r=>r.custom?'personal':r.day
 function cwValidDayRecord(r){
   return r&&['read','muted','opened'].every(n=>Array.isArray(r[n])&&r[n].every(x=>typeof x==='string'))&&
     Array.isArray(r.shots)&&r.shots.every(s=>s&&cwCodes(s.codes)&&cwCodes(s.picks)&&s.ranks&&s.levels&&s.causes&&
-      s.codes.every(k=>Number.isSafeInteger(s.ranks[k])&&s.ranks[k]>0)&&Number.isSafeInteger(s.at)&&Math.abs(s.at)<8e15)&&
+      s.codes.every(k=>Number.isSafeInteger(s.ranks[k])&&s.ranks[k]>0||s.ranks[k]===null&&s.reasons?.[k]==='主线代表')&&Number.isSafeInteger(s.at)&&Math.abs(s.at)<8e15)&&
     r.long&&typeof r.long==='object'&&Object.keys(r.long).every(swingCode)
 }
 function cwStore(win){
@@ -103,15 +103,20 @@ function cwCapture(ui,s,codes,reviewOnly=false){
   if(!ui.cw||!ui.canFollow||ui.original||!board||!cwCodes(codes)||!cwCodes(board.selected))return
   const picks=board.selected,causes={},levels={},ranks={},limits={}
   const policy=wdMarketPolicy(s.market.state,ui.rules)
+  const plan=typeof wfPlan==='function'&&!ui.pcMode?wfPlan(ui,s):null
+  const reasons={}
   for(const k of new Set([...picks,...codes])){
-    const stock=s.stocks[k],row=board.rows.get(k)
+    const personal=plan?.rows.find(r=>r.symbol===k)
+    const stock=s.stocks[k],row=personal||board.rows.get(k)
     if(!stock||!row)return
+    if(personal&&codes.includes(k))reasons[k]=personal.focus.role
     ranks[k]=row.rank
     if(codes.includes(k)){
       const stamp=cwStamp(s,k)
       if(stamp)levels[k]=stamp
     }else{
       causes[k]=ui.heldKeys?.includes(k)?'持仓让位':wdOmit(ui.preferences,k,stock)?'偏好过滤':
+        plan?.swap?.out===k?'周中确认让位':plan&&!personal?'本周重点让位':
         ui.fresh&&board.rotation_ready&&!board.rotation.selected.includes(k)?'少看重复':ui.rdCap&&rdLimit(ui,stock)!==false?'涨幅筛选':reviewOnly?'只看待复核':'未在本次名单'
     }
     const why=[]
@@ -121,6 +126,7 @@ function cwCapture(ui,s,codes,reviewOnly=false){
     if(why.length)limits[k]=why.join(' · ')
   }
   const entry={codes,picks,causes,ranks,levels,limits,revision:board.revision,
+    ...(plan?{reasons,switched:plan.swap?{day:plan.swap.day,in:plan.swap.in,out:plan.swap.out}:null}:{}),
     source:s.insights?.source_id||'',order:typeof rdOrder==='function'?rdOrder(ui):'',capped:!!ui.rdCap,reviewOnly}
   ui.cw.change(s.day,r=>{
     const prev=r.shots.at(-1)

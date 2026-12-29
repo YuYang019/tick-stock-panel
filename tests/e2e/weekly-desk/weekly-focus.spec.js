@@ -1,0 +1,62 @@
+const { test, expect } = require('./desk')
+const { nativeChart, fit } = require('./visual')
+
+test('本周重点按周收固定两席，周中只换末席，回到原榜和跨日重载仍可核对', async ({desk,page})=>{
+  const {app,day,click,capture}=desk
+  const date=n=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10)
+  const codes=()=>app.locator('[data-source=priority]').evaluateAll(rows=>rows.map(x=>x.dataset.fcStock))
+  const base='/api/extensions/research.weekly-desk/'
+  const data=await (await page.request.get(base+'mainline-tracking?as_of='+day)).json()
+  const board=await (await page.request.get(base+'priority?view=all&size=10000&as_of='+day)).json()
+  const original=board.selected
+  const spare=board.items.filter(r=>r.rank>15&&!original.includes(r.symbol)&&Number(r.symbol.slice(0,6))%5!==4)
+  expect(spare.length).toBeGreaterThanOrEqual(7)
+  const [a,b,c,d,e,f,h]=spare.slice(0,7).map(r=>r.symbol)
+  const make=(name,leaders)=>({name,leaders,kind:'三级行业',weak:false,gain:.1,keys:leaders,trail:[[day,2,3]],
+    stats:{week:2,total:3,valid:3,up:2,volumes:3,active:2,high:1,comparable:3},focus:{checks:[]},stage:'观察'})
+  const first=make('合成方向一',[a,b,c,e,h]),second=make('合成方向二',[d,f])
+  const stocks=Object.fromEntries([a,b,c,d,e,f,h].map(k=>[k,{level:10,price:11,streak:4}]))
+  data.lines.pulse={day,stocks,bundles:[[first],[second]],archive:[],sessions:20}
+  board.history_complete=true
+  await page.route('**/research.weekly-desk/mainline-tracking?*',r=>r.fulfill({json:data}))
+  await page.route('**/research.weekly-desk/priority?view=all*',r=>r.fulfill({json:board}))
+  const reload=async()=>{
+    await page.reload({waitUntil:'domcontentloaded'})
+    await expect(app.locator('[data-wf-summary]')).toBeVisible({timeout:60000})
+    await expect(app.locator('[data-source=priority]')).toHaveCount(10)
+  }
+  await reload()
+  const friday=await codes()
+  expect(friday.slice(0,2)).toEqual([a,d])
+  await expect(app.locator('[data-wf-role="主线代表"]')).toHaveCount(2)
+  const hit=k=>({[k]:{price:11,level:10,ratio:1.3,part:0}})
+  data.lines.pulse.follow=date(3)
+  first.focus.checks.push({day:date(3),codes:hit(h)})
+  await page.clock.setFixedTime(new Date(date(3)+'T18:00:00+08:00'))
+  await reload()
+  const current=[...friday.slice(0,9),h]
+  expect(await codes()).toEqual(current)
+  await expect(app.locator('[data-wf-role="周中确认"]')).toHaveCount(1)
+  data.lines.pulse.follow=date(4)
+  first.focus.checks.push({day:date(4),codes:hit(e)})
+  data.lines.pulse.bundles.reverse()
+  await page.clock.setFixedTime(new Date(date(4)+'T18:00:00+08:00'))
+  await reload()
+  expect(await codes()).toEqual(current)
+  await click('wfInfo')
+  await expect(app.locator('.wf-info')).toContainText(date(3))
+  await expect(app.locator('.wf-pick')).toHaveCount(10)
+  await click('close')
+  await click('fcOptions')
+  await click('original')
+  expect(await codes()).toEqual(original)
+  await click('original')
+  expect(await codes()).toEqual(current)
+  await click('fcOptions')
+  await nativeChart(page)
+  await page.setViewportSize({width:390,height:844})
+  await fit(app)
+  await click('wfInfo')
+  await capture('weekly-focus-reason',app.locator('.sheet'))
+  await click('close')
+})

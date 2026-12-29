@@ -43,7 +43,7 @@ function mountDesk(el,ctx){
   let insights,tape,evidenceToken=0
   let asOf=latest(),snapshot,board,report,observations,data,weekError,disposed=false
   let generation=0,reportToken=0,planToken=0,returnY=0,timer
-  let lineData={}
+  let lineData={},lineRefresh=0
   let releasePage,releaseCharts,releaseSheet,restoreFocus,focusDesk
   const target=doc.createElement('div')
   target.slot='native-chart'
@@ -58,7 +58,7 @@ function mountDesk(el,ctx){
         (doc.activeElement===doc.body||target.contains(doc.activeElement)))main.focus({preventScroll:true})
     })
   },true)
-  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}${typeof lcStyle==='string'?lcStyle:''}${typeof pdStyle==='string'?pdStyle:''}</style><div class="wd5">
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}${typeof lcStyle==='string'?lcStyle:''}${typeof pdStyle==='string'?pdStyle:''}${typeof wfStyle==='string'?wfStyle:''}</style><div class="wd5">
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
@@ -842,6 +842,18 @@ function mountDesk(el,ctx){
     const [a,v]=action.split(':')
     let y=0
     const sectorY=$('.wp-sectors')?.scrollTop
+    if(a==='wfInfo'&&data?.shortlist){
+      const plan=wfPlan(ui,data)
+      if(!plan)return toast('当前使用原名单')
+      const sheet=drawer('本周重点 · 入选与让位',wfExplain(ui,data,plan))
+      sheet.closest('.sheet').classList.add('recap-wide')
+      return
+    }
+    if(a==='wfLine'&&data?.lines?.pulse){
+      if(ui.pdDay!==data.day)pdResetState(ui,data.day)
+      Object.assign(ui,{pdIndex:Number(v),pdPart:Number(action.split(':')[2]),pdAll:false,pdSearch:'',pdMore:false})
+      return ltShowBoard(drawer,data,ui)
+    }
     if(data&&viewer&&a.startsWith('pd')&&typeof pdAction==='function')return pdAction(action,{ui,s:data,drawer,close,openStock,root,toast,go})
     if(data&&viewer&&a.startsWith('line')&&typeof ltAction==='function'){
       return ltAction(action,{ui,s:data,go,drawer,close,load,render,box,body,toast,
@@ -1196,6 +1208,7 @@ function mountDesk(el,ctx){
         if(b){b.disabled=false;b.textContent='核对日收'}
         if(!value?.tracking?.day)return toast('未取得新日线，已保留原行情')
         tape=ui.tape=value
+        readLines(ticket,true)
         if(!ui.stock&&!ui.replay&&ui.view===0&&!$('#drawer').firstChild)render(box.scrollTop)
         toast(value.tracking.stale?'本地日线截至 '+value.tracking.day+'，请在数据页补齐行情':'日线已核对至 '+value.tracking.day)
       })
@@ -1206,7 +1219,7 @@ function mountDesk(el,ctx){
       const ticket=generation,node=drawer('盘后预警','正在检查收盘数据…')
       readTape(true).then(value=>{
         if(ticket!==generation||disposed)return
-        if(value){tape=value;ui.tape=value}
+        if(value){tape=value;ui.tape=value;readLines(ticket,true)}
         if(node.isConnected)node.innerHTML=value?wdTape(ui,data):'本次核对失败，保留上次成功数据。'
         if(!ui.stock&&ui.view===0)render(box.scrollTop)
       })
@@ -1541,18 +1554,25 @@ function mountDesk(el,ctx){
     if(waves)data.waves=waves
     render()
   }
-  function readLines(token){
-    if(typeof ltLoad!=='function'||!viewer||!data.priority)return
-    const sink=lineData,source=data.source_id,day=data.day
-    for(const field of ['cycle','lines']){
+  function readLines(token,refresh=false){
+    if(typeof ltLoad!=='function'||!viewer||!data?.priority)return
+    const sink=lineData,source=data.source_id,day=data.day,requestId=++lineRefresh
+    for(const field of refresh?['lines']:['cycle','lines']){
+      const superseded=()=>field==='lines'&&requestId!==lineRefresh
       const busy=field+'Loading',error=field+'Error'
       sink[busy]=data[busy]=true
       ltLoad(ctx,asOf,source,field,field==='lines'&&!!currentWeek()).then(value=>{
+        if(superseded())return
         if(value.day!==day)throw Error('周收已变化')
+        if(refresh&&sink.lines?.pulse?.follow&&(!value.pulse?.follow||value.pulse.follow<sink.lines.pulse.follow))
+          throw Error('盘后行情待补')
+        sink[error]=''
         sink[field]=value
       }).catch(()=>{
+        if(superseded())return
         sink[error]=(field==='cycle'?'大周期':'产业主线')+'资料未取得，请重新扫描'
       }).finally(()=>{
+        if(superseded())return
         sink[busy]=false
         if(disposed||token!==generation||sink!==lineData||data?.source_id!==source||data.day!==day)return
         Object.assign(data,sink)
@@ -1564,7 +1584,15 @@ function mountDesk(el,ctx){
           if(ui.lineView){
             ltRestore(ui,data)
             if(body.querySelector('[data-line-wait]'))render(box.scrollTop)
-          }else fcSyncHome(body,ui,data)
+          }else{
+            const home=body.querySelector('[data-wf-wait]')||
+              (refresh&&!ui.pcMode&&!wmShowing(ui,data)&&body.querySelector('[data-short-home]:not(.wm-board)'))
+            if(home&&data.shortlist){
+              home.outerHTML=wdHomeTable(ui,data)
+              miniCharts()
+            }
+            fcSyncHome(body,ui,data)
+          }
         }
       })
     }
