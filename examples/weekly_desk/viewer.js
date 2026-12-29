@@ -44,6 +44,7 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
     '<div data-vw-anchors>'+vwAnchors(view)+'</div><div data-vw-signals>'+vwFacts(view)+'</div>'+
     '<div data-vw-record>'+vwRecord(vwCarry(ui,s,k))+'</div>'+
     vwHolding(ui,s,view)+(ui.lineView&&s.lines?ltStrip(ui,s,k):'')+'<div data-rank-for="'+k+'">'+wdRankStory(s,k)+'</div>'+
+    (ui.replay||typeof lcStock!=='function'?'':'<div data-lc-stock="'+k+'">'+lcStock(s,k)+'</div>')+
     '<button class="vw-recent" data-a="vwHistory"><b>近期变化</b><span data-vw-recent>正在核对…</span>'+weeklyUI.ic('next',14)+'</button>'+
     '<div class="jr-facts" data-vw-repair></div><div data-dx-note></div></div>'
   const basics=kv('周量比',num(r.vol)+' 倍')+kv('距十周线',ret(ratio(r.close,r.m10)))+

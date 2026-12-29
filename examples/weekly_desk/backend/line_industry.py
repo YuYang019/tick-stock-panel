@@ -3,7 +3,7 @@
 import numpy as np
 import polars as pl
 
-from . import market, market_cycle
+from . import line_cycle, market, market_cycle
 
 # Four consecutive 26-week observations need 29 changes, hence 30 closes.
 PRIOR = 29
@@ -92,8 +92,8 @@ def _number(value):
     return float(value) if np.isfinite(value) else None
 
 
-def project(pools, close, index):
-    """Yield a new dictionary per signal. The series starts 29 weeks before output."""
+def project(pools, close, index, start=PRIOR):
+    """Yield a new dictionary per signal. Extra warmup only supplies the cycle history."""
     offset = len(close) - len(pools)
     labels = [p["l2_name"].to_list() for p in pools]
     names = sorted({s for group in labels for s in group if s})
@@ -109,7 +109,7 @@ def project(pools, close, index):
         )
     g13, r13, top13, known13 = _ranks(returns, index[offset:], 13)
     g26, r26, top26, known26 = _ranks(returns, index[offset:], 26)
-    for i in range(PRIOR, len(pools)):
+    for i in range(start, len(pools)):
         p = pools[i]
         breadth = _width(
             tags[i],
@@ -133,6 +133,9 @@ def project(pools, close, index):
                 breadth=_number(breadth[j]),
                 early=bool(early[j]),
                 lasting=bool(active[j]),
+                _cycle=line_cycle.industry(
+                    returns, index[offset:], g13, top26, known26, i, j
+                ),
                 candidates=[],
                 early_known=bool(known13[i, j] and np.isfinite(r26[i, j])),
                 lasting_known=bool(known26[i - 3 : i + 1, j].all()),

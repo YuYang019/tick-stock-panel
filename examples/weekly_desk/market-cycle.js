@@ -9,6 +9,8 @@ function wdCycleSummary(cycle) {
     const trend = cycle.up === 3 ? '三指上行' : '多数上行'
     return {title:trend+(broad?'，参与面广':''),text:broad?'多数指数上行，参与面较广。':'指数上行，板内参与面待核对。',thin:false}
   }
+  if (cycle.narrow === true && cycle.state === 'mixed')
+    return {title:'走势分化，跟涨股少',text:'指数分化，多数板块站上 40 周线的股票不足一半。',thin:true}
   if (cycle.state === 'down') return {title:'多数下行',text:'大盘偏弱，留意个股风险。',thin:false}
   if (cycle.state === 'mixed') return {title:'走势分化',text:'指数方向不一致，留意强势行业的变化。',thin:false}
   return unavailable

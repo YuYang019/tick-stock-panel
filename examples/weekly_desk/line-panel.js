@@ -5,11 +5,12 @@ function ltBoardTitle(s){
   const g=ltBest(s)
   if(!g)return s.linesLoading?'正在核对行业…':s.linesError?'行业资料待补':
     s.lines?.industries.some(v=>v.early_known||v.lasting_known)?'本周无新增方向':'行业资料不足'
-  return g.name+(g.early?'提速':'持续领先')
+  const v=s.lines?.cycles?.[g.name]
+  return g.name+(v?.weak?'近期走弱':g.early?'提速':'半年领先')
 }
 function ltBoardHint(s){
   const v=s.lines?.industries||[],early=v.filter(r=>r.early)
-  return early.length?'提前观察 '+early.length+' 个行业':v.some(r=>r.lasting)?'持续领先 '+v.filter(r=>r.lasting).length+' 个行业':'查看行业与细分周榜'
+  return early.length?'提前观察 '+early.length+' 个行业':v.some(r=>r.lasting)?'半年领先 '+v.filter(r=>r.lasting).length+' 个行业':'查看行业与细分周榜'
 }
 function ltHomeNav(ui,s){
   const {btn}=weeklyUI
@@ -46,10 +47,12 @@ function ltStrip(ui,s,k){
   }
   const lead=trace.find(v=>v.fact?.leader||!v.known&&v.initial?.leader)
   const status=ltState(ui,s,k)
+  const review=typeof lcReview==='function'?lcReview(ui,s,k):null
   const msg=status.kind==='risk'||status.kind==='missing'?status.text:
     lead&&s.lines.facts[k]?.leader?(lead.day===ui.lineDay?'纳入时已领先':lead.day.slice(5)+' 进入领先'):status.text
   return `<div class="row wrap lt-strip">
     <span>${weeklyUI.ic('history')} <b>${ui.lineDay.slice(5)} 纳入</b> ${weeklyUI.ic('next',13)} ${esc(msg)}</span>
+    ${review?'<small class="lc-review" data-lc-review>'+esc(lcReviewText(review))+'</small>':''}
     ${weeklyUI.btn('lineTrail:'+k,'查看轨迹','history','link')}</div>`
 }
 function ltDetails(ui,s,k){
@@ -89,7 +92,8 @@ function ltTable(ui,s){
   if(!s.lines)return `<section data-line-wait class="pad sm" role="status">${s.linesLoading?'正在核对本周主线…':esc(s.linesError||'主线资料待补')} ${btn('lineLeave','返回原名单','back','link')}</section>`
   const v=ltList(ui,s),g=v.group,origin=v.anchor
   const temp=ltOrigins(s,ui.lineGroup)
-  const summary=g?.lasting?'近半年持续领先':g?.early?'近一季涨幅前十，半年榜仍在十名外':
+  const cycle=g&&s.lines.cycles?.[g.name]
+  const summary=cycle?lcJudgment(g,cycle,s.cycle?.thin):g?.lasting?'近半年持续领先':g?.early?'近一季涨幅前十，半年榜仍在十名外':
     !g?.early_known&&!g?.lasting_known?'资料不全，保留原批次':'已离开当周提示，保留跟踪'
   const opts=temp.slice().reverse().map(o=>`<option value="${o.day}" ${o.day===ui.lineDay?'selected':''}>${o.day} · ${o.group.candidates.length} 只</option>`).join('')
   const order=[['','原顺序'],['move','变化优先'],['strength','领先优先'],['week','周涨幅'],['score','综合分']]
@@ -100,8 +104,8 @@ function ltTable(ui,s){
   const empty=unknown?'当周排序资料不足。':ui.lineCap?'没有符合筛选的股票。':ui.lineGroup?'这个行业本周没有突破候选。':'本周没有可跟踪的主线候选。'
   return `<section data-line-panel>
     <div class="row wrap lt-banner"><div class="flex wrap">${btn('lineArchiveList',esc(ui.lineGroup||'选择方向'),'grid','link')}
-    <span>${ui.lineGroup?summary:'按行业查看跟踪记录'}</span></div>
-    <div class="flex wrap">${origin?`<select class="select" aria-label="跟踪起始周" data-line-day>${opts}</select>`:''}${btn('lineBasis','行业依据','help','link')}</div></div>
+    <span data-lc-summary class="${cycle?.caution?'amber':''}">${ui.lineGroup?summary:'按行业查看跟踪记录'}</span></div>
+    <div class="flex wrap">${origin?`<select class="select" aria-label="跟踪起始周" data-line-day>${opts}</select>`:''}${cycle?btn('lineCycle','周期依据','cycle','link'):''}${btn('lineBasis','行业依据','help','link')}</div></div>
     ${ui.lineNotice?'<div class="pad sm amber">'+esc(ui.lineNotice)+'</div>':''}
     ${unknown?'<div class="pad sm amber">本周排序资料不足，未确认新的突破名单。</div>':''}
     <div class="fc-split" data-fc-split data-line-list>
@@ -126,10 +130,10 @@ function ltAddEvents(ui,s,items,held,add){
   for(const [k,e]of ltEvents(s)){
     if(held.has(k)||e.kind==='new')continue
     const existing=items.find(a=>a.k===k)
-    const text=ltWords[e.kind]
+    const text=ltWords[e.kind]+(e.review&&Object.hasOwn(ltWords,e.review.kind)?' · '+ltWords[e.review.kind]:'')
     if(existing){
       if(!existing.reason.includes(text))existing.reason+=' · '+text
-      existing.id+='|line:'+e.origin+':'+e.kind
+      existing.id+='|line:'+e.origin+':'+e.kind+(e.review?'|'+e.review.origin+':'+e.review.kind:'')
       existing.read=ui.fcRead?.has(existing.id)
       continue
     }
@@ -178,5 +182,5 @@ function ltChanges(s){
   return `<p class="sm">按行业首次纳入的跟踪记录定位，跌破十周线和资料不足优先。新加入的候选在产业主线查看。</p>
     ${entries.map(([k,e])=>`<button class="lt-group row" data-a="lineEvent:${k}"><span>
       <b>${esc(s.stocks[k].name||k)}</b>　${esc(e.industry)}</span>
-      <small>${ltWords[e.kind]}</small>${weeklyUI.ic('next',14)}</button>`).join('')||'<p class="empty">本周暂无可核实变化</p>'}`
+      <small>${ltWords[e.kind]}${e.review&&Object.hasOwn(ltWords,e.review.kind)?' · '+ltWords[e.review.kind]:''}</small>${weeklyUI.ic('next',14)}</button>`).join('')||'<p class="empty">本周暂无可核实变化</p>'}`
 }

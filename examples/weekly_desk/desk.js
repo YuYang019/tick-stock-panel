@@ -58,7 +58,7 @@ function mountDesk(el,ctx){
         (doc.activeElement===doc.body||target.contains(doc.activeElement)))main.focus({preventScroll:true})
     })
   },true)
-  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}</style><div class="wd5">
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}${typeof lcStyle==='string'?lcStyle:''}</style><div class="wd5">
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
@@ -1552,7 +1552,9 @@ function mountDesk(el,ctx){
         sink[busy]=false
         if(disposed||token!==generation||sink!==lineData||data?.source_id!==source||data.day!==day)return
         Object.assign(data,sink)
-        if(ui.replay||ui.stock)return
+        if(ui.replay)return
+        if(typeof lcUpdate==='function')lcUpdate(root,data,ui)
+        if(ui.stock)return
         ltPartial(root,ui,data,field)
         if(field==='lines'&&ui.view===0){
           if(ui.lineView){

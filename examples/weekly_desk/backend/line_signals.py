@@ -9,9 +9,9 @@ from fastapi import HTTPException
 import numpy as np
 import polars as pl
 
-from . import extension, history, line_industry, market, scores, swing
+from . import extension, history, line_cycle, line_industry, market, scores, swing
 
-VERSION = "line-prices-1"
+VERSION = "line-prices-2"
 # 36 closes for the existing trend signal, 40 for participation when available.
 WINDOW = 40
 MINIMUM = 36
@@ -232,12 +232,20 @@ def _facts(pool, arrays, power, industries):
 def frames(view, count=13):
     """Oldest first. Return ratios and qfq conditions; close is the dated raw close."""
     weeks, first, values, stamps = _inputs(view, count)
-    offset = first - line_industry.PRIOR
-    axis, pools = _pools(view, weeks, offset, values)
+    # Up to 38 prior returns for the 13 historical half-year ranks.
+    # An incomplete optional extension cannot take down the original 29-week board.
+    offset = max(0, first - 38)
+    try:
+        axis, pools = _pools(view, weeks, offset, values)
+    except (HTTPException, OSError, pl.exceptions.PolarsError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code != 422:
+            raise
+        offset = first - line_industry.PRIOR
+        axis, pools = _pools(view, weeks, offset, values)
     arrays = list(extension.price_arrays(weeks, axis))
     close = arrays[0]
     benchmark = line_industry.benchmark(view.root, weeks)
-    sectors = line_industry.project(pools, close, benchmark)
+    sectors = line_industry.project(pools, close, benchmark, start=first - offset)
     periods = extension.name_periods(view.root)
     strong = np.zeros_like(close, dtype=bool)
     result = []
@@ -251,6 +259,19 @@ def frames(view, count=13):
         day = weeks[t][-1][0]
         pool = extension.dated_labels(pool, periods, day.strftime("%Y%m%d"))
         industries = next(sectors)
+        anchor = t - line_cycle.ANCHOR
+        anchor_day = weeks[anchor][-1][0]
+        anchors = extension.dated_labels(
+            pools[anchor - offset], periods, anchor_day.strftime("%Y%m%d")
+        )
+        cycles = line_cycle.calculate(
+            industries,
+            close[: t + 1],
+            benchmark[: t + 1],
+            pool,
+            anchors,
+            anchor_day.isoformat(),
+        )
         facts, ready = _facts(
             pool,
             [a[t - MINIMUM + 1 : t + 1] for a in arrays],
@@ -264,6 +285,10 @@ def frames(view, count=13):
                 industries=list(industries.values()),
                 facts=facts,
                 queue_ready=ready,
+                cycles=cycles,
+                benchmark=line_cycle.chart(benchmark[: t + 1]),
+                cleared=sorted(line_cycle.cleared(pool, close[: t + 1])),
+                previous_days=[w[-1][0].isoformat() for w in weeks[max(0, t - 4) : t]],
             )
         )
     if revisions(view, count) != stamps:

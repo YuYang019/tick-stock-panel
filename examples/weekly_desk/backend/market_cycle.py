@@ -161,7 +161,16 @@ def _result(day, prices, boards):
         if all(x["width"] is not None for x in indices):
             wide = sum(x["width"] > 0.5 for x in indices)
             thin = up >= 2 and wide < 2
+    comparable = [
+        r for r in indices if r["state"] != "missing" and r["width"] is not None
+    ]
+    narrow = (
+        2 * sum(r["width"] < 0.5 for r in comparable) > len(comparable)
+        if len(comparable) >= 2
+        else None
+    )
     return dict(
+        narrow=narrow,
         version=VERSION,
         day=day,
         state=state,

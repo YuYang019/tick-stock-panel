@@ -6,7 +6,7 @@ function ltTimeline(ui,s,k,all=false){
   const items=trail.map((r,i)=>{
     const prev=trail[i-1],f=r.fact
     const status=ltStage(f,prev?.known&&prev.ready?prev.fact:null,!i,r.ready)
-    const change=!i||i===trail.length-1||['leader','lost','recover'].includes(status.kind)||
+    const change=!!r.review||!i||i===trail.length-1||['leader','lost','recover'].includes(status.kind)||
       (status.kind==='risk'&&prev?.fact?.above10!==false)||
       (status.kind==='missing'&&prev?.fact?.above10!=null)
     const reason=!f||f.above10==null?'本周缺少可比资料，保留原记录。':f.above10===false?'周收低于十周线，先核对原有风险条件。':
@@ -15,6 +15,7 @@ function ltTimeline(ui,s,k,all=false){
     return {change,html:`<div class="lt-step"><div class="row">
       <time>${r.day}</time>${i===trail.length-1?tag('本周','blue'):btn('lineJump:'+r.day+':'+k,'回看当周','','link')}</div>
       <b>${!i?'纳入跟踪':status.text}</b>
+      ${r.review?'<p class="sm blue">'+esc(lcReviewText(r.review))+' · '+(r.review.rebuilt?'按历史资料复核':'周收留存')+'</p>':''}
       ${original?'<p class="sm amber">'+esc(original)+'</p>':''}<p class="sm">${esc(reason)}</p></div>`}
   })
   const hidden=items.some(x=>!x.change)
@@ -33,6 +34,7 @@ function ltWhy(ui,s,k){
   const {btn,pct}=weeklyUI
   const over=f.over===true?'超出':f.over===false?'未超出':'待核对'
   return `<div class="hint">${esc(ltReason(ui,s,k))}</div>
+    ${typeof lcReview==='function'?lcReviewInfo(ui,s,k):''}
     <h3 class="gap">观察来源</h3>
     <p class="sm mt">${esc(sector?.name||f.industry||'行业待补')} · ${sector?.early?'提前观察':sector?.lasting?'持续领先':'当周行业'}。${s.lines.queue_ready===false?'当周排序资料不足，突破顺位待核对。':f.rank?'本周不设涨幅及大盘条件的趋势序位为第 '+f.rank+'。':'本周未进突破名单。'}</p>
     <h3 class="gap">价格领先</h3><p class="mt">${esc(ltKindText(f))}。</p>
@@ -68,6 +70,15 @@ function ltAction(action,opts){
     close();render(box.scrollTop);return
   }
   if(!s.lines)return toast(s.linesLoading?'正在核对本周主线':'资料未齐，请重新扫描')
+  if(id==='lineCycle'){
+    const name=arg?s.stocks?.[arg]?.l2_name:ui.lineGroup
+    const group=s.lines.industries.find(g=>g.name===name)
+    if(!group)return toast('这个行业的当周资料待补')
+    const origin=!arg&&!ui.lineNow?s.lines.history.find(r=>r.day===ui.lineDay):null
+    const node=drawer(name+' · 周期依据',lcEvidence(s,group,origin))
+    node.closest('.sheet').classList.add('wp-wide','lc-wide')
+    return
+  }
   if(id==='lineWhy'||id==='lineTrail'||id==='lineMore'||id==='lineLess'){
     if(!swingCode(arg))return
     const label=s.stocks[arg]?.name||arg
@@ -107,7 +118,8 @@ function ltAction(action,opts){
   }else if(id==='lineEvent'){
     const e=s.lines.events[arg]
     if(!e||!swingCode(arg))return
-    open(e.industry,e.origin,arg)
+    const target=e.review||e
+    open(target.industry,target.origin,arg)
   }else if(id==='lineDate'){
     if(!ltOrigins(s,ui.lineGroup).some(o=>o.day===arg))return
     open(ui.lineGroup,arg,ui.fcSymbol)

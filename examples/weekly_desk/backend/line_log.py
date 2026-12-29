@@ -7,7 +7,13 @@ from threading import Lock
 
 from fastapi import HTTPException
 
-from . import extension, lifecycle, line_signals, priority_snapshot as journal
+from . import (
+    extension,
+    lifecycle,
+    line_review,
+    line_signals,
+    priority_snapshot as journal,
+)
 
 VERSION = "line-log-1"
 WINDOW = 13
@@ -75,6 +81,10 @@ def _saved(path, stamp):
             ):
                 return None
             seen.add(k)
+    # Pre-cycle records have neither optional field. Reject malformed extensions
+    # without ever rewriting the original on disk.
+    if not line_review.valid(saved):
+        return None
     return saved if seen == saved["facts"].keys() else None
 
 
@@ -101,6 +111,7 @@ def _origin(frame):
         day=frame["day"],
         input_id=frame["revision"],
         groups=groups,
+        cycles=line_review.evidence(frame, groups),
         facts={k: frame["facts"][k] for k in sorted(symbols)},
     )
 
@@ -126,8 +137,16 @@ def capture(view, now=None):
         or not any(g["early_known"] or g["lasting_known"] for g in frame["industries"])
     ):
         return False
+    prior = {}
+    for day in frame.get("previous_days", ()):
+        older = path.with_name(day + ".json")
+        if older.is_file():
+            value = _saved(older, extension._stamp([older])[0])
+            if value:
+                prior[day] = value
     record = dict(
         **_origin(frame),
+        checks=line_review.check(frame, prior),
         version=VERSION,
         revision=view.day,
         source_id=view.source,
@@ -219,6 +238,8 @@ def _project(frames, entries):
                 day=day,
                 source=source,
                 groups=groups,
+                cycles=origin.get("cycles", rebuilt.get(day, {}).get("cycles", {})),
+                cycle_rebuilt=day not in entries or "cycles" not in origin,
                 facts=facts,
                 origin_facts=initial,
                 recent=frame is not None,
@@ -237,8 +258,11 @@ def _project(frames, entries):
             continue
         if kind:
             events[k] = dict(kind=kind, origin=day, industry=name)
+    line_review.project(frames, history, entries, events)
     return dict(
         day=latest["day"],
+        cycles=latest.get("cycles", {}),
+        benchmark=latest.get("benchmark"),
         version=VERSION,
         industries=latest["industries"],
         queue_ready=latest["queue_ready"],

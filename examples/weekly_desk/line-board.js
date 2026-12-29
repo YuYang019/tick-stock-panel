@@ -13,7 +13,7 @@ function lbIndustries(s){
       if(fact?.industry!==group.name)return []
       return [{code,name:swingString(fact.name)||code,leader:fact.leader,over:fact.over}]
     })
-    return [{group,index,candidates,incomplete:!available||symbols.length!==candidates.length}]
+    return [{group,index,candidates,s,incomplete:!available||symbols.length!==candidates.length}]
   })
 }
 
@@ -43,9 +43,10 @@ function lbDetail(item,mode){
   const {ic,pct,tag,btn}=weeklyUI
   const {group:g,index,candidates,incomplete}=item
   const early=g.early===true,lasting=g.lasting===true
-  const phase=early&&lasting?'提前观察 · 持续领先':lasting?'持续领先':early?'提前观察':'仅作观察'
+  const v=typeof lcFor==='function'?lcFor(item.s,g.name):null
+  const phase=v?lcPhase(g,v):early&&lasting?'提前观察 · 持续领先':lasting?'持续领先':early?'提前观察':'仅作观察'
   const rank=value=>swingRank(value)?'第 '+value+' 名':'资料不足'
-  const reason=!lbKnown(g,mode)?'行业或同期指数资料不足，缺失条件暂不判断。':
+  const reason=v?lcJudgment(g,v,item.s.cycle?.thin):!lbKnown(g,mode)?'行业或同期指数资料不足，缺失条件暂不判断。':
     lasting&&(!early||mode==='lasting')?'近半年持续领先，复核前排股票是否仍强。':
     early?'近一季领涨，半年榜还在十名外。':'当周未达到提前观察或持续领先条件。'
   const gauge=Number.isFinite(g.breadth)&&g.breadth>=0&&g.breadth<=1?pct(g.breadth,1,false):'资料不足'
@@ -54,12 +55,13 @@ function lbDetail(item,mode){
   const summary=candidates.some(x=>typeof x.leader!=='boolean')?'部分领先条件待补':lead+' 只价格领先'
   const eligible=early||lasting
   return `<div class="row wrap"><h2>${esc(g.name)}</h2>${tag(phase,eligible?'blue':'')}</div>
-    <p class="mt6">${reason}</p>
+    <p class="mt6 ${v?.caution?'amber':''}">${reason}</p>
     <div class="ml-numbers lb-metrics">
       <div><small>近 13 周排名</small><b>${rank(g.rank13)}</b></div>
       <div><small>近 26 周排名</small><b>${rank(g.rank26)}</b></div>
       <div><small>行业站上 40 周线</small><b>${gauge}</b></div>
     </div>
+    ${v?'<details class="lc-inline"><summary>周期依据 · 查看大盘、行业和前期强股</summary>'+lcEvidence(item.s,g)+'</details>':''}
     ${incomplete?'<p class="amber mt" role="status">候选资料待补，仅展示当周可核对的股票。</p>':''}
     ${candidates.length?`<div class="row wrap gap"><h3>突破候选 ${candidates.length} 只</h3>
       <small>${eligible?'自动跟踪 · 无需逐只添加':'仅作观察'}</small></div>
@@ -91,7 +93,7 @@ function lbResults(rows,ui){
   return note+`<div class="lb-grid mt">
     <div class="lb-options" role="group" aria-label="选择二级行业">
       ${list.map(({group:g,candidates,index,incomplete})=>`<button type="button" data-lb-row="${index}" aria-pressed="${selected.index===index}">
-        <span><b>${esc(g.name)}</b><small>${candidates.length?candidates.length+' 只突破候选':incomplete?'候选资料待补':'暂无突破候选'}</small></span>${weeklyUI.ic('next',15)}
+        <span><b>${esc(g.name)}</b><small>${selected.s?.lines?.cycles?.[g.name]?.weak?'近一季走弱 · ':''}${candidates.length?candidates.length+' 只突破候选':incomplete?'候选资料待补':'暂无突破候选'}</small></span>${weeklyUI.ic('next',15)}
       </button>`).join('')}
     </div>
     <section class="panel lb-detail" data-lb-detail tabindex="-1">${lbDetail(selected,mode)}</section>
@@ -104,7 +106,7 @@ function wdLineBoard(s,ui){
     const count=rows.some(r=>lbKnown(r.group,key))?rows.filter(r=>r.group[key]===true).length:'待补'
     return `<button type="button" data-lb-mode="${key}" aria-pressed="${mode===key}">${label} ${count}</button>`
   }
-  const tabs=rows.length?tab('early','提前观察')+tab('lasting','持续领先'):''
+  const tabs=rows.length?tab('early','提前观察')+tab('lasting','半年领先'):''
   const status=s.linesLoading?'正在读取本周行业资料…':s.linesError||'暂无可核对的当周二级行业资料，可查看细分周榜。'
   return `<div class="ml-panel lb-board" data-line-board>
     <div class="row wrap ml-toolbar">

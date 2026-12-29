@@ -320,6 +320,7 @@ function fcDetail(ui,s,k,item){
    </div>
    <div class="fc-figures">距十周线 ${ret(rdGap(r))}　距年高 ${ret(ratio(r.close,x?.high52))}　周量比 ${num(r.vol)}×
    <small>${esc(wdStrengthStage(s,k))} · ${esc(s.day)} 周线 · 前复权</small></div>
+   ${typeof lcStock==='function'?'<div data-lc-stock="'+k+'">'+lcStock(s,k)+'</div>':''}
    <div class="fc-actions row wrap"><div class="flex wrap">
      ${ui.canFollow?`<button data-a="shortFollow:${k}" class="btn" data-short-follow="${k}" aria-pressed="${!!follow}">${weeklyUI.ic('book')}${follow?'已长期观察':'长期观察'}</button>`:''}
      ${btn('watch:'+k,ui.watches.has(k)?'已星标':'星标试算','star',ui.watches.has(k)?'btn on':'btn')}

@@ -86,6 +86,7 @@ function ltTrail(ui,s,k){
   if(first<0)return []
   return history.slice(first).filter((r,j)=>r.recent||!j).map(r=>({
     day:r.day,source:r.source,ready:r.queue_ready,known:r.recent,
+    review:history[first].reviews?.[k]?.day===r.day?history[first].reviews[k]:null,
     fact:r.day===s.day?s.lines.facts[k]:r.recent===false?r.origin_facts?.[k]:r.facts[k],initial:r.origin_facts?.[k]
   }))
 }
@@ -143,7 +144,7 @@ function ltToggle(ui,s,choice){
   if(!keys.includes(ui.fcSymbol))ui.fcSymbol=keys.find(k=>s.stocks[k])||''
   ui.linePage=Math.max(0,Math.floor(keys.indexOf(ui.fcSymbol)/10))
 }
-const ltWords={risk:'跌破十周线',missing:'资料待补',lost:'退出领先',recovered:'收复十周线',leader:'进入领先',again:'再次突破',new:'新进观察'}
+const ltWords={risk:'跌破十周线',missing:'资料待补',cycleRisk:'周期风险复核',cycleBack:'恢复观察',lost:'退出领先',recovered:'收复十周线',leader:'进入领先',again:'再次突破',new:'新进观察'}
 function ltEvents(s){
   return Object.entries(s.lines?.events||{}).filter(([k,e])=>swingCode(k)&&s.stocks[k]&&
     s.lines.facts[k]&&Object.hasOwn(ltWords,e.kind)).sort((a,b)=>Object.keys(ltWords).indexOf(a[1].kind)-Object.keys(ltWords).indexOf(b[1].kind))
