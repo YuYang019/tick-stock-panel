@@ -18,7 +18,7 @@ function rdSort(ui){
 function rdCapButton(ui){
   const limit=ui.rules?.maxGain
   if(!Number.isFinite(limit))return '<small>涨幅上限待补</small>'
-  return `<button class="ch${ui.rdCap?' on':''}" data-a="rdCap" aria-pressed="${!!ui.rdCap}" title="只筛选当前名单，不修改交易规则">${ui.rdCap?'✓ ':''}13 周涨幅 ≤ ${weeklyUI.pct(limit,0,false)}</button>`
+  return `<button class="ch${ui.rdCap?' on':''}" data-a="rdCap" aria-pressed="${!!ui.rdCap}" title="只筛选当前名单，不修改交易规则"><span class="sc-check" aria-hidden="true">${ui.rdCap?weeklyUI.ic('check',12):''}</span>只看 13 周涨幅 ≤ ${weeklyUI.pct(limit,0,false)}</button>`
 }
 function rdEfficiency(x){
   if(x?.flat)return '没有波动'
@@ -85,15 +85,15 @@ function rdCompared(ui,s,review=false){
     ${review?btn('rdReview','看入选后表现','history','link'):''}
     </div>`
 }
-function rdTools(ui,s,before,rows){
+function rdTools(ui,s,before,rows,hasBrief=false){
   const {btn}=weeklyUI,order=rdOrder(ui),home=ui.view===0
-  const notes={position:'先按涨幅上限分组，再按与十周线的距离从近到远排。',path:'上行可比 '+rows.filter(a=>s.quality?.rows[a.symbol]?.reading?.rank).length+' 只，其余列在后面。'}
-  const filters=ui.rdCap||!home&&(ui.waveFilter||ui.shortKeyword)
+  const notes={position:'先分涨幅是否超限，再按绝对距离排序。线下与线上分别标注。',path:'上行可比 '+rows.filter(a=>s.quality?.rows[a.symbol]?.reading?.rank).length+' 只，其余列在后面。'}
+  const filters=ui.rdCap||!home&&(ui.waveFilter||ui.shortKeyword||ui.purpose)
   const restore=order?btn('rdReset','恢复排序','','link'):''
   const clear=filters?btn('rdClearFilters','清除筛选','','link'):''
   const count=`<small>${home&&ui.original?'原始名单':'当前'} <b data-wb-total>${rows.length}</b> 只${ui.rdCap?' · 隐藏 '+(before.length-rows.length)+' 只':''}</small>`
   return `<div class="rd-tools" data-reading>
-    <div class="flex wrap">${home?'<b>优先研究</b>'+rdSort(ui)+'<button class="btn fc-filter" data-a="fcOptions" aria-expanded="'+!!ui.fcOptions+'">'+weeklyUI.ic('filter',14)+'<span>'+(ui.fcOptions?'收起筛选':'分类筛选')+'</span></button>':''}${count}${home&&typeof pcSwitch==='function'?pcSwitch(ui,s):''}${restore}${clear}
+    <div class="flex wrap">${home?'<b>优先研究</b>'+rdSort(ui)+'<button class="btn fc-filter" data-a="fcOptions" aria-expanded="'+!!ui.fcOptions+'">'+weeklyUI.ic('filter',14)+'<span>'+(ui.fcOptions?'收起筛选':'分类筛选')+'</span></button>':''}${count}${home&&!hasBrief&&typeof pcSwitch==='function'?pcSwitch(ui,s):''}${restore}${clear}
     ${notes[order]?'<small class="rd-note">'+notes[order]+'</small>':''}</div>
     ${rdCompared(ui,s,!home&&rows.length>0)}</div>`
 }
@@ -103,14 +103,20 @@ function rdFacts(ui,s,k){
   const high='距年高 '+ret(ratio(r.close,x?.high52)),gap='距十周线 '+ret(rdGap(r))
   const path=x?.rank?'路径 #'+x.rank+' / '+x.total:rdPath(q)
   const efficiency=x?.er<0?'净下行':'上涨效率'+rdEfficiency(x)
-  const flag=rdLimit(ui,r)?'<small class="amber">13 周涨幅超线</small>':''
+  const flag=ui.purpose!=='hot'&&rdLimit(ui,r)?'<small class="amber">13 周涨幅超线</small>':''
   const strength='13 周 '+ret(r.r13)+' · 强度 '+num(r.rps,1)
   const rank=b?'本周分位 '+num(b.pct1,1)+' · 四周 '+num(b.pct4,1):'分位待补'
+  if(ui.purpose==='risk'&&(!ui.rdMode||ui.rdMode==='base'))
+    return [pair('13 周 '+ret(r.r13),Number.isFinite(x?.drawdown)?'半年最大回撤 '+ret(x.drawdown):'半年回撤待补')+flag,gap]
   if(ui.rdMode==='path')return [pair(path,efficiency)+flag,pair(rdPath(q),x?.hold!=null?'守上行线 '+x.hold+'/26 周':'守线待补')+`<small>最大回撤 ${ret(x?.drawdown)}</small>`]
   if(ui.rdMode==='strength')return [pair(strength,'半年 '+ret(q?.gain26))+flag,pair('本周 '+ret(b?.gain1)+' · 四周 '+ret(r.r4),'')]
   if(['one','four'].includes(ui.rdMode))return [pair('本周 '+ret(b?.gain1)+' · 四周 '+ret(b?.gain4),rank)+flag,
     pair(rdSurge(b),'此前三周 '+ret(rdPrior(b)))]
-  if(ui.rdMode==='position')return [pair(strength,rdLimit(ui,r)===false?'未超涨幅线':flag?'':'资料待补')+flag,pair(gap,high)]
+  if(ui.rdMode==='position'){
+    const state=scPosition(s,k).title
+    if(ui.purpose)return [pair(gap,ui.purpose==='pull'?high:state)+flag,high]
+    return [pair(strength,state)+flag,pair(gap,high)]
+  }
   return [pair('13 周 '+ret(r.r13),efficiency)+flag,gap]
 }
 function rdPrior(b){

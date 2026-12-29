@@ -70,27 +70,30 @@ function fcTasks(ui,s){
   // A held risk always wins. Coalesce personal, public and retest reasons
   // for one symbol without discarding the independent level or weekly exit.
   if(ui.cw){
-    for(const group of cwGroup(cwCollect(ui,s).filter(x=>x.event&&!x.muted))){
+    const tracks=cwCollect(ui,s)
+    for(const group of cwGroup(tracks.filter(x=>x.event&&!x.muted))){
       const r=group[0],k=r.k,stock=s.stocks[k]
       if(!stock)continue
       const item=result.find(x=>x.k===k)
       const category=held.has(k)||group.some(x=>x.mine)||item?.group==='watch'?'watch':'auto'
-      const note=r.status+' · '+cwLine(r)
+      const status=scEvent(r,s.day)
+      const note=status+' · '+cwLine(r)
       if(item){
         if(item.group==='held')item.next+=' · '+note
         else{
           item.group=category
           item.label=category==='watch'?'我的关注':'跨周跟踪'
-          item.reason=r.status+' · '+item.reason
+          item.reason=status+' · '+item.reason
           item.next=cwLine(r)
         }
-      }else add(category,k,category==='auto'?'跨周跟踪':'我的关注',stock.name||k,r.status,cwLine(r),'stk:'+k)
+      }else add(category,k,category==='auto'?'跨周跟踪':'我的关注',stock.name||k,status,cwLine(r),'stk:'+k)
       const row=item||result.at(-1)
       row.cross=group.length
       if(row.group!=='held')row.action='cwInspect:'+k+':'+cwChartKey(r)
       row.id+='|'+group.map(z=>[z.day,z.level,z.status,z.daily?.changed||z.changed].join('/')).join(',')
       row.read=ui.fcRead?.has(row.id)
     }
+    scNotice(ui,s,result,held,add,tracks)
   }
   const g=fcDirection(s,ui)
   if(g){
@@ -160,6 +163,7 @@ function fcInbox(ui,s,model){
 function fcSyncHome(body,ui,s){
   const tile=body.querySelector('[data-fc-watch]')
   if(!tile||!s?.insights)return
+  scSync(body,s)
   const model=fcTasks(ui,s),update=fcInbox(ui,s,model)
   if(ui.cw)for(const node of body.querySelectorAll('[data-cw-count]'))node.innerHTML=cwCount(ui,s)
   const scroll=body.querySelector('.fc-queue')?.scrollTop
@@ -246,7 +250,7 @@ function fcRow(ui,s,row){
   const order=row.pcRank?'':rdOrder(ui),d=wdTracking(ui.tape,s,k)
   const metric={
     path:(x?.rank?'路径 #'+x.rank+' · ':'')+'上涨效率'+rdEfficiency(x),
-    position:'距十周线 '+pct(rdGap(r)),one:'此前三周 '+pct(rdPrior(b)),
+    position:order==='position'?scDistance(s,k):'',one:'此前三周 '+pct(rdPrior(b)),
     four:'近四周 '+pct(r.r4),rps:'13 周强度 '+num(r.rps,1),
     r13:'13 周 '+pct(r.r13),vol:'周量比 '+num(r.vol)+'×'
   }[order]
@@ -256,7 +260,7 @@ function fcRow(ui,s,row){
   const reason=row.pcRank?'趋势 '+row.pcRank+' · '+(row.pcSeat==null?'十只待核对':row.pcSeat?'十只内':'十只外'):metric||caution||source
   const rank=row.rank?'#'+row.rank:s.shortlist?'榜外':'待核对'
   return `<article class="recap-row fc-row" role="button" data-source="${row.pcRank?'trend-check':'priority'}" tabindex="0" data-a="stk:${k}" data-fc-stock="${k}">
-    <div class="fc-name"><b>${esc(r.name||k)}</b><small class="${!metric&&caution?'amber':source==='独立启动'?'violet':''}">${esc(reason)}</small></div>
+    <div class="fc-name"><b>${esc(r.name||k)}</b><small ${order==='position'?'data-sc-position="'+k+'"':''} class="${!metric&&caution?'amber':source==='独立启动'?'violet':''}">${esc(reason)}</small>${row.pcRank?'<small class="sc-transition" data-sc-change="'+k+'">'+esc(scChange(s,k))+'</small>':''}</div>
     <div class="fc-mini"><span class="plot mini" data-plot="${k}" data-mode="mini" data-bars="26"></span></div>
     <div class="end fc-quote">${ret(gain,2)}<small>${num(r.close)}</small>${d?'<small>'+(d.stale?'旧日收 ':'日收 ')+num(d.close)+'</small>':''}</div>
     <button class="fc-score" data-a="fcScore:${k}" aria-label="${esc(r.name||k)}评分明细">
@@ -268,9 +272,10 @@ function fcRow(ui,s,row){
 
 function fcWeek(ui,s,rows,original,trend){
   const {btn}=weeklyUI
-  return `<div class="fc-split" data-fc-split ${trend?'data-pc-list':''}>
+  const brief=trend?'':scBanner(ui,s)
+  return brief+`<div class="fc-split" data-fc-split ${trend?'data-pc-list':''}>
    <div class="fc-list">
-    ${trend?pcTools(ui,s,trend):rdTools(ui,s,original,rows)}
+    ${trend?pcTools(ui,s,trend):rdTools(ui,s,original,rows,!!brief)}
     ${rows.length?`<div class="fc-label"><span>股票 / 依据</span><span>近 26 周</span><span class="end">周涨跌</span><span class="end">综合分</span><span class="end" title="星标用于试算，方框用于对比">星标 对比</span></div>
     ${rows.map(row=>fcRow(ui,s,row)).join('')}
     <div class="fc-list-end"><small class="fc-desktop">↑ ↓ 换股　·　回车看诊断</small><small>点分数看依据</small></div>`:

@@ -266,7 +266,9 @@ function wdOpportunity(ui,s){
     keys=keys.filter(k=>s.waves?.rows[k]?.shift&&!wdOmit(ui.preferences,k,s.stocks[k]))
       .sort((a,b)=>level(a)-level(b))
   }
+  let trendChanges
   if(tab==='market'&&field==='changes'){
+    if(ui.purpose)trendChanges=new Set(scAlerts(s).filter(x=>x.change!==scLabels.paused).map(x=>x.k))
     const extra=wdPublicPicks(ui,s)
     const mine=wdFollowKeys(ui,s)
     const leaders=wdLeaderChanges(ui,s,new Set([...(ui.heldKeys||[]),...mine,...extra,...board.selected]))
@@ -276,7 +278,7 @@ function wdOpportunity(ui,s){
     if(!s.stocks[k])return false
     if(!field)return true
     const w=wdWaveContext(ui,s,k)
-    if(field==='changes')return lifeChanges(s,k).length
+    if(field==='changes')return trendChanges?.has(k)||lifeChanges(s,k).length
     if(field==='pastLeaders')return board.leaders?.has(k)||['trend','lifting','sustained'].some(t=>s.waves?.rows[k]?.events?.[t]?.some(i=>i>=s.waves.ends.length-52))
     if(field==='hundred')return board.rows.get(k)?.rank<=100
     if(field==='leaders')return s.insights.rows[k]?.signals.includes('leader')
@@ -327,8 +329,8 @@ function wdReviewSummary(node,ctx,s,cut){
 function wdQuickOptions(ui,s){
   const pick=(field,title,options)=>`<select class="select" data-wb="${field}" aria-label="${title}">${Object.entries(options).map(([id,n])=>`<option value="${id}" ${ui[field]===id?'selected':''}>${n}</option>`).join('')}</select>`
   const options={'':'全部结构',shift:'股性转强 · 跟踪三周',changes:'只看本周变化',pastLeaders:'曾进前百或趋势榜',hundred:'原榜前百',leaders:'强度领先',strong:'超级强势',reset:'整理再突破',second:'二波候选',pub:'首波跟踪',old:'曾持有'}
-  return `<div class="row wrap wb-filter"><div class="flex wrap">${pick('waveFilter','机会条件',options)}
-  ${rdSort(ui)}${rdCapButton(ui)}
+  return scFilters(ui)+`<div class="row wrap wb-filter"><div class="flex wrap">${pick('waveFilter','机会条件',options)}
+  ${rdSort(ui)}${['hot','risk','ready'].includes(ui.purpose)?'':rdCapButton(ui)}
   ${ui.shortView==='picks'?lifeRotation(ui,s):''}</div>
   <small>${s.waveError?'结构跟踪不可用，请重新扫描':!s.waves?'正在核对再突破与整理数据…':ui.waveFilter==='shift'?'含本周转强及此后三周。默认先看守住平台且距十周线不足三成的股票，组内按原榜排序。':ui.waveFilter==='changes'?'只看本周发生变化的股票。':''}</small></div>`
 }

@@ -3,7 +3,9 @@ const wdShortTabs={picks:'重点机会',mine:'我的关注',market:'全市场',r
 const wdShortRequests=new WeakMap()
 
 function wdShortOrigin(ui){
-  return '机会发现 · '+wdShortTabs[ui.shortView||'picks']+' · 第 '+((ui.shortPage||0)+1)+' 页'
+  let title=wdShortTabs[ui.shortView||'picks']
+  if(ui.purpose)title=(ui.scKind&&scKinds[ui.purpose]?.[ui.scKind])||scPurposes[ui.purpose]
+  return '机会发现 · '+title+' · 第 '+((ui.shortPage||0)+1)+' 页'
 }
 
 function wdShortCheck(s,v){
@@ -160,9 +162,10 @@ function wdShortUpdates(ui,s,v){
     '<div class="ws-feed">'+events.map(e=>'<span>'+esc(e.day)+'　'+peek(e.k)+'　'+esc(e.title)+(read.has(e.id)?' · 已读':'')+'</span>').join('')+'</div></details>'
 }
 
-function wdShortBase(ui,s){
+function wdShortBase(ui,s,meta){
   const list=ui.rounds?wdOpportunity(ui,s):s.shortlist?.[ui.shortView||'picks']||[],word=(ui.shortKeyword||'').trim().toLowerCase()
-  return list.filter(matches)
+  const source=ui.purpose?scSelect(ui,s,list,meta):list
+  return source.filter(matches)
   function matches(row){
     const r=s.stocks[row.symbol]
     return !word||[row.symbol,r.name,r.l1_name,r.l3_name,...(r.concepts||[])].join(' ').toLowerCase().includes(word)
@@ -184,8 +187,8 @@ function wdShortView(ui,s,mini){
     const fresh=r.reason==='alert',fill=r.reason==='fill'
     const via=['trend','quality','near','cycle','leaders','alert'].find(key=>r.ranks[key])
     const w=ui.rounds?wdWaveContext(ui,s,k):{}
-    const mark=(ui.canFollow&&ui.midActive?.has(k)?'持续跟踪':'')||(ui.rounds&&ui.waveFilter==='changes'?lifeChanges(s,k)[0]:'')||w.old?.state||w.label||(w.reported?'市场再突破':w.pub?'首波跟踪':'')
-    const why=fresh?wdPickTag('alert','独立启动'):fill?tag('综合递补','blue'):via?wdPickTag(via,wdLabels[via]):tag(esc(r.stage),'blue')
+    const mark=r.screen?'':(ui.canFollow&&ui.midActive?.has(k)?'持续跟踪':'')||(ui.rounds&&ui.waveFilter==='changes'?lifeChanges(s,k)[0]:'')||w.old?.state||w.label||(w.reported?'市场再突破':w.pub?'首波跟踪':'')
+    const why=r.screen?tag(esc(r.screen.title),ui.purpose==='risk'||ui.purpose==='hot'?'amber':'blue'):fresh?wdPickTag('alert','独立启动'):fill?tag('综合递补','blue'):via?wdPickTag(via,wdLabels[via]):tag(esc(r.stage),'blue')
     const prev=!r.rank?'未进原榜':!v.previous_day?'上周未归档':!r.previous?'上周无综合名次':
       '上周 #'+r.previous+(r.previous>100&&r.rank<=100?' · 新进前百':r.previous===r.rank?' · 持平':(r.previous>r.rank?' · 升':' · 降')+Math.abs(r.previous-r.rank))
     const hint=w.shift?'观察线 '+num(w.shift.floor):ui.rounds?wdNextLevel(s,k):r.h4>0&&st.close>r.h4?'回踩关注 '+num(r.h4):st.m10>0?'观察十周线 '+num(st.m10):'十周线待补'
@@ -193,8 +196,8 @@ function wdShortView(ui,s,mini){
     const score=wdListScore(s,r),parts=wdDefaultParts(score,s.insights.weights?.general)
     const rd=rdEnabled(ui),facts=rd?rdFacts(ui,s,k):[]
     const compact=rd&&(!ui.rdMode||ui.rdMode==='base')
-    const next=compact?hint+'<small>'+facts[1]+'</small>':rd?facts[1]+'<small>'+hint+'</small>':hint
-    const action=compact&&conf==='仅观察'&&wdMarketPolicy(s.market.state,ui.rules).paused?'':conf
+    const next=r.screen?esc(r.screen.text):compact?hint+'<small>'+facts[1]+'</small>':rd?facts[1]+'<small>'+hint+'</small>':hint
+    const action=r.screen?scDetail(ui,s,k,r.screen,conf):compact&&conf==='仅观察'&&wdMarketPolicy(s.market.state,ui.rules).paused?'':conf
     return '<article class="ws-row ws-grid'+(ui.lastRead===k?' wp-read':'')+'" role="button" tabindex="0" data-a="stk:'+k+'">'+
       '<button class="ws-score" data-a="shortScore:'+k+'" aria-expanded="'+open+'" aria-label="'+esc(st.name)+'评分明细"><span>'+(r.rank?'#'+r.rank:'榜外')+'</span><b>'+num(score.total,1)+'</b>'+(open?'⌃':'⌄')+'</button>'+
       '<span class="ws-name">'+(rd?rdToggle(ui,k,st):'')+'<b>'+esc(st.name||k)+'</b><small>'+k.slice(0,6)+' · '+esc(st.l3_name||st.l1_name||'暂无行业')+'</small></span>'+
@@ -209,7 +212,8 @@ function wdShortView(ui,s,mini){
   }
   function results(){
     if(!v)return ''
-    const base=wdShortBase(ui,s),found=rdEnabled(ui)?rdRows(ui,s,base):base,pages=Math.max(Math.ceil(found.length/10),1)
+    const meta={}
+    const base=wdShortBase(ui,s,meta),found=rdEnabled(ui)?rdRows(ui,s,base):base,pages=Math.max(Math.ceil(found.length/10),1)
     const pg=ui.shortPage=Math.min(Math.max(ui.shortPage||0,0),pages-1)
     const group=found.slice(pg*10,pg*10+10)
     const rows=group.map((r,i)=>{
@@ -220,7 +224,11 @@ function wdShortView(ui,s,mini){
     }).join('')
     const pager=pages>1?'<div class="flex">'+(pg?btn('shortPg:'+(pg-1),'上一页','prev','link'):'')+(pg+1)+' / '+pages+
       (pg+1<pages?btn('shortPg:'+(pg+1),'下一页','next','link'):'')+'</div>':''
-    return (rdEnabled(ui)?rdTools(ui,s,base,found):'')+(rows?'<div class="ws-head ws-grid"><span>原榜 / 综合分</span><span>股票 · 细分行业</span><span>近 26 周</span><span class="end">周收 / 周涨跌</span><span>为什么入选</span><span>趋势与量能</span><span>下周看什么</span><span>跟踪</span></div>'+rows:
+    const unavailable=!s.waves&&(ui.purpose==='pull'&&ui.scKind==='held'||ui.purpose==='risk'&&ui.scKind==='lost')
+    const note=ui.purpose?scNotes(ui,s,meta):''
+    if(ui.purpose&&(meta.block||unavailable))return note+'<div class="empty">'+
+      (s.waveError&&unavailable?btn('retry','重新核对','','link'):'')+btn('rdClearFilters','清除筛选','','link')+'</div>'
+    return note+(rdEnabled(ui)?rdTools(ui,s,base,found):'')+(rows?'<div class="ws-head ws-grid"><span>原榜 / 综合分</span><span>股票 · 细分行业</span><span>近 26 周</span><span class="end">周收 / 周涨跌</span><span>为什么入选</span><span>趋势与量能</span><span>'+(ui.purpose?'核对依据':'下周看什么')+'</span><span>跟踪</span></div>'+rows:
       '<div class="empty">'+(ui.shortKeyword?'名单内无匹配。'+btn('shortClear','清空搜索','','link'):'当周没有符合条件的标的。')+'</div>')+
       '<div class="row wrap ws-foot"><small>当周 '+v.full.toLocaleString('zh-CN')+' 只有综合评分 · '+(v.scheduled?'自动检查':'未启用自动任务')+' · 原榜名次不随研究权重变化</small>'+pager+'</div>'
   }
@@ -252,7 +260,7 @@ function wdShortFollow(body,ui){
 }
 
 function wdShortAction(a,v,{ui,s,go,render,box,body,changeLong,currentWeek,toast,remember,reset}){
-  if(a==='category'||a==='sectors'){ui.shortView='all';return false}
+  if(a==='category'||a==='sectors'){ui.shortView='all';ui.purpose=ui.scKind='';return false}
   if(!a.startsWith('short'))return false
   let y=box.scrollTop
   if(a==='shortStock'&&ui.view===0&&s.stocks[v]){
@@ -263,7 +271,7 @@ function wdShortAction(a,v,{ui,s,go,render,box,body,changeLong,currentWeek,toast
   if(a==='short'&&Object.hasOwn(wdShortTabs,v)){
     if(ui.view!==1){remember();reset(1,7);ui.fromHome=true}
     ui.mode=7
-    Object.assign(ui,{waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,shortView:v,shortScore:'',shortPage:0,shortKeyword:''})
+    Object.assign(ui,{purpose:'',scKind:'',waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,shortView:v,shortScore:'',shortPage:0,shortKeyword:''})
     y=0
   }else if(a==='shortPg'){ui.shortPage=+v;ui.shortScore='';y=0}
   else if(a==='shortClear'){ui.shortKeyword='';ui.shortPage=0}

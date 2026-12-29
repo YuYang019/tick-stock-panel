@@ -39,6 +39,7 @@ def page():
             "comparison",
             "cohort",
             "participation",
+            "screening",
             "focus",
             "focus.css",
             "quality",

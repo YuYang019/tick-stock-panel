@@ -22,7 +22,7 @@ function pcView(ui,s){
   const pages=Math.max(1,Math.ceil(list.length/10))
   const page=Math.min(Math.max(ui.pcPage||0,0),pages-1)
   return {known:true,paused:state!=='up',total:candidates.length,unknown:missing.length,only,
-    outside:outside?.length??null,pages,page,rows:list.slice(page*10,page*10+10)}
+    outside:outside?.length??null,candidates,pages,page,rows:list.slice(page*10,page*10+10)}
 }
 function pcSwitch(ui,s){
   const v=pcView(ui,s)

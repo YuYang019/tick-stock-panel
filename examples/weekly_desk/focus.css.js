@@ -1,6 +1,44 @@
 // Layout only. The host owns chart colours, fonts, popups and light/dark tokens.
 const fcCss=`
 .wd5{--fc-pad:15px}
+.sc-brief{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;padding:7px var(--fc-pad);background:var(--tint);border-top:var(--sep);font-size:13px}
+.sc-brief .flex{gap:5px 12px}
+.sc-brief button{color:var(--blue);min-height:30px;font-size:13px;font-weight:500;white-space:normal}
+.sc-brief button:hover{text-decoration:underline}
+.sc-brief small{color:var(--mut)}
+.sc-name{padding:3px 8px;background:var(--bg);border:var(--sep);border-radius:5px}
+.sc-check{display:inline-grid;place-items:center;box-sizing:border-box;width:15px;height:15px;border:1px solid currentColor;border-radius:3px;flex:none}
+[aria-pressed=true]>.sc-check{color:var(--blue)}
+.sc-filter{display:flex;flex-direction:column;gap:6px;padding:9px 15px;border-top:var(--sep)}
+.sc-line,.sc-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sc-line>span{font-size:12px;margin-right:6px;color:var(--mut)}
+.sc-buttons button{font-size:13px;line-height:1.5;padding:6px 12px;min-height:32px;border-radius:6px;border:var(--sep);color:var(--ink)}
+.sc-buttons button:hover,.sc-buttons [aria-pressed=true]{color:var(--blue);background:var(--tint);border-color:var(--blue)}
+.sc-buttons [aria-pressed=true]{font-weight:600}
+.sc-options button{font-size:12px;padding:4px 10px;background:var(--canvas);border-color:transparent}
+.sc-options{margin-left:72px}
+.sc-note{font-size:12px;line-height:1.65;color:var(--mut);padding:8px 15px;border-top:var(--sep);background:var(--tint)}
+.sc-buttons button:focus-visible,.sc-brief button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.fc-list .fc-name .sc-transition{color:var(--blue);white-space:normal}
+.sc-transition:empty{display:none}
+@container(max-width:820px){
+ .sc-options{margin-left:0}
+ .sc-buttons button{padding-inline:9px}
+ .sc-line>span{width:100%}
+ .sc-brief .flex{gap:4px 8px}
+}
+@container(max-width:590px){
+ .sc-filter,.sc-note{padding:9px 11px}
+ .sc-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:6px}
+ .sc-buttons button{white-space:normal;font-size:12px;min-height:37px;padding:6px 2px}
+ .sc-options{display:flex;gap:4px 8px}
+ .sc-options button{min-height:32px;padding-inline:6px}
+ .sc-brief{padding:9px 11px}
+ .sc-brief .flex{gap:6px 8px;width:100%}
+ .sc-brief b{width:100%}
+ .sc-brief .link{font-size:12px}
+ .sc-name{padding:5px 6px}
+}
 .pc-title{padding:10px var(--fc-pad);gap:8px;border-bottom:var(--sep)}
 .pc-title b,.pc-tools b{font-size:13px}
 .fc-list .pc-switch{color:var(--action);font-weight:600;border:1px solid var(--bd);background:var(--bg)}

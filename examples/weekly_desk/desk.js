@@ -168,6 +168,8 @@ function mountDesk(el,ctx){
      <p class="mt">跨周跟踪自动复核公开优先十只、本机首页和长期观察。离榜后仍跟到记录后的第 4 个完整交易周。点「跨周跟踪」查看原价、静默或恢复某次记录，也可清除本机记录。</p>
      <h3 class="gap">筛选和比较</h3>
      <p class="mt">在「机会发现」选择名单，先全表排序再分页。点分数看依据，勾选两到三只做同周对比。「恢复排序」保留已有筛选。「清除筛选」保留对比对象。</p>
+     <p class="mt">「本周达标」按当前交易参数核对全市场，首页「趋势候选」沿用默认模拟条件。两者都要再核对成交和资金。点「超限观察」仍可研究涨得多的股票。</p>
+     <p class="mt">「靠近十周线」保留线上和线下。只看回踩时，选「回踩机会」里的「回踩守住」，核对周低是否触及上周十周线、周收是否守在本周上行线上。</p>
      <h3 class="gap">星标、观察和持仓</h3>
      <p class="mt">星标只在本页参与试算。长期观察保存到系统自选，移出只取消分组。「我的投资」可登记持仓或查看模拟盘。清仓跟踪和市场自动观察在「我的关注」里设置。</p>
      <h3 class="gap">复核效果</h3>
@@ -199,6 +201,8 @@ function mountDesk(el,ctx){
     })
   }
   function exportPublic(single){
+    if(!single&&!ui.stock&&ui.mode===7&&ui.canFollow&&['ready','risk'].includes(ui.purpose))
+      return toast('此名单按个人情况筛选。请从单股详情导出公开证据')
     const e=!single&&!ui.stock&&ui.mode===4&&!ui.qSector?data.sec[ui.sec]?.event:null
     const keys=single?[single]:ui.stock?[ui.stock]:e?data.sec[ui.sec].stocks:weeklyScreens(ui,data).listed()
     if(!keys.length)return toast('当前没有可导出的候选')
@@ -546,7 +550,7 @@ function mountDesk(el,ctx){
   function reset(view,mode=0,sub=0){
     close()
     ++planToken
-    Object.assign(ui,{view,mode,sub,pcMode:false,pcPage:0,pcOnly:false,pcFrom:null,cwChart:'',fcPanel:'',fcUnread:false,fcPublic:false,fcOptions:false,fcOriginal:null,fcSymbol:'',fcBars:26,study:false,jrFilter:null,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
+    Object.assign(ui,{view,mode,sub,pcMode:false,pcPage:0,pcOnly:false,pcFrom:null,cwChart:'',fcPanel:'',fcUnread:false,fcPublic:false,fcOptions:false,fcOriginal:null,fcSymbol:'',fcBars:26,study:false,jrFilter:null,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,purpose:'',scKind:'',waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
       recap:workbench?'ten':'focus',showPicks:false,filter:mode===6?'intact':'all',qSector:false,group:0,wick:'',qWatch:false,clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
   }
   function syncFollow(){
@@ -693,7 +697,7 @@ function mountDesk(el,ctx){
   // Keep private filters and symbols in memory. Only an opaque index goes into
   // the host router's history. A new week invalidates the entire stack.
   const win=doc.defaultView,history=win.history,tabState=new Map(),pages=new Map()
-  const fields='pcMode pcPage pcOnly pcFrom cwReview fcPanel fcUnread fcPublic fcOptions fcOriginal fcSymbol fcBars study jrFilter midScope midPage midSearch midKind midSort midDir view sub historyList waveFilter sortBy rdMode rdCap proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
+  const fields='pcMode pcPage pcOnly pcFrom cwReview fcPanel fcUnread fcPublic fcOptions fcOriginal fcSymbol fcBars study jrFilter midScope midPage midSearch midKind midSort midDir view sub historyList purpose scKind waveFilter sortBy rdMode rdCap proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
   let serial=0,active=0
   function remember(){
     const page={asOf,state:Object.fromEntries(fields.map(key=>[key,ui[key]])),y:box.scrollTop,
@@ -858,13 +862,24 @@ function mountDesk(el,ctx){
       return
     }
     if(viewer&&data&&a==='pcExplain')return drawer('趋势候选怎么选',pcExplanation(ui,data))
-    if(viewer&&data&&['pcEnter','pcLeave','pcPage','pcOnly'].includes(a)){
-      pcNavigate(ui,a,v)
+    if(viewer&&data&&ui.view===1&&['scPick','scKind'].includes(a)){
+      if(a==='scPick')scApply(ui,v)
+      else if(Object.hasOwn(scKinds[ui.purpose]||{},v))Object.assign(ui,{scKind:v,shortPage:0,shortScore:''})
+      render(box.scrollTop)
+      Array.from(body.querySelectorAll('.sc-buttons button')).find(b=>b.dataset.a===action)?.focus({preventScroll:true})
+      return
+    }
+    if(viewer&&data&&['pcEnter','pcSpot','pcLeave','pcPage','pcOnly'].includes(a)){
+      if(a==='pcSpot'){
+        if(ui.pcMode||!scSpot(ui,data,v))return
+      }else pcNavigate(ui,a,v)
       const y=box.scrollTop
       render(y)
-      const control=(a==='pcPage'?body.querySelector('[data-pc-page]'):a==='pcOnly'?body.querySelector('[data-a=pcOnly]'):null)||
+      if(a==='pcSpot'&&!focusDesk?.select(v))return openStock(v)
+      const control=(a==='pcSpot'?body.querySelector('[data-fc-stock="'+v+'"]'):a==='pcPage'?body.querySelector('[data-pc-page]'):a==='pcOnly'?body.querySelector('[data-a=pcOnly]'):null)||
         body.querySelector(ui.pcMode?'[data-a=pcLeave]':'[data-a=pcEnter]')
       control?.focus({preventScroll:true})
+      if(a==='pcSpot')control?.scrollIntoView({block:'nearest'})
       return
     }
     if(viewer&&data&&a.startsWith('wm')){
@@ -1120,7 +1135,7 @@ function mountDesk(el,ctx){
       }else if(a==='rdClear')ui.rdCodes=[]
       else{
         if(a==='rdReset')rdChooseOrder(ui,'')
-        else if(a==='rdClearFilters')Object.assign(ui,{rdCap:false,waveFilter:'',shortKeyword:''})
+        else if(a==='rdClearFilters')Object.assign(ui,{rdCap:false,purpose:'',scKind:'',waveFilter:'',shortKeyword:''})
         else if(a==='rdCap')ui.rdCap=!ui.rdCap
         else return
         ui.shortPage=0;ui.shortScore=''
@@ -1229,7 +1244,7 @@ function mountDesk(el,ctx){
       if(ui.view!==1)remember()
       if(data.priority){
         if(ui.view!==1||ui.mode!==7)reset(1,7)
-        ui.shortView='all';ui.category='all';ui.sector='';ui.page=0;ui.keyword='';ui.allow=null;ui.preset='';ui.planNote='';ui.skipHot=false
+        ui.shortView='all';ui.purpose=ui.scKind='';ui.category='all';ui.sector='';ui.page=0;ui.keyword='';ui.allow=null;ui.preset='';ui.planNote='';ui.skipHot=false
       }else reset(1)
       render();$('#query')?.focus();return
     }
@@ -1578,7 +1593,11 @@ function mountDesk(el,ctx){
             }
             return
           }
-          if(!$('.sheet')&&(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&root.activeElement?.id!=='ws-query'||ui.view===2&&ui.sub===1))render(box.scrollTop)
+          if(ui.purpose&&ui.view===1&&ui.mode===7&&root.activeElement?.id==='ws-query'&&$('#ws-results')){
+            $('#ws-results').innerHTML=weeklyScreens(ui,data).results()
+            wdShortFollow(body,ui)
+            miniCharts()
+          }else if(!$('.sheet')&&(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&root.activeElement?.id!=='ws-query'||ui.view===2&&ui.sub===1))render(box.scrollTop)
         })
       }
       if(currentWeek()&&ctx.api.watchlistGroups){

@@ -50,6 +50,15 @@ function rdStudySummary(h){
   }
   return `${h} 周后，综合前十平均涨跌幅比按 13 周涨幅选出的前十${compare(rows[1][0])}，比全部可比候选${compare(mean)}。`
 }
+// Separate from the eleven-method table. This check requires all five
+// contributions and measures the first boundary reached, not either extreme.
+function rdFactorStudy(){
+  return `<details class="mt" data-sc-study><summary>综合分接近时，优先看什么？</summary>
+    <p class="mt"><b>看上涨效率。</b>结构项同为满分时，上涨效率与随后先涨五成略有正相关。2024 年以来这种关系已很弱，只作参考。</p>
+    <p class="mt"><b>看半年最大回撤。</b>过去回撤较小的股票，后续先跌两成的风险相对较低。逐年验证时，预测改善仍不稳定，维持原评分权重。</p>
+    <p class="sm mt">单独复核 2018-01-26 至 2026-09-18 的 443 个信号周。取综合榜五个分项齐全的记录，看随后 13 周周收先涨 50% 还是先跌 20%，行情截至 2026-12-18。样本和统计方法与上表不同。</p>
+    </details>`
+}
 function rdStudy(node){
   const {table,ret,pct}=weeklyUI
   function show(h,expanded=false){
@@ -63,7 +72,8 @@ function rdStudy(node){
     <details class="mt" ${expanded?'open':''}><summary>展开 11 种排序方法与风险对照</summary>
     ${table(['排序方法','期末均值','曾涨 ≥50%','曾跌 ≥20%'],sample.rows.map(([end,up,down],i)=>'<tr><td class="left">'+rdMethods[i]+'</td><td>'+ret(end,2)+'</td><td>'+pct(up,2,false)+'</td><td>'+pct(down,2,false)+'</td></tr>').join(''))}
     <p class="sm mt">每周限定 11 种方法都能计算的候选，各取前十，按周等权。期间极值看周收，曾涨和曾跌可同时发生。持有期有重叠，不能当作独立交易。</p>
-    <p class="sm mt">使用当时固定权重。优先十只另有启动预警与去重，成交还受资金和交易条件限制。</p></details></section>`
+    <p class="sm mt">使用当时固定权重。优先十只另有启动预警与去重，成交还受资金和交易条件限制。</p></details>
+    ${h===13?rdFactorStudy():''}</section>`
     for(const el of node.querySelectorAll('[data-rd-h]'))el.onclick=()=>{
       const next=+el.dataset.rdH
       show(next,node.querySelector('details').open)
