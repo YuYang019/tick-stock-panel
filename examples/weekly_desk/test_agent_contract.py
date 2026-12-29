@@ -60,7 +60,7 @@ def test_weekly_desk_public_contract(monkeypatch, tmp_path):
         assert not required_scope("GET", path)
         assert path not in public
 
-    for endpoint in ("cohort-review", "recent-picks"):
+    for endpoint in ("cohort-review", "recent-picks", "market-cycle", "mainline-tracking"):
         path = f"/api/extensions/{extension.EXTENSION_ID}/{endpoint}"
         assert path not in public and path not in app.openapi()["paths"]
         assert not required_scope("GET", path)

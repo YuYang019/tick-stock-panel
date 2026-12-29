@@ -52,8 +52,10 @@ function wdLoading(view,title,label){
 
 function wdMainlines(s,ui){
   const {btn,pct}=weeklyUI
+  const level=s.lines||s.linesLoading||s.linesError?
+    '<div class="row wrap mb">'+btn('lineBoard','申万二级 · 提前观察与持续领先','back','link')+'<small>申万三级 · 细分行业</small></div>':''
   const all=s.quality?.directions||[]
-  if(!all.length)return '<div class="hint">当周没有覆盖充分的行业数据。</div>'
+  if(!all.length)return level+'<div class="hint">当周没有覆盖充分的行业数据。</div>'
   const query=(ui.mainQuery||'').toUpperCase()
   const rows=all.map((g,i)=>({g,i})).filter(({g})=>!query||g.name.toUpperCase().includes(query)||[...g.leaders,...(g.comparison||[])].some(k=>k.includes(query)||s.stocks[k]?.name?.toUpperCase().includes(query)))
   const enhanced=typeof mlBoard==='function'&&all[0].week_rank!=null
@@ -64,7 +66,7 @@ function wdMainlines(s,ui){
   const metric=g=>order==='breadth'?g.advancing/g.peers:order==='resilience'?(g.down?g.resilient/g.down:-1):g.gain13
   rows.sort((a,b)=>metric(b.g)-metric(a.g)||a.g.rank-b.g.rank)
   const bar=(a,b)=>`<i class="ml-bar" aria-hidden="true"><i style="width:${b?100*a/b:0}%"></i></i>`
-  return `<div class="ml-panel"><div class="row wrap ml-toolbar"><div class="ml-sort" role="group" aria-label="行业排序">${modes.map(([k,t])=>`<button data-a="mainOrder:${k}" aria-pressed="${k===order||changes&&k==='changes'&&order!=='weekly'}">${t}</button>`).join('')}</div>
+  return level+`<div class="ml-panel"><div class="row wrap ml-toolbar"><div class="ml-sort" role="group" aria-label="行业排序">${modes.map(([k,t])=>`<button data-a="mainOrder:${k}" aria-pressed="${k===order||changes&&k==='changes'&&order!=='weekly'}">${t}</button>`).join('')}</div>
     <form data-main-search class="flex"><input aria-label="查行业或代表股" type="search" class="field" placeholder="行业或代表股" value="${esc(ui.mainQuery||'')}"><button class="btn">查找</button></form></div>
     <p class="sm mt">${modes.find(([k])=>k===order)?.[2]||modes[0][2]}</p>
     <div class="row wrap ml-meta"><small>${esc(s.day)} · ${all.length} 个可比行业${query?' · 搜索 '+rows.length+' 个':''}</small>${enhanced?btn('mainDownload','下载全部行业 JSON','download','link'):''}<details><summary>统计口径</summary><p>按当周申万三级行业成分，至少 5 家有连续 14 个周收盘，覆盖率至少 80%。13 周、4 周均用个股涨跌幅中位数。普涨看剔除领涨股后的同行；抗跌比较每个下跌周的行业中位数和中证全指。价格同步不代表订单或利润同步。周涨幅前 10% 取整，须上涨且跑赢中证全指，前四周均未满足才算新进。没有同期指数不确认。启动后按固定样本累计涨幅中位数判断，始终非负为连续守住，转负后恢复为重新收复，仍为负时再按启动前一周区分回吐部分与跌破起点。持续转强要求本期上涨、相对指数从不领先转为领先、至少三周跑赢且其余同行至少 60% 上涨。前排回落要求四周前强度前 20%，近期下跌且跑输，其他同行上涨不足半数。</p></details></div>
@@ -286,14 +288,15 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
   return `<div class="recap${compact?' fc-home':''}">${overview}
     ${!ui.rounds&&s.priority&&typeof wdShortHome==='function'?wdShortHome(ui,s):''}
     <section class="panel wm-card"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
-      ${interactive?wmControls(ui,s):''}
+      ${compact&&typeof ltHomeNav==='function'?ltHomeNav(ui,s):''}
+      ${interactive&&!ui.lineView?wmControls(ui,s):''}
       ${interactive&&!mid&&typeof wmTrackLink==='function'?wmTrackLink(ui,s):''}
-      ${wdMidweek(ui,s,latest)}
+      ${ui.lineView?'':wdMidweek(ui,s,latest)}
       <small class="jr-check" data-repair-status role="status"></small>
       <div class="flex wrap wm-actions">${compact&&ui.cw?'<span data-cw-count>'+cwCount(ui,s)+'</span>':''}${ten&&!mid?link('short:ranked','综合全榜'):btn('prefs','研究偏好','filter','btn')+link('boards','全部榜单')}</div></div>
       <div class="jr-board" data-repair-board aria-live="polite"></div>
       <div class="jr-review row wrap" data-jr-review hidden></div>
-      ${mid?wmSection(ui,s,spark):`
+      ${ui.lineView&&compact?ltTable(ui,s):mid?wmSection(ui,s,spark):`
       ${ten?wdHomeTable(ui,s):`${wdWeekTools(ui,s,comparison)}
       <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>
       ${list.map(observation).join('')||'<div class="empty">'+(!s.quality&&['near','quality'].includes(tab)?'质量资料暂不可用。':'暂无其他符合条件的标的。')+'</div>'}
@@ -302,7 +305,7 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
       <div class="pt-board" data-pt-board></div>
     </section>
     ${s.insights?wdEvidenceStrip(ui,s,account):''}
-    <div class="flex wrap recap-tools">${compact?btn('lifeChanges','全市场变化','','link')+(ui.canFollow?btn('rounds','自动观察设置','history','link'):'')+btn('fcPanel:industries','行业入围家数','','link'):''}${btn('lookup','查标的','search')}${btn('fcStars','星标 '+ui.watches.size,'star')}${link('market','市场依据')}${link('mov','往期变化')}</div></div>`
+    <div class="flex wrap recap-tools">${compact&&typeof ltBoardTile==='function'?btn('mainlines','细分行业周榜','grid','link'):''}${compact?btn('lifeChanges','全市场变化','','link')+(ui.canFollow?btn('rounds','自动观察设置','history','link'):'')+btn('fcPanel:industries','行业入围家数','','link'):''}${btn('lookup','查标的','search')}${btn('fcStars','星标 '+ui.watches.size,'star')}${link('market','市场依据')}${link('mov','往期变化')}</div></div>`
 }
 
 function wdRecapHelp(){

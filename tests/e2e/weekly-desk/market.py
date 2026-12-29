@@ -141,7 +141,12 @@ def seed(root, friday):
                 listed=pl.lit(True), is_st=pl.lit(False), is_suspended=pl.lit(False)
             ),
         )
-        put("daily_basic/" + month + "01", part.with_columns(total_mv=pl.lit(1e6)))
+        # The industry return needs the prior week's float weight. Keep the
+        # existing total valuation and the instruments' 50% float ratio.
+        put(
+            "daily_basic/" + month + "01",
+            part.with_columns(total_mv=pl.lit(1e6), circ_mv=pl.lit(5e5)),
+        )
     # A calendar with synthetic non-trading Tuesdays and Thursdays is intentional.
     put(
         "stock_basic/L",

@@ -12,6 +12,7 @@ from threading import Event, Lock
 from typing import Literal
 
 from fastapi import Depends, HTTPException, Query
+import polars as pl
 from . import advice, evidence, extension, scores, swing
 
 VERSION = "priority-3"
@@ -425,7 +426,7 @@ def run(root, now=None):
     cut = extension.complete_friday(now=now)
     if not (root / "research/p0/current.json").is_file():
         return
-    from . import reading_lab
+    from . import line_log, reading_lab
 
     view = View(root, cut)
     frame = read(view, scheduled=True)
@@ -436,6 +437,19 @@ def run(root, now=None):
             reading_lab.capture(view, now)
         except (HTTPException, OSError, ValueError, KeyError, TypeError):
             logging.getLogger(__name__).exception("周线并行名单暂未保存，将在下次核对")
+        try:
+            line_log.capture(view, now)
+        except (
+            HTTPException,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            pl.exceptions.PolarsError,
+        ):
+            logging.getLogger(__name__).exception(
+                "产业主线未留存，将在下次周收任务重试"
+            )
     return frame["day"] if frame else None
 
 

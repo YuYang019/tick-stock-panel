@@ -95,6 +95,7 @@ function fcTasks(ui,s){
     }
     scNotice(ui,s,result,held,add,tracks)
   }
+  if(s.lines&&typeof ltAddEvents==='function')ltAddEvents(ui,s,result,held,add)
   const g=fcDirection(s,ui)
   if(g){
     const event=g.event
@@ -156,7 +157,7 @@ function fcInbox(ui,s,model){
         <button class="link" data-a="fcRead:${encodeURIComponent(x.id)}" aria-pressed="${!!x.read}">${x.read?'撤销已看':'标为已看'}</button></div>`
     }).join('')||'<div class="fc-quiet">'+(items.length?'当前列表已看完，跟踪仍会继续。':'暂无可核对的变化。')+'</div>'}</div>
     <div class="fc-head row wrap">${more}${ui.cw?cwCount(ui,s,mine.filter(x=>x.cross).length):''}
-    <div class="flex wrap">${btn('lifeChanges','查看全市场变化','next','link')}${ui.canFollow?btn('rounds','自动观察设置','history','link'):''}</div></div></div>`:''
+    <div class="flex wrap">${s.lines?btn('lineChanges','各行业主线变化','history','link'):''}${btn('lifeChanges','查看全市场变化','next','link')}${ui.canFollow?btn('rounds','自动观察设置','history','link'):''}</div></div></div>`:''
   return {overview,panel,status:ui.cw?.failed?'本机记录不可用，仍可查看公开跟踪。'+status:status}
 }
 
@@ -194,11 +195,13 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
   const holdingAction=!latest?'latest':held.length?'fcPanel:hold':'fcHold'
   const holdingsView=ui.fcPanel==='hold'&&latest&&held.length?positions():''
   const active=ui.fcPanel==='industries'
+  const lines=typeof ltBoardTile==='function'
   return `<section class="panel fc-overview">
    <div class="fc-strip">
-    <button class="fc-tile" data-a="market" title="为什么这样判断？查看开仓条件">
+    <button class="fc-tile" data-a="market" title="大盘周期与开仓条件">
      <span class="fc-kicker">${ic('trend')}中证全指${m.close>0?' '+num(m.close,0):''} · ${marketNames[m.state]?.[0]||'资料待核对'}</span>
      <b class="${gate.paused||gate.trial?'amber':''}">${gate.label} ${ic('help',13)}</b>
+     ${lines?'<span data-lt-cycle>'+ltCycleCaption(s)+'</span>':''}
      <small>近四周 ${ret(m.return4,1)}　成交额比 ${m.volume_ratio>0?num(m.volume_ratio)+'×':'待补'}</small>
      ${idx.length?'<span class="fc-index">'+spark(idx,'var(--mut)',92,37)+'</span>':''}
     </button>
@@ -206,11 +209,11 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
      <span class="fc-kicker">${ic('shield')}我的持仓${!latest?' · 历史回看':h?' · '+held.length+' 只':''}</span>
      <b class="${holdAlert||ui.accountBlock?'amber':''}">${esc(label)}</b><small class="clip">${esc(info)}</small></button>
     <div class="wb-changed" data-fc-watch>${overview}</div>
-    <button class="fc-tile" ${g?'data-fc-industry="'+(g.week_rank-1)+'"':''} data-a="${s.quality?.directions?.length?'mainlines':'fcPanel:industries'}">
+    ${lines?'<button class="fc-tile" data-lt-board data-a="lineBoard">'+ltBoardTile(s)+'</button>':`<button class="fc-tile" ${g?'data-fc-industry="'+(g.week_rank-1)+'"':''} data-a="${s.quality?.directions?.length?'mainlines':'fcPanel:industries'}">
      <span class="fc-kicker">${ic('grid')}行业方向${g?' · 周涨幅第 '+g.week_rank:''}</span>
      ${g?'<b>'+esc(g.name)+' '+ret(g.gain1,1)+'</b><small>'+g.weekly_up+'/'+g.valid+' 上涨 · '+(typeof mlHeadline==='function'?mlHeadline(g):'看产业主线')+'</small>':
       '<b>查看行业共振</b><small>周涨幅比较资料不足</small>'}
-    </button>
+    </button>`}
    </div>
    <small class="fc-status" data-fc-status>${status}</small>
    <div data-fc-inbox>${panel}</div>
@@ -286,6 +289,7 @@ function fcWeek(ui,s,rows,original,trend){
 }
 
 function fcDetail(ui,s,k,item){
+  if(ui.lineView&&s.lines&&!item)return ltDetails(ui,s,k)
   const {num,btn,pct,ret,tag,ratio}=weeklyUI,r=s.stocks[k],q=s.quality?.rows[k],x=q?.reading
   const row=s.shortlist?.rows.get(k),recent=wdTracking(ui.tape,s,k)
   const [action,why,color]=wdConclusion(ui,s,k)
@@ -381,6 +385,7 @@ function fcMount(root,ctx,ui,s,target,pending=false){
     reader.hidden=!symbol
     if(!symbol){detach();return}
     ui.fcSymbol=symbol
+    if(ui.lineView)ui.lineStock=symbol
     for(const el of all){
       el.classList.toggle('fc-selected',row===el)
       el.setAttribute('aria-current',String(row===el))

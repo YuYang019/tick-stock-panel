@@ -147,7 +147,7 @@ function cwOpened(ui,s,k){
   ui.cw.change(s.day,r=>r.opened.includes(k)?null:{...r,opened:[...r.opened,k]})
 }
 function cwCaptureVisible(body,ui,s){
-  if(!ui.canFollow||ui.cwLots||ui.stock||ui.replay||ui.view!==0||!ui.cw||!s.shortlist||!body.isConnected)return
+  if(ui.lineView||!ui.canFollow||ui.cwLots||ui.stock||ui.replay||ui.view!==0||!ui.cw||!s.shortlist||!body.isConnected)return
   const list=body.querySelector('[data-fc-split]:not([data-fc-mid]):not([data-pc-list])')
   if(!list||body.ownerDocument.hidden||!list.getClientRects().length)return
   const codes=Array.from(list.querySelectorAll('[data-source="priority"]:not(.jr-away)'),el=>el.dataset.fcStock)

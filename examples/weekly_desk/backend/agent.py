@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task, journey
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.34.0"
+VERSION = "5.35.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -344,6 +344,30 @@ def register(parent, context):
             ),
             media_type="application/json",
         )
+
+    def observation(v, source_id, read, field):
+        if source_id and source_id != v.source:
+            raise HTTPException(409, "周收版本已更新，请重新扫描")
+        evidence = read(v)
+        if evidence["day"] != v.day:
+            raise HTTPException(409, "观察周已变化，请重新核对")
+        return v.reply(**{field: evidence})
+
+    @internal.get("/market-cycle", include_in_schema=False)
+    def cycle_evidence(
+        v: View = Depends(view), source_id: str | None = Query(None, max_length=128)
+    ):
+        from . import market_cycle
+
+        return observation(v, source_id, market_cycle.read, "cycle")
+
+    @internal.get("/mainline-tracking", include_in_schema=False)
+    def line_tracking(
+        v: View = Depends(view), source_id: str | None = Query(None, max_length=128)
+    ):
+        from . import line_log
+
+        return observation(v, source_id, line_log.read, "lines")
 
     @internal.get("/reading-review", include_in_schema=False)
     def reading_review(v: View = Depends(view)):

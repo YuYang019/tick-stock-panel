@@ -43,6 +43,7 @@ function mountDesk(el,ctx){
   let insights,tape,evidenceToken=0
   let asOf=latest(),snapshot,board,report,observations,data,weekError,disposed=false
   let generation=0,reportToken=0,planToken=0,returnY=0,timer
+  let lineData={}
   let releasePage,releaseCharts,releaseSheet,restoreFocus,focusDesk
   const target=doc.createElement('div')
   target.slot='native-chart'
@@ -57,7 +58,7 @@ function mountDesk(el,ctx){
         (doc.activeElement===doc.body||target.contains(doc.activeElement)))main.focus({preventScroll:true})
     })
   },true)
-  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}</style><div class="wd5">
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}</style><div class="wd5">
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
@@ -349,7 +350,7 @@ function mountDesk(el,ctx){
     releaseCharts=pending?pcVisiblePage(doc.defaultView,load):load()
   }
   function loadPageCharts(){
-    if(viewer&&ui.view===0&&!ui.stock&&!ui.replay){
+    if(viewer&&!ui.lineView&&ui.view===0&&!ui.stock&&!ui.replay){
       journeyList(body,ctx,ui,data)
       repairBoard(body,ctx,ui,data,(k,anchor)=>{
         if(disposed||ui.stock||ui.replay||ui.view!==0||!data?.stocks[k])return
@@ -357,7 +358,7 @@ function mountDesk(el,ctx){
         go('wpReplay:'+k)
       })
     }
-    if(viewer&&ui.view<=1&&!ui.stock&&!ui.replay&&data?.insights&&data.priority){
+    if(viewer&&!ui.lineView&&ui.view<=1&&!ui.stock&&!ui.replay&&data?.insights&&data.priority){
       const origin=ui.view
       ptMount(body.querySelector('[data-pt-board]'),ctx,data,wmFresh(ui,data)?ui.tape.tracking.day:data.day,null,(k,anchor)=>{
         if(disposed||ui.stock||ui.replay||ui.view!==origin||!data?.stocks[k])return
@@ -550,7 +551,7 @@ function mountDesk(el,ctx){
   function reset(view,mode=0,sub=0){
     close()
     ++planToken
-    Object.assign(ui,{view,mode,sub,pcMode:false,pcPage:0,pcOnly:false,pcFrom:null,cwChart:'',fcPanel:'',fcUnread:false,fcPublic:false,fcOptions:false,fcOriginal:null,fcSymbol:'',fcBars:26,study:false,jrFilter:null,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,purpose:'',scKind:'',waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
+    Object.assign(ui,{view,mode,sub,lineView:false,lineNotice:'',lineGroup:'',lineDay:'',lineBack:null,lineNow:false,lineCap:false,lineFocus:null,lineBeforeCap:null,linePage:0,lineSort:'',lineStock:'',pcMode:false,pcPage:0,pcOnly:false,pcFrom:null,cwChart:'',fcPanel:'',fcUnread:false,fcPublic:false,fcOptions:false,fcOriginal:null,fcSymbol:'',fcBars:26,study:false,jrFilter:null,pane:0,moveGroup:null,midScope:'pick',midPage:0,midKind:'',midSort:'',midDir:-1,midSearch:'',weeklyReplay:false,historyList:false,purpose:'',scKind:'',waveFilter:'',sortBy:'',rdMode:'base',rdCap:false,proOpen:false,reviewState:null,replay:'',replayAt:null,live:false,origin:'',sectors:false,sector:'',lastRead:'',original:false,allIndustries:false,ledger:false,validation:false,simulation:null,shortView:'picks',shortPage:0,shortKeyword:'',shortScore:'',fromHome:false,category:'first',skipHot:false,scoreKey:'',moreCats:false,stock:'',sec:0,page:0,more:false,dynamic:false,trendSymbol:'',
       recap:workbench?'ten':'focus',showPicks:false,filter:mode===6?'intact':'all',qSector:false,group:0,wick:'',qWatch:false,clue:'',outside:false,keyword:'',industry:'',ord:'rank',preset:'',allow:null,advanced:false,planNote:''})
   }
   function syncFollow(){
@@ -633,6 +634,7 @@ function mountDesk(el,ctx){
     ui.origin=ui.view===1&&ui.mode===7?wdLabels[ui.category]+(ui.sector?' · '+ui.sector:'')+' · 第 '+(ui.page+1)+' 页':
       ui.view===0?((ui.recapHeld||ui.summary?.held)?.some(i=>i.symbol===k)?'本周复盘 · 我的持仓':'本周复盘 · 本周观察'):nav[ui.view]
     if(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&typeof wdShortOrigin==='function')ui.origin=wdShortOrigin(ui)
+    if(ui.view===0&&ui.lineView)ui.origin='主线跟踪 · '+ui.lineGroup
     if(ui.view===0&&ui.pcMode)ui.origin='本周观察 · 趋势候选 · 第 '+(ui.pcPage+1)+' 页'
     if(ui.view===0&&ui.openedShort)ui.origin='本周复盘 · 优先研究'
     if(parent)ui.origin=parent.cwInspect?'本周变化':parent.cwReturn?'跨周跟踪':parent.lastWeek?'投资复盘 · 名单表现':'往期追踪 · 第 '+(parent.state.reviewState?.page||1)+' 页'
@@ -697,7 +699,7 @@ function mountDesk(el,ctx){
   // Keep private filters and symbols in memory. Only an opaque index goes into
   // the host router's history. A new week invalidates the entire stack.
   const win=doc.defaultView,history=win.history,tabState=new Map(),pages=new Map()
-  const fields='pcMode pcPage pcOnly pcFrom cwReview fcPanel fcUnread fcPublic fcOptions fcOriginal fcSymbol fcBars study jrFilter midScope midPage midSearch midKind midSort midDir view sub historyList purpose scKind waveFilter sortBy rdMode rdCap proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
+  const fields='lineView lineNotice lineGroup lineDay lineBack lineNow lineCap linePage lineSort lineStock lineFocus lineBeforeCap pcMode pcPage pcOnly pcFrom cwReview fcPanel fcUnread fcPublic fcOptions fcOriginal fcSymbol fcBars study jrFilter midScope midPage midSearch midKind midSort midDir view sub historyList purpose scKind waveFilter sortBy rdMode rdCap proOpen mode validation simulation shortView shortPage shortKeyword shortScore sec fromHome category moreCats skipHot scoreKey page more dynamic trendSymbol ledger recap showPicks filter qSector group wick qWatch clue outside keyword industry ord preset allow advanced planNote sectors sector original allIndustries lastRead reviewState'.split(' ')
   let serial=0,active=0
   function remember(){
     const page={asOf,state:Object.fromEntries(fields.map(key=>[key,ui[key]])),y:box.scrollTop,
@@ -831,6 +833,10 @@ function mountDesk(el,ctx){
     const [a,v]=action.split(':')
     let y=0
     const sectorY=$('.wp-sectors')?.scrollTop
+    if(data&&viewer&&a.startsWith('line')&&typeof ltAction==='function'){
+      return ltAction(action,{ui,s:data,go,drawer,close,load,render,box,body,toast,
+        home(){if(!ui.stock&&!ui.replay)remember();reset(0)}})
+    }
     if(viewer&&a==='jrEvidence')return drawer('为什么优先复核？',journeyEvidence())
     if(viewer&&ui.stock&&!ui.replay&&a==='jrPeer'&&data?.stocks[v]){
       if(ui.source.includes(v))return go('vwPick:'+v)
@@ -1351,7 +1357,9 @@ function mountDesk(el,ctx){
     else if(a==='past'&&swingCode(v)){reset(3);ui.trendSymbol=v}
     else if(a==='mov'){reset(3);ui.dynamic=true}
     else if(a==='more'){ui.more=!ui.more;y=box.scrollTop}
-    else if(a==='market')return drawer('大盘与开仓条件',swingMarket(data.market,ui.rules)+
+    else if(a==='market')return drawer('大盘与开仓条件',
+      (typeof ltMarket==='function'?'<div data-lt-market>'+ltMarket(data)+'</div>'+btn('lineBoard','查看产业主线','grid','link'):'')+
+      swingMarket(data.market,ui.rules)+
       (typeof fcMarketExplanation==='function'?fcMarketExplanation(ui,data):'<p class="hint gap">'+esc(data.market.reason||'指数资料不足。')+'</p>'))
     else if(a==='stk'||a==='peek'){
       const fromGroup=$('#sheet-content')?.dataset.group
@@ -1482,6 +1490,7 @@ function mountDesk(el,ctx){
     const result=wdPlanSnapshot(deskSnapshot(snapshot,board,report,ui.reportError),
       observations,wdWindows(ui.rules),snapshot.swing.source_id)
     result.source_id=snapshot.swing.source_id
+    Object.assign(result,lineData)
     if(insights&&result.quality){
       result.insights=insights
       result.priority=wdPools(result)
@@ -1523,7 +1532,36 @@ function mountDesk(el,ctx){
     if(waves)data.waves=waves
     render()
   }
+  function readLines(token){
+    if(typeof ltLoad!=='function'||!viewer||!data.priority)return
+    const sink=lineData,source=data.source_id,day=data.day
+    for(const field of ['cycle','lines']){
+      const busy=field+'Loading',error=field+'Error'
+      sink[busy]=data[busy]=true
+      ltLoad(ctx,asOf,source,field).then(value=>{
+        if(value.day!==day)throw Error('周收已变化')
+        sink[field]=value
+      }).catch(()=>{
+        sink[error]=(field==='cycle'?'大周期':'产业主线')+'资料未取得，请重新扫描'
+      }).finally(()=>{
+        sink[busy]=false
+        if(disposed||token!==generation||sink!==lineData||data?.source_id!==source||data.day!==day)return
+        Object.assign(data,sink)
+        if(ui.replay||ui.stock)return
+        ltPartial(root,ui,data,field)
+        if(field==='lines'&&ui.view===0){
+          if(ui.lineView){
+            ltRestore(ui,data)
+            if(body.querySelector('[data-line-wait]'))render(box.scrollTop)
+          }else fcSyncHome(body,ui,data)
+        }
+      })
+    }
+  }
   async function load(date,symbol,parent,resume){
+    const tracked=ui.lineView&&ui.view===0&&!symbol&&!resume&&!ui.replay?
+      {lineView:true,lineGroup:ui.lineGroup,lineDay:ui.lineDay,lineNow:ui.lineNow,fcSymbol:ui.fcSymbol,fcBars:ui.fcBars}:null
+    lineData={}
     ui.rdCodes=[]
     ui.fcMid=null
     ui.fcRead?.clear()
@@ -1534,6 +1572,7 @@ function mountDesk(el,ctx){
     const token=++generation
     tabState.clear();pages.clear();active=0
     reset(ui.view,ui.mode,ui.sub)
+    if(tracked)Object.assign(ui,tracked)
     asOf=date&&date<=latest()?reviewFriday(date):latest()
     tape=insights=snapshot=board=report=observations=data=weekError=null
     ui.reportError=false
@@ -1558,6 +1597,7 @@ function mountDesk(el,ctx){
       if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
         throw Error('行情已更新，请重新扫描')
       data=researchData()
+      readLines(token)
       if(ui.cw&&currentWeek())ui.fcRead=new Set(ui.cw.week(data.day).read)
       if(ui.library?.state.records.length&&currentWeek()&&data.priority){
         request('research-calendar',asOf).then(r=>{
@@ -1681,6 +1721,8 @@ function mountDesk(el,ctx){
     e.stopPropagation()
   })
   root.addEventListener('change',e=>{
+    if(e.target.hasAttribute('data-line-day'))return go('lineDate:'+e.target.value)
+    if(e.target.hasAttribute('data-line-sort'))return go('lineSort:'+e.target.value)
     if(e.target.hasAttribute('data-pc-page')&&ui.pcMode)return go('pcPage:'+e.target.value)
     if(e.target.hasAttribute('data-ml-start')){
       const i=Number(e.target.dataset.mlStart),g=data?.quality?.directions?.[i]
