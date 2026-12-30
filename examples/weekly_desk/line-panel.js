@@ -169,7 +169,8 @@ function ltPartial(root,ui,s,field){
     const nav=root.querySelector('[data-lt-nav]')
     if(nav)nav.outerHTML=ltHomeNav(ui,s)
     const sheet=root.querySelector('[data-line-board]')?.closest('#sheet-content')
-    if(sheet&&!sheet.querySelector('[data-lb-search]')){
+    if(sheet?.querySelector('[data-pulse]'))pdRedraw(sheet,s,ui)
+    else if(sheet&&!sheet.querySelector('[data-lb-search]')){
       sheet.innerHTML=wdLineBoard(s,ui)
       wdBindLineBoard(sheet,s,ui)
     }

@@ -7,34 +7,10 @@ from statistics import median
 from fastapi import HTTPException
 import polars as pl
 
-from . import daily_watch, extension, line_scope
+from . import daily_watch, extension, line_scope, line_participation as participation
 
 
-def pairs(groups):
-    # Pair once, preferring shared leaders over coincidental overlap of big baskets.
-    options = []
-    for i, g in enumerate(groups):
-        if not g["leaders"] or g.get("weak"):
-            continue
-        members = set(g["keys"])
-        for j, f in enumerate(groups[:i]):
-            if f.get("weak") or f["kind"] != g["kind"]:
-                continue
-            common = len(members.intersection(f["keys"]))
-            leaders = len(set(g["leaders"]).intersection(f["leaders"]))
-            if (
-                leaders
-                and common >= 10
-                and common * 2 > min(len(members), len(f["keys"]))
-            ):
-                options.append((-leaders, -common, j, i))
-    seen = set()
-    result = []
-    for _, _, j, i in sorted(options):
-        if i not in seen and j not in seen:
-            result.append((j, i))
-            seen.update([j, i])
-    return result
+pairs = line_scope.pairs
 
 
 def _inputs(view, through):
@@ -127,7 +103,7 @@ def phase(m, weak):
     )
 
 
-def _group(g, snapshot, changes, amount, previous):
+def _group(g, snapshot, changes, amount):
     keys = g["keys"]
     rows = [snapshot["rows"][k] for k in keys]
     recent = sum(r["recent"] or 0 for r in rows)
@@ -152,7 +128,6 @@ def _group(g, snapshot, changes, amount, previous):
             and sum(r["adv"] or 0 for r in live) / amount > recent / snapshot["total"]
         ),
     )
-    before = previous.get((g["kind"], g["name"]))
     stage = phase(m, g["weak"]) if amount else ("仍弱" if g["weak"] else "观察")
     return dict(
         **g,
@@ -160,7 +135,6 @@ def _group(g, snapshot, changes, amount, previous):
         trail=trail,
         stage=stage,
         gain=median(r["gain"] for r in rows),
-        prior=before,
         typical=median(r["change"] for r in live) if live else None,
     )
 
@@ -215,15 +189,36 @@ def _public(snapshot, quotes, stamp, old, dates=()):
         ) / (end - 1)
         periods.append((_follow(snapshot, quotes[:end]), amount))
     changes = periods[-1][0] if periods else {}
-    prior = {
-        (g["kind"], g["name"]): g["leaders"] for g in (old or {}).get("groups", [])
-    }
+    prior = line_scope.prior_leaders(old)
 
     def details(g):
-        values = [_group(g, snapshot, facts, total, prior) for facts, total in periods]
+        values = [_group(g, snapshot, facts, total) for facts, total in periods]
+        last = values[-1] if values else _group(g, snapshot, {}, 0)
+        key = participation.scope_id(g)
+        before = prior.get(key)
+        if before is None and g["kind"] != "交集":
+            before = prior.get(participation.identity(g["kind"], g["name"]))
+        last.update(
+            scope_id=key,
+            prior=before,
+            prior_unknown=[
+                k
+                for k in before
+                if k not in g["keys"] or snapshot["rows"][k]["ma"] is None
+            ]
+            if before is not None
+            else None,
+            member_version=participation.member_version(g),
+            first_in_4w=g.get("first_in_4w")
+            if g["kind"] == "三级行业"
+            and not g["weak"]
+            and isinstance(g.get("first_in_4w"), bool)
+            else None,
+            joint=participation.joint(g, periods, dates),
+            past=participation.past(snapshot, g),
+        )
         if not values:
-            return _group(g, snapshot, {}, 0, prior)
-        last = values[-1]
+            return last
         last["_spread"] = [v["stage"] == "扩散" for v in values]
         prev = values[-2]["stats"] if len(values) > 1 else None
         m = last["stats"]
@@ -257,11 +252,7 @@ def _public(snapshot, quotes, stamp, old, dates=()):
     bundles = []
     for i, j in matches:
         a, b = groups[i], groups[j]
-        keys = sorted(set(a["keys"]) & set(b["keys"]))
-        leaders = [k for k in a["leaders"] if k in keys]
-        shared = details(
-            dict(name="共同成分", kind="交集", keys=keys, leaders=leaders, weak=False)
-        )
+        shared = details(line_scope.intersection(a, b))
         bundles.append([shared, a, b])
         used.update([i, j])
     for i, g in enumerate(groups):
@@ -296,6 +287,9 @@ def _public(snapshot, quotes, stamp, old, dates=()):
     return dict(
         day=snapshot["day"],
         concept_day=snapshot["concept_day"],
+        coverage=participation.coverage(
+            snapshot["day"], snapshot["concept_day"], snapshot.get("coverage")
+        ),
         follow=stamp,
         sessions=snapshot["sessions"],
         bundles=bundles,
@@ -378,7 +372,13 @@ def archive(snapshot, history, frames):
         day = record["day"]
         seed = incumbent[day]
         groups = [
-            dict(name=g["name"], kind=g["kind"], leaders=g["leaders"])
+            dict(
+                name=g["name"],
+                kind=g["kind"],
+                leaders=g["leaders"],
+                scope_id=participation.scope_id(g),
+                member_version=participation.member_version(g),
+            )
             for g in seed["groups"]
             if g["leaders"] and not g["weak"]
         ]
@@ -395,6 +395,10 @@ def archive(snapshot, history, frames):
             output.append(
                 dict(
                     day=day,
+                    concept_day=seed.get("concept_day"),
+                    coverage=participation.coverage(
+                        day, seed.get("concept_day"), seed.get("coverage")
+                    ),
                     groups=groups,
                     values=values,
                     rebuilt=record["cycle_rebuilt"],

@@ -607,6 +607,7 @@ function mountDesk(el,ctx){
       returnY=parent.y
     }
     const replace=!!ui.stock
+    ui.pdContext=null
     if(ui.cw)cwOpened(ui,data,k)
     ui.cwChart=''
     ui.moveGroup=null;ui.pane=ui.inspectGap?2:0
@@ -621,7 +622,7 @@ function mountDesk(el,ctx){
       if(record){
         if(keys)record.page.longScroll=scroll
         ui.origin=record.page.longScroll!=null?'长期观察':record.origin
-        Object.assign(record,{stock:k,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period,moveGroup:null,pane:ui.pane})
+        Object.assign(record,{stock:k,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period,moveGroup:null,pane:ui.pane,pdContext:null})
       }
     }else pushDetail()
     render()
@@ -666,7 +667,7 @@ function mountDesk(el,ctx){
       const options=cwGroup(cwCollect(ui,data).filter(r=>!r.muted&&data.stocks[r.k]&&cwChartKey(r)===ui.cwChart)).map(a=>a[0].k)
       ui.source=options.includes(k)?options:[k]
     }
-    ui.pdContext=mainline?.pulse?{day:data.day}:null
+    ui.pdContext=mainline?.pulse?{day:data.day,origin:mainline.pulse.day}:null
     if(mainline){ui.source=mainline.codes;ui.origin=mainline.reading?'同周对比':'产业主线 · '+mainline.name}
     ui.openedShort=null
     if(ui.cw&&!parent)cwOpened(ui,data,k)
@@ -742,7 +743,7 @@ function mountDesk(el,ctx){
   function pushDetail(){
     if(!history||!win.location.protocol.startsWith('http'))return
     const id=++serial
-    pages.set(id,{page:tabState.get(ui.view),cwChart:ui.cwChart,moveGroup:ui.moveGroup,pane:ui.pane,stock:ui.stock,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period})
+    pages.set(id,{page:tabState.get(ui.view),pdContext:ui.pdContext,cwChart:ui.cwChart,moveGroup:ui.moveGroup,pane:ui.pane,stock:ui.stock,source:ui.source,origin:ui.origin,live:ui.live,period:ui.period})
     history.replaceState({...history.state,desk:-id},'')
     history.pushState({...history.state,desk:id,idx:(history.state?.idx??0)+1},'')
     active=id
@@ -753,7 +754,7 @@ function mountDesk(el,ctx){
     active=id>0?id:0
     if(id<0)return restorePage(record.page)
     reset(record.page.state.view)
-    Object.assign(ui,record.page.state,{cwChart:record.cwChart,moveGroup:record.moveGroup,pane:record.pane,stock:record.stock,source:record.source,origin:record.origin,live:record.live,period:record.period})
+    Object.assign(ui,record.page.state,{pdContext:record.pdContext,cwChart:record.cwChart,moveGroup:record.moveGroup,pane:record.pane,stock:record.stock,source:record.source,origin:record.origin,live:record.live,period:record.period})
     render()
   }
   const markVisible=()=>{if(ui.cw&&data&&!disposed)cwCaptureVisible(body,ui,data)}
@@ -848,11 +849,6 @@ function mountDesk(el,ctx){
       const sheet=drawer('本周重点 · 入选与让位',wfExplain(ui,data,plan))
       sheet.closest('.sheet').classList.add('recap-wide')
       return
-    }
-    if(a==='wfLine'&&data?.lines?.pulse){
-      if(ui.pdDay!==data.day)pdResetState(ui,data.day)
-      Object.assign(ui,{pdIndex:Number(v),pdPart:Number(action.split(':')[2]),pdAll:false,pdSearch:'',pdMore:false})
-      return ltShowBoard(drawer,data,ui)
     }
     if(data&&viewer&&a.startsWith('pd')&&typeof pdAction==='function')return pdAction(action,{ui,s:data,drawer,close,openStock,root,toast,go})
     if(data&&viewer&&a.startsWith('line')&&typeof ltAction==='function'){
@@ -1578,6 +1574,7 @@ function mountDesk(el,ctx){
         Object.assign(data,sink)
         if(ui.replay)return
         if(typeof lcUpdate==='function')lcUpdate(root,data,ui)
+        if(field==='lines'&&typeof leaderTrailUpdate==='function')leaderTrailUpdate(root,data,ui)
         if(ui.stock)return
         ltPartial(root,ui,data,field)
         if(field==='lines'&&ui.view===0){

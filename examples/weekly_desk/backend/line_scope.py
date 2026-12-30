@@ -9,9 +9,9 @@ from fastapi import HTTPException
 import numpy as np
 import polars as pl
 
-from . import extension
+from . import extension, line_participation as participation
 
-MINIMUM = 10
+MINIMUM = participation.MINIMUM
 
 # Exclude outcome-defined and style buckets, not industries or themes.
 _style = re.compile(
@@ -26,6 +26,12 @@ _style = re.compile(
 
 def style(name):
     return bool(_style.search(name))
+
+
+def concept_version(view):
+    # The swing source covers prices, not the optional concept objects.
+    info = getattr(view, "snap", {}).get("concept_metadata") or {}
+    return info.get("coverage", {}).get("source_id")
 
 
 def _groups(view, keys):
@@ -45,7 +51,11 @@ def _clean(n):
 
 
 def _members(view, frames, weeks):
-    axis = pl.DataFrame({"symbol": sorted(view.stocks)})
+    pools = participation.pools(view, weeks)
+    names = set(view.stocks)
+    for pool in pools:
+        names.update(pool["symbol"])
+    axis = pl.DataFrame({"symbol": sorted(names)})
     c, _, _, raw, h, amt = extension.price_arrays(
         weeks, axis, barrier=True, include_amount=True
     )
@@ -59,6 +69,8 @@ def _members(view, frames, weeks):
         means = np.stack([c[i - 10 : i].mean(0) for i in range(len(c) - 4, len(c) + 1)])
     rows = {}
     for j, k in enumerate(axis["symbol"]):
+        if k not in view.stocks:
+            continue
         f = frames[-1]["facts"].get(k)
         if (
             not f
@@ -92,7 +104,9 @@ def _members(view, frames, weeks):
                 for v, m in zip(c[-5:, j], means[:, j], strict=True)
             ],
         )
-    return rows
+        if not rows[k]["series"]:
+            rows[k]["tail"] = [_clean(v) for v in c[-14:, j]]
+    return rows, participation.weekly_states(pools, axis, c, raw, amt)
 
 
 def _amount(rows, field):
@@ -122,16 +136,16 @@ def select(groups, rows, base, total):
             and median(r["quarter"] for r in items) < -0.2
             and 4 * trend < valid
         )
-        if not weak and (
-            2 * trend <= valid or sum(r["gain"] > 0 for r in items) * 2 <= n
-        ):
-            continue
-        ok = all(sum(bool(r[f]) for r in items) >= 0.9 * n for f in ("prior", "recent"))
-        amount = _amount(items, "recent")
-        share = amount / total if ok and total else None
-        if not weak and (
-            not share or not base or share <= _amount(items, "prior") / base
-        ):
+        strong, share = participation.gate(
+            valid,
+            trend,
+            sum(r["gain"] > 0 for r in items),
+            [r["prior"] for r in items],
+            [r["recent"] for r in items],
+            base,
+            total,
+        )
+        if not weak and not strong:
             continue
         leaders = sorted(
             (k for k in keys if rows[k]["lead"]), key=lambda k: leader_order(rows, k)
@@ -150,6 +164,63 @@ def select(groups, rows, base, total):
     return [g for g in result if not g["weak"]] + falling[:24]
 
 
+def pairs(groups):
+    # Pair once, preferring shared leaders over coincidental overlap of big baskets.
+    options = []
+    for i, g in enumerate(groups):
+        if not g["leaders"] or g.get("weak"):
+            continue
+        members = set(g["keys"])
+        for j, f in enumerate(groups[:i]):
+            if f.get("weak") or f["kind"] != g["kind"]:
+                continue
+            common = len(members.intersection(f["keys"]))
+            leaders = len(set(g["leaders"]).intersection(f["leaders"]))
+            if (
+                leaders
+                and common >= 10
+                and common * 2 > min(len(members), len(f["keys"]))
+            ):
+                options.append((-leaders, -common, j, i))
+    seen = set()
+    result = []
+    for _, _, j, i in sorted(options):
+        if i not in seen and j not in seen:
+            result.append((j, i))
+            seen.update([j, i])
+    return result
+
+
+def intersection(a, b):
+    keys = sorted(set(a["keys"]) & set(b["keys"]))
+    return dict(
+        name="共同成分",
+        kind="交集",
+        keys=keys,
+        leaders=[k for k in a["leaders"] if k in keys],
+        weak=False,
+        scope_id=participation.identity("交集", "", [a["scope_id"], b["scope_id"]]),
+    )
+
+
+def _paired_leaders(groups):
+    # An unverified legacy parent cannot establish continuity of a pair.
+    if not all(g.get("scope_id") and g.get("keys") for g in groups):
+        return {}
+    actual = [g for g in groups if g["kind"] != "概念" or not style(g["name"])]
+    shared = [intersection(actual[i], actual[j]) for i, j in pairs(actual)]
+    return {g["scope_id"]: g["leaders"] for g in shared}
+
+
+def prior_leaders(snapshot):
+    if not snapshot:
+        return {}
+    groups = snapshot.get("groups", [])
+    result = {participation.scope_id(g): g["leaders"] for g in groups}
+    result.update(snapshot.get("paired") or _paired_leaders(groups))
+    return result
+
+
 def freeze(view, frames):
     """Optional overlay. The regular board remains accessible without turnover."""
     if not hasattr(view, "snap") or not frames:
@@ -158,12 +229,15 @@ def freeze(view, frames):
         weeks = extension.calendar(view.root, view.cut, count=26)
         if weeks[-1][-1][0].isoformat() != view.day:
             return None
-        rows = _members(view, frames, weeks)
+        rows, states = _members(view, frames, weeks)
         base = _amount(rows.values(), "prior")
         total = _amount(rows.values(), "recent")
         if not total or not base:
             return None
         groups = select(_groups(view, rows), rows, base, total)
+        meta = view.snap.get("concept_metadata") or {}
+        concept_day = view.concepts and view.concepts["day"]
+        participation.annotate(groups, view.stocks, meta.get("codes", {}), states)
         focus = {k for group in groups if not group["weak"] for k in group["leaders"]}
         caution = frames[-1]["cycles"]
         flagged = {
@@ -174,7 +248,11 @@ def freeze(view, frames):
         used = sorted({k for group in groups for k in group["keys"]})
         return dict(
             day=view.day,
-            concept_day=view.concepts and view.concepts["day"],
+            concept_day=concept_day,
+            coverage=participation.coverage(
+                view.day, concept_day, meta.get("coverage")
+            ),
+            benchmark=frames[-1].get("benchmark"),
             weeks=[week[-1][0].isoformat() for week in weeks[-5:]],
             sessions=sum(len(a) for a in weeks[-4:]),
             total=total,
@@ -195,6 +273,41 @@ def freeze(view, frames):
             "细分主线资料不足，沿用行业榜", exc_info=True
         )
         return None
+
+
+def resolve(view, frames, saved):
+    """Never replace an archived cohort. Only reconstruct provably matched price context."""
+    entry = saved.get(view.day, {})
+    frozen = entry.get("scope")
+    if not frozen:
+        return freeze(view, frames)
+    if (
+        "coverage" in frozen
+        or not entry.get("input_id")
+        or entry["input_id"] != frames[-1].get("revision")
+    ):
+        return frozen
+    # The historical price signature covers prior stocks, the index and the
+    # daily tape, but not concept files. Keep unverified concept coverage unknown.
+    rebuilt = freeze(view, frames)
+    if not rebuilt:
+        return frozen
+    sectors = {
+        (g["name"], tuple(g["keys"])): g
+        for g in rebuilt["groups"]
+        if g["kind"] == "三级行业"
+    }
+    merged = []
+    for g in frozen["groups"]:
+        price = (
+            sectors.get((g["name"], tuple(g["keys"])))
+            if g["kind"] == "三级行业"
+            else None
+        )
+        if price and not g["weak"]:
+            g = dict(g, scope_id=price["scope_id"], first_in_4w=price["first_in_4w"])
+        merged.append(g)
+    return dict(frozen, groups=merged, benchmark=rebuilt.get("benchmark"))
 
 
 def retained(value, day, compact):
@@ -260,9 +373,18 @@ def retained(value, day, compact):
         # original leaders for older cohorts, not every constituent's chart.
         return dict(
             day=day,
+            concept_day=value["concept_day"],
+            coverage=participation.coverage(
+                day, value["concept_day"], value.get("coverage")
+            ),
             flagged=value["flagged"],
+            paired=_paired_leaders(value["groups"]),
             groups=[
-                {k: g[k] for k in ("name", "kind", "weak", "leaders")}
+                dict(
+                    {k: g[k] for k in ("name", "kind", "weak", "leaders")},
+                    scope_id=participation.scope_id(g),
+                    member_version=participation.member_version(g),
+                )
                 for g in value["groups"]
             ],
             rows={k: {a: rows[k][a] for a in ("raw", "last", "high")} for k in leaders},

@@ -33,7 +33,7 @@ function wfExplain(ui,s,plan){
     ${plan.rows.map(r=>{
       const f=r.focus,stock=s.stocks[r.symbol]
       const d=plan.directions.find(a=>a.index===f.index)
-      const label=d?btn('wfLine:'+d.index+':'+f.part,esc(f.name),'next','link'):esc(stock.l3_name||'行业待补')
+      const label=d?btn('pdOpen:'+pdLink(p,d.index,f.part,r.symbol),esc(f.name),'next','link'):esc(stock.l3_name||'行业待补')
       const limit=rdLimit(ui,stock)?' · 涨幅超限':''
       return `<div class="wf-pick"><div><b>${name(r.symbol)}</b> <small>${r.rank?'原榜 #'+r.rank:'综合榜外'}</small></div>
         <div>${esc(f.role)}${!swap&&f.flex?' · 机动':''}　${label}</div>
@@ -44,7 +44,7 @@ function wfExplain(ui,s,plan){
     <details class="mt"><summary>方向和名额怎么选</summary>
       <p>每组至少两只可见领先股。按近四周有三周以上领先的家数排序，平局看四周涨幅中位数，重叠方向不重复占位。概念成分须与周收同日。</p>
       ${plan.directions.map(d=>`<p>${esc(d.name)} · ${d.count} 只持续领先，${d.g.stats.total} 只样本。</p>`).join('')}
-      <p>先排除持仓和少看项。最多两个方向各取一只，综合取五只，独立启动取三只，最后一席机动。每个三级行业最多三只。这里只调整阅读顺序，交易条件不变。</p></details></div>`
+      <p>先排除持仓和少看项。最多两个方向各取一只，综合取五只，独立启动最多三只。满十只时末席机动。每个三级行业最多三只。这里只调整阅读顺序，交易条件不变。</p></details></div>`
 }
 const wfStyle=`
 .fc-home .wm-week-tools .wp-compare{min-height:34px}

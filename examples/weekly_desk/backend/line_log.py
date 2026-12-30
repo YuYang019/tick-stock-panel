@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from . import (
     extension,
+    leader_trail,
     lifecycle,
     line_review,
     line_scope,
@@ -120,6 +121,14 @@ def _origin(frame):
     )
 
 
+def _scopes(view, snapshot):
+    yield snapshot
+    for item in _catalog(view):
+        prior = _saved(item[0], item)
+        if prior:
+            yield prior.get("scope")
+
+
 def capture(view, now=None):
     """Freeze this completed week's first valid membership, never backfill visits."""
     stamp = (now or datetime.now(timezone(timedelta(hours=8)))).isoformat(
@@ -157,6 +166,9 @@ def capture(view, now=None):
         source_id=view.source,
         created_at=stamp,
     )
+    step = leader_trail.capture(view, frame, _scopes(view, record["scope"]))
+    if step:
+        record["leader_step"] = step
     _check(view)
     if line_signals.revisions(view, 1).get(view.day) != frame["revision"]:
         raise HTTPException(409, "行情已更新，等待下一次周收核对。")
@@ -298,13 +310,11 @@ def read(view, *, live=False):
                 errors += 1
         result = _project(frames, saved)
         result["invalid"] = errors
-        scope = saved.get(view.day, {}).get("scope") or line_scope.freeze(view, frames)
-        if scope:
-            result["_discovery"] = (
-                scope,
-                saved,
-                line_pulse.archive(scope, saved, frames),
-            )
+        scope = line_scope.resolve(view, frames, saved)
+        batches = line_pulse.archive(scope, saved, frames)
+        if scope or batches:
+            leader_trail.project(view, frames, saved, batches)
+            result["_discovery"] = (scope, saved, batches)
         return result
 
     for _ in range(2):
@@ -314,6 +324,7 @@ def read(view, *, live=False):
             view.root,
             view.source,
             view.stamp,
+            line_scope.concept_version(view),
             tuple(stamps.items()),
             catalog,
         )
@@ -330,6 +341,18 @@ def read(view, *, live=False):
     if scope:
         anchor, saved, batches = scope
         pulse = line_pulse.project(view, anchor, saved, live)
+        if not pulse:
+            # Missing turnover this week cannot erase earlier leaders.
+            pulse = dict(
+                day=view.day,
+                concept_day=None,
+                follow=None,
+                sessions=0,
+                bundles=[],
+                stocks={},
+                error=True,
+                saved=False,
+            )
         result["pulse"] = dict(**pulse, archive=batches)
         _check(view)
     return dict(

@@ -3,6 +3,7 @@
 import json
 import os
 from concurrent.futures import Future
+from hashlib import sha256
 import re
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
@@ -351,6 +352,10 @@ def dated_labels(pool, periods, day):
 
 def concept_snapshot(data, day):
     """Optional dated display metadata. Never infer past themes from today's constituents."""
+    return concept_catalogue(data, day)[0]
+
+
+def _concept_files(data, day):
     root = data / "research/p0"
     try:
         files = json.loads((root / "current.json").read_bytes())["files"]
@@ -362,25 +367,65 @@ def concept_snapshot(data, day):
             and "dc_index/" + key[10:] in files
         ]
         if not eligible:
-            return None
+            return ()
         stamp = max(eligible)
-        observed = datetime.strptime(stamp, "%Y%m%d").date()
-
-        def read(kind, columns):
+        pair = []
+        for kind in ("dc_index", "dc_member"):
             digest = files[kind + "/" + stamp]["sha256"]
             if not re.fullmatch(r"[0-9a-f]{64}", digest):
                 raise ValueError("invalid concept archive key")
-            return pl.read_parquet(
-                root / "objects" / (digest + ".parquet"), columns=columns
-            ).filter(pl.col("trade_date") == stamp)
+            pair.append(root / "objects" / (digest + ".parquet"))
+        return stamp, *pair
+    except (KeyError, TypeError, OSError, ValueError):
+        return ()
 
-        index = read("dc_index", ["trade_date", "ts_code", "idx_type", "name"])
-        members = read("dc_member", ["trade_date", "ts_code", "con_code"])
+
+def concept_catalogue(data, day, *, files=None):
+    """Audit catalogue codes before style filters, listing filters or name compression."""
+    files = _concept_files(data, day) if files is None else files
+    if not files:
+        return None, None
+    try:
+        stamp, catalogue, holdings = files
+        observed = datetime.strptime(stamp, "%Y%m%d").date()
+        sources = []
+
+        def read(path, columns):
+            payload = path.read_bytes()
+            sources.append(sha256(payload).hexdigest())
+            return pl.read_parquet(payload, columns=columns).filter(
+                pl.col("trade_date") == stamp
+            )
+
+        index = read(catalogue, ["trade_date", "ts_code", "idx_type", "name"])
+        members = read(holdings, ["trade_date", "ts_code", "con_code"])
         names = (
             index.filter(pl.col("idx_type") == "概念板块")
             .select("ts_code", pl.col("name").str.strip_chars().alias("name"))
             .drop_nulls()
+            .filter(pl.col("name") != "", pl.col("ts_code") != "")
             .unique()
+        )
+        if names.is_empty():
+            return None, None
+        members = members.filter(
+            pl.col("con_code").str.contains(r"^[0-9]{6}\.(SH|SZ|BJ)$")
+        )
+        source_codes = {}
+        for code, name in names.sort("ts_code").iter_rows():
+            source_codes.setdefault(name, []).append(code)
+        declared = set(names["ts_code"])
+        missing = len(declared.difference(members["ts_code"]))
+        info = dict(
+            codes=source_codes,
+            coverage=dict(
+                status="stale" if stamp < day else "partial" if missing else "complete",
+                as_of=observed.isoformat(),
+                source_id=sha256("".join(sources).encode()).hexdigest(),
+                expected=len(declared),
+                covered=len(declared) - missing,
+                missing=missing,
+            ),
         )
         # Show narrower themes first. Keep style, index and ownership tags
         # searchable and visible in the expanded list.
@@ -391,10 +436,6 @@ def concept_snapshot(data, day):
         )
         joined = (
             members.join(names, on="ts_code", how="inner", validate="m:1")
-            .filter(
-                pl.col("con_code").str.contains(r"^[0-9]{6}\.(SH|SZ|BJ)$"),
-                pl.col("name") != "",
-            )
             .select("con_code", "name")
             .unique()
             .with_columns(
@@ -403,7 +444,7 @@ def concept_snapshot(data, day):
             .sort(["other", "size", "name"])
         )
         if joined.is_empty():
-            return None
+            return None, info
         # Encode names once so large memberships do not dominate the snapshot.
         labels = joined["name"].unique(maintain_order=True).to_list()
         codes = pl.DataFrame({"name": labels}).with_row_index("key")
@@ -412,11 +453,12 @@ def concept_snapshot(data, day):
             .group_by("con_code")
             .agg("key")
         )
-        return dict(
+        result = dict(
             day=observed.isoformat(), names=labels, members=dict(groups.iter_rows())
         )
+        return result, info
     except (KeyError, TypeError, OSError, ValueError, pl.exceptions.PolarsError):
-        return None
+        return None, None
 
 
 def phase_enabled():
@@ -870,6 +912,16 @@ def snapshot(data, as_of=None):
         return _stamp([p for p in market.index_paths(data, weeks) if p.is_file()])
 
     index = index_stamp()
+    pair = _concept_files(data, day) if paths else ()
+
+    def concept_stamp():
+        # Objects can be repaired in-place while current.json remains unchanged.
+        try:
+            return _stamp(pair[1:])
+        except OSError:
+            return ()
+
+    concepts = concept_stamp()
     enabled = phase_enabled()
 
     def compute():
@@ -949,13 +1001,16 @@ def snapshot(data, as_of=None):
                 arrays[0],
                 result["swing"]["market"],
             )
-        result["concepts"] = concept_snapshot(data, day) if paths else None
+        result["concepts"], result["concept_metadata"] = concept_catalogue(
+            data, day, files=pair
+        )
         result["name_history"] = periods is not None
         result["weeks"] = len(weeks)
         result["evidence_version"] = "structure-1"
         result["lag"] = (cut - last).days
         if (
             index != index_stamp()
+            or concepts != concept_stamp()
             or _stamp(refs) != stamps
             or manifest_stamp != (_stamp([manifest]) if manifest.exists() else ())
         ):
@@ -964,4 +1019,6 @@ def snapshot(data, as_of=None):
             result, ensure_ascii=False, allow_nan=False, separators=(",", ":")
         ).encode()
 
-    return _singleflight((data, cut, enabled, manifest_stamp, stamps, index), compute)
+    return _singleflight(
+        (data, cut, enabled, manifest_stamp, stamps, index, concepts), compute
+    )

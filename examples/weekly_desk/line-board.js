@@ -103,13 +103,15 @@ function lbResults(rows,ui){
 
 function wdLineBoard(s,ui){
   const rows=lbIndustries(s,ui),mode=lbMode(rows,ui)
-  const pulse=s.lines?.pulse&&typeof pdFeed==='function'&&(pdFeed(ui,s).length||s.lines.pulse.archive.length)
+  const pulse=s.lines?.pulse&&typeof pdDirections==='function'&&
+    (pdDirections(ui,s).length||s.lines.pulse.archive?.length||s.lines.pulse.coverage)
   const active=pulse&&!ui.lineMode
   const tab=(key,label)=>{
     const count=rows.some(r=>lbKnown(r.group,key))?rows.filter(r=>r.group[key]===true).length:'待补'
     return `<button type="button" data-lb-mode="${key}" aria-pressed="${!active&&mode===key}">${label} ${count}</button>`
   }
-  const tabs=rows.length?(pulse?'<button type="button" data-lb-mode="pulse" aria-pressed="'+!!active+'">主线变化</button>':'')+tab('early','提前观察')+tab('lasting','半年领先'):''
+  const tabs=(pulse?'<button type="button" data-lb-mode="pulse" aria-pressed="'+!!active+'">主线变化</button>':'')+
+    (rows.length?tab('early','提前观察')+tab('lasting','半年领先'):'')
   const status=s.linesLoading?'正在读取本周行业资料…':s.linesError||'暂无可核对的当周二级行业资料，可查看细分周榜。'
   return `<div class="ml-panel lb-board" data-line-board>
     <div class="row wrap ml-toolbar">
@@ -124,7 +126,7 @@ function wdLineBoard(s,ui){
 
 function wdBindLineBoard(node,s,ui){
   const board=node.querySelector('[data-line-board]'),search=board?.querySelector('[data-lb-search]')
-  if(!search)return
+  if(!search){if(board?.querySelector('[data-pulse]'))pdBind(node,s,ui);return}
   const rows=lbIndustries(s,ui),results=board.querySelector('[data-lb-results]')
   if(results)ui.lineMode=lbMode(rows,ui)
   if(!results)pdBind(node,s,ui)
@@ -141,6 +143,7 @@ function wdBindLineBoard(node,s,ui){
         ui.lineBoardQuery=''
         node.innerHTML=wdLineBoard(s,ui)
         wdBindLineBoard(node,s,ui)
+        node.querySelector('[data-lb-mode="'+tab.dataset.lbMode+'"]')?.focus({preventScroll:true})
         return
       }
       ui.lineMode=tab.dataset.lbMode

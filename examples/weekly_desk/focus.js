@@ -312,7 +312,7 @@ function fcDetail(ui,s,k,item){
     <div class="row wrap"><div class="flex wrap"><h2>${esc(r.name||k)}</h2><small>${k.slice(0,6)} · ${esc(r.l3_name||r.l1_name||'行业待补')}</small></div>
     <div class="flex"><b class="fc-price">${num(daily?.close??r.close)}</b>${ret(item?.change??ratio(r.close,r.prev_close),2)}<small>${item?esc(daily.day.slice(5))+' 周中':'周收'}</small></div></div>
     <div class="row wrap fc-sub"><div class="flex wrap">${tag(esc(signal),row?.reason==='alert'?'violet':'blue')}
-       ${row?.focus?.name?btn('wfLine:'+row.focus.index+':'+row.focus.part,esc(row.focus.name),'next','link'):''}
+       ${row?.focus?.name?btn('pdOpen:'+pdLink(s.lines.pulse,row.focus.index,row.focus.part,k),esc(row.focus.name),'next','link'):''}
        <small>${pos}</small>${extra}</div>${tag(esc(action),color)}</div>
     <div class="row wrap fc-level"><b>${item||row?.focus?.name?'周收复核':'下周关注'}　${esc(level)}</b>
       <div class="flex">${[26,52].map(n=>`<button class="ch${ui.fcBars===n?' on':''}" data-a="fcBars:${n}" aria-pressed="${ui.fcBars===n}">${n} 根</button>`).join('')}</div>

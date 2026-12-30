@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 const req=createRequire(new URL('../../frontend/package.json',import.meta.url))
 const {JSDOM}=req('jsdom')
-const files=['weekly_desk','swing','layout','recap','line-track','line-board','line-evidence','pulse','pulse-panel','pulse-nav','workbench','lifecycle']
+const files=['weekly_desk','swing','layout','recap','line-track','line-board','line-evidence','pulse','pulse-evidence','pulse-panel','pulse-nav','workbench','lifecycle']
 const code=(await Promise.all(files.map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const setup=Function(code.replace('export default weeklyDeskPack','')+';return {pdAdd,pdFeed,pdExport,wdOmit,wdPreferences,wdLineBoard,wdBindLineBoard,pdPanel,pdKeys,wdWeekPicks}')
 const {pdAdd,pdFeed,pdExport,wdOmit,wdPreferences,wdLineBoard,wdBindLineBoard,pdKeys}=setup()

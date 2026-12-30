@@ -41,7 +41,9 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
     vwSignal(item)+wdPosition(x,true)+'<div data-shift-for="'+k+'">'+wdShiftDetail(s,k)+'</div>'+
     wdWaveDetail(ui,s,k,true)+notes+evidence,'data-vw-evidence')
   const diagnosis='<div class="vw-diagnosis" data-vw-diagnosis="'+k+'">'+
-    '<div data-vw-anchors>'+vwAnchors(view)+'</div>'+(typeof pdStockNote==='function'?pdStockNote(ui,s,k):'')+'<div data-vw-signals>'+vwFacts(view)+'</div>'+
+    '<div data-vw-anchors>'+vwAnchors(view)+'</div>'+(typeof pdStockNote==='function'?pdStockNote(ui,s,k):'')+
+    (typeof leaderTrail==='function'?'<div data-leader-trail="'+esc(k)+'">'+leaderTrail(ui,s,k)+'</div>':'')+
+    '<div data-vw-signals>'+vwFacts(view)+'</div>'+
     '<div data-vw-record>'+vwRecord(vwCarry(ui,s,k))+'</div>'+
     vwHolding(ui,s,view)+(ui.lineView&&s.lines?ltStrip(ui,s,k):'')+'<div data-rank-for="'+k+'">'+wdRankStory(s,k)+'</div>'+
     (ui.replay||typeof lcStock!=='function'?'':'<div data-lc-stock="'+k+'">'+lcStock(s,k)+'</div>')+
