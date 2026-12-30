@@ -22,6 +22,17 @@ def register_weekly(mcp, has, call):
     if has("read:research"):
 
         @mcp.tool()
+        def get_research_delta(
+            scope_id: str | None = None, symbol: str | None = None,
+            as_of: str | None = None, prior_to: str | None = None,
+            offset: int = 0, limit: int = 20,
+        ) -> str:
+            """敏感。仅在授权复核时读取已存主线、增量和失效条件。可用 scope_id 查方向，或用 symbol 查个股。
+            未指定对象时列出方向档案。指定方向时可用 prior_to 只取该日之前的综合和更新记录。
+            检查 through、when、backfilled，后填不能当作事前证据。反方独立研究禁用。"""
+            return read("research-delta", locals())
+
+        @mcp.tool()
         def get_research_history(
             symbol: str | None = None, as_of: str | None = None, limit: int = 5, offset: int = 0
         ) -> str:
@@ -44,12 +55,32 @@ def register_weekly(mcp, has, call):
 
         @mcp.tool()
         def save_research_result(result: dict, as_of: str, watch: list[str]) -> str:
-            """仅按用户授权追加本机研究。result 填完整 response_template，as_of 传原 meta.as_of。
-            watch 明确列出此任务继续跟踪的代码，空列表表示仅存档并移出研究跟踪。不得包含账户或交易记录。"""
+            """仅按用户授权追加本机研究。result 填完整 response_template。不得含账户或交易记录。
+            个股任务用 meta.as_of，watch 列出跟踪代码，空列表移出这些股票。
+            主线任务用 research_task.as_of，watch 必须为空，独立留存，不改变个股列表。"""
             return call("POST", prefix + "research-result", params={"as_of": as_of},
                         json={"result": result, "watch": watch}, timeout=180)
 
     if has("read:weekly"):
+
+        @mcp.tool()
+        def get_mainline_context(
+            scope_id: str | None = None, as_of: str | None = None, q: str | None = None,
+            lane: Literal["overview", "industry", "valuation", "challenge", "update"] = "overview",
+            offset: int = 0, limit: int = 40,
+        ) -> str:
+            """5.40 公开主线。先用 q 搜索目录，再以 scope_id 和同一 as_of 取任务与回传模板。
+            区分周收 day 和盘后 through。产业、估值、独立反方和更新各自取任务，反方不读取已有判断。
+            仅价格与标签，不代表真实需求、资金主体或交易信号。"""
+            return read("mainline-context", locals())
+
+        @mcp.tool()
+        def get_mainline_changes(
+            scope_id: str | None = None, as_of: str | None = None,
+            offset: int = 0, limit: int = 40,
+        ) -> str:
+            """5.40 公开变化。看周收领先股变动、相邻盘后交易日的同股新增和退出。空值不能推断为零。"""
+            return read("mainline-changes", locals())
 
         @mcp.tool()
         def explore_research_theme(

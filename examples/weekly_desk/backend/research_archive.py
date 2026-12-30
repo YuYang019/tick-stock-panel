@@ -254,6 +254,10 @@ def review(view, symbol=None, watched=False):
 
 
 def register(internal, api, view, context):
+    from . import mainline_archive
+
+    mainline_archive.register(internal, api, view, context)
+
     @api.get("/research-universe")
     def universe(
         q: Annotated[str, Query(min_length=1, max_length=64)],
@@ -318,8 +322,10 @@ def register(internal, api, view, context):
         return narratives.reaction(v, symbol, event_at)
 
     @api.post("/research-result")
-    def save(payload: Submission, v=Depends(view)):
+    def save(payload: Submission | mainline_archive.Submission, v=Depends(view)):
         """追加研究版本。仅跟踪 watch 指定公司，重复发送相同结果不会生成副本。"""
+        if isinstance(payload, mainline_archive.Submission):
+            return mainline_archive.save(v, payload)
         r = payload.result
         peers = ",".join(x.symbol for x in r.findings if x.symbol != r.symbol)
         task = research_task.build(v, r.symbol, r.mode, peers)

@@ -64,6 +64,32 @@ async def check(client, options):
     if not concept:
         raise RuntimeError("该股无概念，需补齐当期归档或指定 --concept")
     await call("get_concept_members", concept=concept, size=2)
+    if options.mainline:
+        if {"get_research_delta", "save_research_result"} & names:
+            raise RuntimeError("公开验收不应加载研究读写工具")
+        directory = await call("get_mainline_context", q=options.mainline, limit=10)
+        if not directory["items"]:
+            raise RuntimeError("未找到当周可研究的方向，请另选关键词")
+        key = directory["items"][0]["scope_id"]
+        moves = await call("get_mainline_changes", scope_id=key)
+        if moves["through"] != directory["through"] or moves["total"] != 1:
+            raise RuntimeError("方向变化日期或数量不匹配")
+        sample, assignments = None, set()
+        for lane in ("overview", "industry", "valuation", "challenge", "update"):
+            report = await call("get_mainline_context", scope_id=key, lane=lane)
+            task = report["research_task"]
+            if (task["scope_id"] != key or task["through"] != directory["through"]
+                    or task["lane"] != lane or task["response_template"]["task_id"] != task["task_id"]
+                    or "approved_previous" in report or "approved_previous" in task):
+                raise RuntimeError("分工、截止日期或模板不一致")
+            fixed = (task["evidence_id"], task["symbols"])
+            if sample and sample != fixed:
+                raise RuntimeError("分工未使用同一份公开证据")
+            sample = fixed
+            assignments.add(task["task_id"])
+        if len(assignments) != 5:
+            raise RuntimeError("分工任务没有独立标识")
+        print("MAINLINE PASS", directory["through"], len(sample[1]), "家，五种分工")
     if options.demo_advice:
         example = await call(
             "get_trade_advice",
@@ -87,6 +113,7 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", action="store_true", help="核对 5.6 的结构证据、评分和确认时点")
     parser.add_argument("--as-of", help="YYYY-MM-DD")
+    parser.add_argument("--mainline", help="5.40 起，按关键词核对主线、变化及五种公开研究任务")
     parser.add_argument("--symbol", default="001309.SZ")
     parser.add_argument("--concept", help="东财概念全名，默认选用该股首个概念")
     parser.add_argument(

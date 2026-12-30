@@ -14,6 +14,8 @@ REGIME = "/api/regime/latest"
 EXT_ROWS = "/api/ext-data/{config_id}/rows"
 WEEKLY = "/api/extensions/research.weekly-desk/v1/"
 WEEKLY_TOOLS = {
+    "get_mainline_context": ("mainline-context", dict(q="算力")),
+    "get_mainline_changes": ("mainline-changes", dict(offset=0, limit=3)),
     "get_research_universe": ("research-universe", dict(q="PCB")),
     "get_research_context": ("research-context", dict(symbol="300476.SZ")),
     "get_weekly_candidates": (
@@ -60,12 +62,22 @@ def test_weekly_desk_public_contract(monkeypatch, tmp_path):
         assert not required_scope("GET", path)
         assert path not in public
 
-    for endpoint in ("cohort-review", "recent-picks", "market-cycle", "mainline-tracking"):
+    for endpoint in (
+        "cohort-review",
+        "recent-picks",
+        "market-cycle",
+        "mainline-tracking",
+    ):
         path = f"/api/extensions/{extension.EXTENSION_ID}/{endpoint}"
         assert path not in public and path not in app.openapi()["paths"]
         assert not required_scope("GET", path)
 
-    private = {"research-history", "research-changes", "research-watchlist"}
+    private = {
+        "research-history",
+        "research-changes",
+        "research-watchlist",
+        "research-delta",
+    }
     names = [value[0] for value in WEEKLY_TOOLS.values()] + [
         "advice",
         "research-result",
@@ -205,6 +217,7 @@ async def verify_mcp():
             assert set(listed) == {
                 "get_research_history",
                 "get_research_changes",
+                "get_research_delta",
                 "get_research_watchlist",
             }
             for name in listed:

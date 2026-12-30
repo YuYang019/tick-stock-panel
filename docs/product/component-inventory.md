@@ -22,6 +22,7 @@
 | 组合风险 | [分项](../../examples/weekly_desk/backend/portfolio_risk.py)、[判断](../../examples/weekly_desk/backend/review_decision.py)、[账户页](../../examples/weekly_desk/portfolio.js) | 缺资金只限制依赖资金的结果。当前仓不写入公共名单或模拟 |
 | 同周研究与后续复核 | [名单与对比](../../examples/weekly_desk/reading.js)、[路径及复核](../../examples/weekly_desk/backend/reading.py)、[固定研究结果](../../examples/weekly_desk/study.js) | 原周快照只含当时可见数据。后续周收独立请求，公开包不含复核结果或私人顺序 |
 | 行业变化、趋势质量与爆发力 | [行业事件](../../examples/weekly_desk/backend/mainlines.py)、[行业视图](../../examples/weekly_desk/mainlines.js)、[评分](../../examples/weekly_desk/backend/quality.py) | 当周市场横截面与启动周固定样本分开。旧版质量只作同周对照，爆发力不重复加分。主线全榜与原轮动接口分别查询 |
+| 主线深研与复核 | [公开投影](../../examples/weekly_desk/backend/mainline_context.py)、[归档与对照](../../examples/weekly_desk/backend/mainline_archive.py)、[分工与预览](../../examples/weekly_desk/mainline-study.js)、[回传与摘要](../../examples/weekly_desk/mainline-report.js) | 公共任务与私人研究分开，三方共用样本，不改变推荐与个股跟踪 |
 | 金融 Agent 深研 | [公开任务](../../examples/weekly_desk/backend/research_task.py)、[预览和本机档案](../../examples/weekly_desk/deep_research.js)、[同周证据](../../examples/weekly_desk/backend/evidence.py) | 默认公开参数。带回结论时检查任务、公司与时间。档案不进入正式规则和个人交易 |
 | 趋势候选与限制 | [默认条件](../../examples/weekly_desk/backend/participation.py)、[图旁结论与切换](../../examples/weekly_desk/participation.js) | 先取完整默认趋势池，再比对公开十只。沿用单一主图，分类、翻页和个人试算相互隔离。 |
 | 阅读名额与首达次序 | [按时点比较](../../examples/weekly_desk/backend/reading_lab.py)、[名单对照](../../examples/weekly_desk/comparison.js) | 每种方法独立排除过去四周，换入与挤出同时列。结果只进复盘，补算不能充当前瞻。 |

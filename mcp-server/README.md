@@ -49,6 +49,14 @@ uv --directory mcp-server run --frozen python smoke_test.py
 
 ### 可选的周线观察台
 
+0.3.3 配合本次更新的宿主网关和周线观察台 5.40.0，支持[主线深研与增量复核](../docs/research/weekly-mainline-research-540.md)。建议给新任务或独立反方单独配置 `read:weekly` 令牌。用 `get_mainline_context(q=...)` 检索方向，再按 `scope_id` 和相同的 `as_of` 取任务。复核基准另授 `read:research`，会开放研究档案。明确授权追加时才授 `write:research`。主线提交使用 `research_task.as_of` 和空 `watch`，不改个股观察名单。页面复制和下载不依赖这些授权。
+
+已配置只读环境变量后，以下命令验证五种分工、相同样本和独立回传模板。按本地行情替换日期、股票和方向关键词。
+
+```bash
+uv --directory mcp-server run --frozen python weekly_smoke.py --as-of 2026-12-29 --symbol 300454.SZ --mainline 网络安全
+```
+
 5.23 的 `read:weekly` 支持 `get_market_mainlines` 行业全榜与启动跟踪（核对返回的 scope 为 mainlines），以及 `get_weekly_candidates(route="burst")` 爆发力榜。使用[对应版本的扩展](../docs/research/weekly-agent.md)，更新客户端代码后重启 MCP。原轮动接口仍只返回部分事件。
 
 5.15 沿用 `read:weekly`，可传有时区的首发时间给 `get_catalyst_reaction` 核对事件后 1 和 5 个收盘。行业研究增加相对表现、市场预期与路线问题。见[口径和使用流程](../docs/research/weekly-desk-515.md)。
@@ -57,7 +65,7 @@ uv --directory mcp-server run --frozen python smoke_test.py
 
 5.13 的 `get_stock_weekly_profile` 可传 `include_research=true`。同时传 `mode="compare", compare="600000.SH"` 可加入对照公司。研究结论由用户在页面预览并导入。单独使用财报工具需要 `read:market`，详见[任务格式和披露时点](../docs/research/weekly-agent.md)。
 
-安装本 fork 的工作台和周线观察台 5.3 后，设置 `TSP_SCOPES=read:weekly` 可启用七个工具。加上 `,read:advice` 启用试算。需同步给实际 Token 授权。默认配置保持原样。只查周线时使用专门的真实连接测试，避免通用冒烟脚本因跳过无关工具而误判成功。
+按需安装本 fork 的工作台和兼容的周线观察台，设置 `TSP_SCOPES=read:weekly` 启用周线查询。加上 `,read:advice` 启用试算。需同步给实际 Token 授权。默认配置保持原样。只查周线时使用专门的真实连接测试，避免通用冒烟脚本因跳过无关工具而误判成功。
 
 ```bash
 uv --directory mcp-server run --frozen python weekly_smoke.py --as-of 2025-12-26 --symbol 001309.SZ --concept 存储芯片
@@ -88,6 +96,9 @@ uv --directory mcp-server run --frozen python weekly_smoke.py --as-of 2025-12-26
 | | `get_recent_alerts` | 最近告警 |
 | `read:weekly` | `get_weekly_candidates` / `get_early_alerts` / `get_sector_rotation` | 完整候选、启动预警、行业轮动 |
 | | `get_stock_weekly_profile` / `get_signal_history` / `get_concept_members` / `get_weekly_risk` | 个股量价、信号历史、概念和风险。5.12 可对 get_stock_weekly_profile 设置 include_lifecycle=true 查询最近 52 周公开节点和归档覆盖 |
+| | `get_mainline_context` / `get_mainline_changes` | 主线公开样本、分工和变化 |
+| `read:research` | `get_research_delta` | 有授权时读取已存判断与新事实 |
+| `write:research` | `save_research_result` | 追加个股或主线研究版本 |
 | `read:advice` | `get_trade_advice` | 只按传入的已核对账户试算，无权读取账户或下单 |
 | `read:ext` | `list_ext_tables` / `query_ext_table` | 自有数据表查询 |
 | `write:ext` | `write_ext_rows` | 写入扩展表 (进入策略数据面, 慎授) |

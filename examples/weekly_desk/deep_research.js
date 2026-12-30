@@ -452,7 +452,7 @@ function drArchive(node,ctx,ui,s,k,changed){
     const state=k?drLookup(store,k,s.day):null
     const reasons=state?.r?drTriggers(store,state.r,s,k):[]
     node.innerHTML=`<div class="row wrap"><h2>${k?esc(s.stocks[k]?.name||k):'全部公司'} · ${rows.length} 份判断</h2>
-     <div class="flex wrap">${k?btn('archive','全部档案','list','link'):''}${k&&s.stocks[k]?btn('refreshStudy:'+k,'复核新变化','agent','link'):''}</div></div>
+     <div class="flex wrap">${typeof mrOpen==='function'?btn('mrRecords','主线档案','book','link'):''}${k?btn('archive','全部档案','list','link'):''}${k&&s.stocks[k]?btn('refreshStudy:'+k,'复核新变化','agent','link'):''}</div></div>
      <p>手动导入保存在本浏览器，Agent 归档保存在 Stock 服务。来源及结论仍须人工核实。${store.unavailable?'服务档案暂不可用，请刷新。':''}${drCoverage(s)}。</p>
      ${reasons.length?'<div class="hint amber mt">本次需复核　'+esc(reasons.join('　·　'))+'</div>':''}
      <div role="status" class="dr-message">${esc(store.blocked?'浏览器存储不可用，请检查站点数据':text)}</div>

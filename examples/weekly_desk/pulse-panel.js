@@ -102,10 +102,11 @@ function pdWatch(ui,s,g){
 function pdPanel(ui,s){
   const state=pdSelected(ui,s),{selected,part,g,unavailable}=state,p=s.lines.pulse
   const {btn}=weeklyUI
+  const study=typeof mrAllowed==='function'&&g&&mrAllowed(p,g)&&!selected.history
   const stamp=p.follow?p.follow+' 盘后':'仅完整周'
   const wrap=content=>`<section data-pulse>
     <div class="row wrap pd-date"><small>${esc(p.day)} 周收 · ${p.saved?'当周留存':'行情重建'} · ${esc(stamp)} · ${esc(pdScopeStatus(p))}</small>
-      <div class="flex wrap">${btn('pdArchive','原批轨迹','history','link')}${btn('prefs','研究偏好','filter','link')}</div></div>
+      <div class="flex wrap">${typeof mrOpen==='function'?btn('mrArchive','主线档案','book','link'):''}${btn('pdArchive','原批轨迹','history','link')}${btn('prefs','研究偏好','filter','link')}</div></div>
     <div class="pd-layout">${pdRail(ui,s,state)}<section class="panel pd-content" tabindex="-1">${content}</section></div></section>`
   if(!g)return wrap(`<p class="empty">${unavailable?'原方向或分支已变化，请重新选择。':'请从列表中选择方向。'}</p>`+
     btn('pdSection:front','返回重点方向','back','link'))
@@ -117,7 +118,7 @@ function pdPanel(ui,s){
       ${pair?btn('pdBranchCompare','对比两组','','link'):''}</div>`
   const [headline,detail]=pdStatus(p,g)
   return wrap(`<div class="row wrap"><div class="flex wrap"><h2>${esc(title)}</h2>${pdStage(g)}</div>
-    <div class="flex wrap">${btn('pdCompare','同屏对照','','link')}${btn('pdExport','导出依据','','link')}</div></div>
+    <div class="flex wrap">${study?btn('mrTask','深研方向','agent','btn primary'):''}${btn('pdCompare','同屏对照','','link')}${btn('pdExport','导出依据','','link')}</div></div>
     ${pdHistoryNote(p,selected)}${sub}<h3 class="pd-headline">${esc(headline)}</h3><p>${esc(detail)}</p>
     ${pdCharts(p,g)}${pdPeerLink(ui,s,selected,g)}
     ${pdWatch(ui,s,g)}

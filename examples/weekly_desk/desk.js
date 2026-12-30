@@ -58,7 +58,7 @@ function mountDesk(el,ctx){
         (doc.activeElement===doc.body||target.contains(doc.activeElement)))main.focus({preventScroll:true})
     })
   },true)
-  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}${typeof lcStyle==='string'?lcStyle:''}${typeof pdStyle==='string'?pdStyle:''}${typeof wfStyle==='string'?wfStyle:''}</style><div class="wd5">
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${typeof mrStyle==='string'?mrStyle:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}${typeof lcStyle==='string'?lcStyle:''}${typeof pdStyle==='string'?pdStyle:''}${typeof wfStyle==='string'?wfStyle:''}</style><div class="wd5">
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
@@ -848,6 +848,17 @@ function mountDesk(el,ctx){
       if(!plan)return toast('当前使用原名单')
       const sheet=drawer('本周重点 · 入选与让位',wfExplain(ui,data,plan))
       sheet.closest('.sheet').classList.add('recap-wide')
+      return
+    }
+    if(data&&viewer&&['mrTask','mrArchive','mrRecords'].includes(a)&&typeof mrOpen==='function'){
+      const group=a==='mrTask'?pdSelected(ui,data).g:null
+      const old=$('#sheet-content')
+      if(a==='mrTask'&&(!group||old?.pdSnapshot!==data.lines?.pulse||!mrAllowed(data.lines.pulse,group)))
+        return toast('方向或资料已变化，请回到主线重新核对')
+      const pos=old&&pdPosition(old)
+      const node=drawer(group?'主线深研':'主线档案','')
+      node.pdParent=pos
+      releaseSheet=mrOpen(node,ctx,data,group,go,toast,a==='mrRecords'?'stock':'board')
       return
     }
     if(data&&viewer&&a.startsWith('pd')&&typeof pdAction==='function')return pdAction(action,{ui,s:data,drawer,close,openStock,root,toast,go})
