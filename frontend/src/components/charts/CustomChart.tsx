@@ -8,9 +8,11 @@ import { MA_OUTPUTS } from '@/lib/chartLayout'
 import type { DailyChartProps } from '@/lib/chart-types'
 import { loadChartIndicatorLibrary } from '@/lib/chart-indicator-library'
 import {
-  indicatorBars, indicatorSourceIdentity, resolveChartIndicators,
-  type ChartIndicatorDefinition, type IndicatorEvaluationRequest, type IndicatorLibraryResponse, type IndicatorView,
+  hasExternalFields, resolveChartIndicators,
+  type ChartIndicatorDefinition, type IndicatorLibraryResponse, type IndicatorView,
 } from '@/lib/custom-chart-indicators'
+import { cnToday } from '@/lib/kline'
+import { chartSourceKey, indicatorSnapshot } from '@/lib/chartIndicatorQuery'
 import { LightweightDaily } from './LightweightDaily'
 import { LightweightIntraday, type LightweightIntradayProps } from './LightweightIntraday'
 
@@ -25,18 +27,26 @@ function isStandardMA(d: ChartIndicatorDefinition) {
     && d.outputs.every(o => MENU_MA.some(m => m.key === o.key && m.formula === o.formula.replace(/\s/g, '').toUpperCase()))
 }
 
+// 当日扩展表的收盘归档可以晚于最后一根 K 线到达。仅前台有可见扩展指标时，
+// 在北京时间 15:10 起每分钟重算一次，16:00 停止，复用现有查询和缓存。
+function closeRefreshInterval(day: string): number | false {
+  const now = Date.now()
+  if (now >= Date.parse(`${day}T16:00:00+08:00`)) return false
+  return Math.max(60_000, Date.parse(`${day}T15:10:00+08:00`) - now)
+}
+
 function useIndicators(
   symbol: string,
   libraryView: IndicatorView,
   sourceRows: readonly object[],
-  revision?: string | number,
+  source: string,
   evalTimeframe: IndicatorView = libraryView,
   periodCode?: number,
   includeMenuMA = false,
 ) {
   const queryClient = useQueryClient()
   const library = useQuery({ queryKey: QK.chartIndicatorLibrary, queryFn: loadChartIndicatorLibrary, staleTime: 10_000, retry: 1 })
-  const definitions = useMemo(() => {
+  const configured = useMemo(() => {
     const resolved = resolveChartIndicators(library.data?.library, libraryView)
     if (!includeMenuMA) return resolved
     // 只补齐计算请求中的标准 MA，复用历史预热和缓存。保留原配色、已编辑的公式和保存的方案。
@@ -44,40 +54,38 @@ function useIndicators(
       ...d, outputs: MENU_MA.map(m => d.outputs.find(o => o.key === m.key) ?? m),
     } : d)
   }, [library.data?.library, libraryView, includeMenuMA])
+  const snapshot = useMemo(
+    () => indicatorSnapshot(symbol, evalTimeframe, configured, sourceRows, source, periodCode),
+    [symbol, evalTimeframe, configured, sourceRows, source, periodCode],
+  )
+  const definitions = snapshot.body.definitions
   const visibleIds = useMemo(() => new Set(library.data?.library.views[libraryView].filter(s => s.visible !== false).map(s => s.id)), [library.data?.library, libraryView])
   const expectedSubplots = useMemo(
     () => definitions.filter(d => visibleIds.has(d.id) && d.pane === 'sub').length,
     [definitions, visibleIds],
   )
-  const active = definitions.length > 0
-  const bars = useMemo(() => active ? indicatorBars(sourceRows, evalTimeframe) : [], [sourceRows, evalTimeframe, active])
-  const program = useMemo(() => JSON.stringify(definitions), [definitions])
-  const source = `${indicatorSourceIdentity(sourceRows)}:${revision ?? ''}`
-  const snapshot = useMemo(() => ({ symbol, view: evalTimeframe, program, source, periodCode,
-    body: {
-      symbol,
-      timeframe: evalTimeframe,
-      ...(periodCode != null ? { period_code: periodCode } : {}),
-      definitions,
-      rows: bars,
-    } satisfies IndicatorEvaluationRequest,
-  }), [symbol, evalTimeframe, program, source, periodCode, definitions, bars])
-  const [ready, setReady] = useState(snapshot)
+  const { program } = snapshot
+  const [debounced, setDebounced] = useState(snapshot)
+  // 预取或回看命中时，首帧直接使用目标股票的指标；仅未命中时防抖。
+  const cached = queryClient.getQueryData(snapshot.options.queryKey) !== undefined
+  const ready = cached ? snapshot : debounced
   useEffect(() => {
-    // 命中前端缓存时零延迟切入，避免来回切股时副图闪退；未缓存时保留短防抖合并快切。
-    if (queryClient.getQueryData(QK.chartIndicatorValues(snapshot.symbol, snapshot.view, snapshot.program, snapshot.source, snapshot.periodCode)) !== undefined) {
-      setReady(snapshot)
+    if (cached) {
+      setDebounced(snapshot)
       return
     }
-    const timer = setTimeout(() => setReady(snapshot), 60)
+    const timer = setTimeout(() => setDebounced(snapshot), 60)
     return () => clearTimeout(timer)
-  }, [queryClient, snapshot])
+  }, [cached, snapshot])
   const sameContext = ready.symbol === symbol && ready.view === evalTimeframe && ready.program === program && ready.periodCode === periodCode
+  const lastDay = ready.body.rows.at(-1)?.time
+  const watchClose = sameContext && evalTimeframe === 'daily' && !!lastDay
+    && definitions.some(d => visibleIds.has(d.id) && hasExternalFields(d)) && lastDay === cnToday()
   const values = useQuery({
-    queryKey: QK.chartIndicatorValues(ready.symbol, ready.view, ready.program, ready.source, ready.periodCode),
-    queryFn: ({ signal }) => api.evaluateChartIndicators(ready.body, signal),
+    ...ready.options,
+    refetchInterval: watchClose ? () => closeRefreshInterval(lastDay) : false,
+    refetchOnWindowFocus: watchClose,
     enabled: sameContext && !!symbol && ready.body.rows.length > 0 && ready.body.definitions.length > 0 && visibleIds.size > 0,
-    staleTime: Infinity, gcTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false,
     placeholderData: (previous, query) => query?.queryKey[1] === symbol && query.queryKey[2] === evalTimeframe && query.queryKey[3] === program && (query.queryKey[5] as number | undefined) === periodCode
       && previous?.times[0] === ready.body.rows[0]?.time && previous.times.length <= ready.body.rows.length ? previous : undefined,
   })
@@ -153,9 +161,10 @@ function IndicatorControls({ state, symbol, view, rows, notice, evalTimeframe, p
 export function CustomDaily(props: DailyChartProps) {
   const source = props.indicatorRows ?? EMPTY_ROWS
   const evalTimeframe: IndicatorView = props.timeMode === 'minute' ? 'minute' : 'daily'
+  const sourceKey = props.indicatorSource ?? chartSourceKey(source, props.indicatorRevision)
   const { maLines, showMA } = props
   const includeMenuMA = maLines != null && showMA != null
-  const state = useIndicators(props.symbol ?? '', 'daily', source, props.indicatorRevision, evalTimeframe, props.periodCode, includeMenuMA)
+  const state = useIndicators(props.symbol ?? '', 'daily', source, sourceKey, evalTimeframe, props.periodCode, includeMenuMA)
   const preset = includeMenuMA ? state.definitions.find(isStandardMA) : undefined
   const values = useMemo(() => {
     if (!preset || !state.result) return state.result
@@ -188,7 +197,8 @@ export function CustomDaily(props: DailyChartProps) {
 
 export function CustomIntraday(props: LightweightIntradayProps) {
   const source = useMemo(() => props.sessions?.flatMap(s => s.rows) ?? props.data ?? EMPTY_ROWS, [props.sessions, props.data])
-  const state = useIndicators(props.symbol, 'minute', source, props.indicatorRevision)
+  const sourceKey = props.indicatorSource ?? chartSourceKey(source, props.indicatorRevision)
+  const state = useIndicators(props.symbol, 'minute', source, sourceKey)
   const subplots = state.result?.results.filter(r => r.pane === 'sub').length ?? 0
   const reservedBottomSpace = Math.max(0, state.expectedSubplots - subplots) * CHART_LAYOUT.subPaneSlot
   return <LightweightIntraday {...props} mainTimeAxis showVolume={false}

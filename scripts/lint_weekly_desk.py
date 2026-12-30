@@ -160,6 +160,9 @@ def backend():
             "-m",
             "ruff",
             "check",
+            # Keep the existing weekly checks stable across Ruff 0.17 default changes.
+            "--select",
+            "E4,E7,E9,F",
             "examples/weekly_desk",
             "scripts/check_agent_skills.py",
             "scripts/check_ui_contracts.py",

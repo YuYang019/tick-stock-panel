@@ -97,9 +97,10 @@ def _compute_subscores(metrics: dict) -> dict:
     )
 
     # 投机维度
+    seal_rate = metrics.get("seal_rate")
     speculation = (
         _score(metrics.get("limit_up", 0), 35, 97) * 0.30     # 涨停数 p15/p85
-        + _score((metrics.get("seal_rate", 0.5) or 0.5) * 100, 57, 75) * 0.40  # 封板率 p15/p85
+        + _score(50 if seal_rate is None else seal_rate * 100, 57, 75) * 0.40  # 封板率 p15/p85
         + _score(metrics.get("max_consecutive", 0), 4, 9) * 0.30  # 连板高度 p15/p85
     )
 
@@ -110,9 +111,10 @@ def _compute_subscores(metrics: dict) -> dict:
     resilience = 100 - _score(metrics.get("strong_down_pct", 0), 2, 18)
 
     # 趋势维度
+    above_ma20 = metrics.get("above_ma20_pct")
     trend = (
         _score(metrics.get("index_pct", 0) * 100, -2.5, 2.5) * 0.50  # 指数涨幅(对称)
-        + _score((metrics.get("above_ma20_pct", 0.5) or 0.5) * 100, 22, 76) * 0.50  # MA20上方 p15/p85
+        + _score(50 if above_ma20 is None else above_ma20 * 100, 22, 76) * 0.50  # MA20上方 p15/p85
     )
 
     score = (
@@ -284,7 +286,7 @@ def _aggregate_daily(df: pl.DataFrame, index_pct_map: dict | None = None) -> pl.
             "down_count": down,
             "up_ratio": (up / down) if down > 0 else (float(up) if up > 0 else 1.0),
             "index_pct": index_pct_map.get(r["date"], 0.0),
-            "above_ma20_pct": ma20_above,
+            "above_ma20_pct": ma20_above if valid_cnt else None,
             "total_amount": r.get("total_amount", 0) or 0,
             "avg_turnover": r.get("avg_amount", 0) or 0,
             # 新模型所需(对齐看板)
@@ -328,7 +330,8 @@ def _aggregate_daily(df: pl.DataFrame, index_pct_map: dict | None = None) -> pl.
             # 梯队指标(阶段判定所需); phase 由 refresh_phase_labels 统一重标
             **finalize_ladder_row(r),
         })
-    return pl.DataFrame(rows) if rows else pl.DataFrame()
+    # 晋级样本不足时可能连续上百天没有比率，不能把整列推断成 Null。
+    return pl.DataFrame(rows, schema_overrides={"promo_rate": pl.Float64}) if rows else pl.DataFrame()
 
 
 # 全量回填分批参数(控制内存峰值) —— 实际值从用户偏好读取(preferences.get_regime_*),
@@ -368,7 +371,7 @@ def _compute_batch(repo, enriched_dir, instruments, historical_shares,
     # (compute_limit_signals 文档虽提及但函数体未实际使用, 已验证可安全省去 → 省内存)
     df = compute_indicators(df, needed={"change_pct", "ma20"})
     if instruments is not None and not instruments.is_empty():
-        needed = {"signal_limit_up", "signal_limit_down", "signal_broken_limit_up"}
+        needed = {"signal_limit_up", "signal_limit_down", "signal_broken_limit_up", "consecutive_limit_ups"}
         if "raw_close" in df.columns:
             needed.update({"limit_up_price", "limit_down_price"})
         df = compute_limit_signals(
@@ -580,8 +583,9 @@ def run_regime_batch(repo, start: date, end: date) -> pl.DataFrame:
 
     # enriched 多日数据(优先缓存)。慢路径在每批内部完成过滤和日级聚合,
     # 避免把所有批次的个股明细同时保留到最终 group_by。
-    df = repo.get_enriched_range(start, end)
-    if df is None or df.is_empty():
+    # 缓存路径和分批重算一样，先用前一交易日算晋级率，再裁掉预热日。
+    df = repo.get_enriched_range(start, end, include_previous=True)
+    if df is None or df.is_empty() or "consecutive_limit_ups" not in df.columns:
         logger.info("regime batch: enriched cache miss [%s~%s], fallback to scan", start, end)
         result = _scan_enriched_fallback(
             repo,
@@ -595,6 +599,8 @@ def run_regime_batch(repo, start: date, end: date) -> pl.DataFrame:
             return pl.DataFrame()
     else:
         result = _aggregate_regime_batch(df, index_pct_map, excluded_symbols, repo.store.data_dir)
+        if not result.is_empty():
+            result = result.filter(pl.col("date") >= start)
     return _attach_index_observations(repo, result, start, end)
 
 

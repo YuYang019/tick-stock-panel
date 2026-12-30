@@ -7,8 +7,9 @@ It is not a backtest implementation or a license to access professional features
 ## License
 
 Tivelo-owned implementation is licensed under [PolyForm Noncommercial 1.0.0](LICENSE).
-Commercial use outside the license's permissions requires separate written
-authorization from the relevant rights holder.
+Tivelo does not offer commercial licenses. Free use under the additional
+permission in [NOTICE](NOTICE) is limited to personal study and research.
+Data providers' terms still apply.
 
 Material previously provided under [MIT](LICENSE-MIT) retains its original
 copyright and permission notices. See [NOTICE](NOTICE).

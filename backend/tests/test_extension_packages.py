@@ -202,6 +202,52 @@ def setup(registrar):
     assert not app.state.managed_extension_versions
 
 
+@pytest.mark.parametrize("mode", ["valid", "escape", "duplicate", "existing"])
+def test_managed_nested_routes_use_effective_prefix_and_check_conflicts(tmp_path, mode):
+    from fastapi import APIRouter
+
+    code = f"""
+from fastapi import APIRouter
+EXTENSION_ID = "demo.research"
+EXTENSION_API_VERSION = 1
+def setup(registrar):
+    root = APIRouter()
+    sub = APIRouter(prefix="/v1")
+    @sub.get("/status")
+    def status():
+        return "extension"
+    root.include_router(sub, prefix="/api/extensions/demo.research")
+    if {mode!r} == "escape":
+        root.include_router(sub, prefix="/api/settings")
+    if {mode!r} == "duplicate":
+        root.include_router(sub, prefix="/api/extensions/demo.research")
+    registrar.include_router(root)
+"""
+    install(ExtensionPackageStore(tmp_path), bundle(extra={"backend/extension.py": code}))
+    app = FastAPI()
+    prefix = "/api/extensions/demo.research/v1"
+    if mode == "existing":
+        existing = APIRouter()
+        existing.get("/status")(lambda: "host")
+        app.include_router(existing, prefix=prefix)
+    app.state.extension_registry = BackendExtensionRegistry()
+    app.state.extension_registry.freeze()
+    start_managed_extensions(app, ExtensionContext(1, tmp_path, SimpleNamespace()))
+    client = TestClient(app)
+    assert client.get("/api/settings/v1/status").status_code == 404
+    result = client.get(prefix + "/status")
+    if mode == "valid":
+        assert result.json() == "extension"
+        assert app.state.managed_extension_versions == {"demo.research": "1.0.0"}
+    else:
+        assert not app.state.managed_extension_versions
+        if mode == "existing":
+            assert result.json() == "host"
+        else:
+            assert result.status_code == 404
+
+
+
 def test_preview_identifies_the_pending_version_that_will_be_replaced(tmp_path):
     store = ExtensionPackageStore(tmp_path)
     install(store, bundle())

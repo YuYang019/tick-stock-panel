@@ -14,7 +14,7 @@ import re
 import sys
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -402,14 +402,63 @@ def load_evidence(data_dir: Path, run_id: str) -> dict:
     return value
 
 
-def audit_trade_timing(trades: list[dict], config: dict, backend: str) -> dict:
+def _valid_etf_fills(trade, entry_day, entry_clock, signal, stamp, depth):
+    entries = trade.get("entry_fills") or []
+    exits = trade.get("exit_fills") or []
+    times = [(str(x.get("date") or ""), str(x.get("time") or "")) for x in entries]
+    if (not times or times[0] != (entry_day, entry_clock) or times != sorted(set(times))
+            or times[-1] > (signal, stamp) or any(d != entry_day or not t for d, t in times)):
+        return False
+    for fills, total, buy in ((entries, trade.get("shares"), True), (exits, trade.get("exit_shares"), False)):
+        if any(type(x.get("shares")) is not int or x["shares"] <= 0 for x in fills):
+            return False
+        if sum(x["shares"] for x in fills) != total:
+            return False
+        for leg in fills:
+            limit, price = leg.get("limit_price"), leg.get("price")
+            if depth and limit is not None:
+                day = leg.get("date")
+                clock = trade.get("entry_signal_time") if buy else (stamp if day == signal else "09:25")
+                try:
+                    if not buy and day != signal:
+                        clock = leg.get("depth_order_time", clock)
+                        if not "09:25" <= clock <= "09:30":
+                            return False
+                    decided = datetime.fromisoformat(f"{day}T{clock}")
+                    seen = datetime.fromisoformat(leg["depth_at"])
+                    if ((seen.hour, seen.minute) < (9, 25)
+                            or clock >= leg["time"] or not 0 <= (decided - seen).total_seconds() < 60):
+                        return False
+                except (TypeError, ValueError, KeyError):
+                    return False
+            if not isinstance(price, (int, float)) or not 0 < price < float("inf"):
+                return False
+            if limit is not None and (not isinstance(limit, (int, float)) or not (price <= limit if buy else price >= limit)):
+                return False
+    return True
+
+
+def audit_trade_timing(trades: list[dict], config: dict, backend: str, *, etf_policy=None) -> dict:
     """检查已记录的信号日与成交日，不把期末估值记录当成次日信号成交。"""
     differences, compared, examples = 0, 0, []
+    post_auction = config.get("entry_execution") == "post_auction"
+    etf_intraday = (
+        backend == "minute_filter" and config.get("asset_type") == "etf"
+        and config.get("minute_exit") == "etf_intraday"
+    )
+    if etf_intraday and etf_policy is None:
+        from app.etf_rules import etf_rules
+
+        etf_policy = etf_rules()
     for trade in trades:
         for side in ("entry", "exit"):
             signal = trade.get(f"{side}_signal_date")
             fill = trade.get(f"{side}_date")
+            timed_exit = backend == "minute_filter" and bool(config.get("minute_exit"))
             if not signal or not fill:
+                if timed_exit:
+                    differences += 1
+                    compared += 1
                 continue
             signal, fill = str(signal)[:10], str(fill)[:10]
             next_open = config.get(f"{side}_fill") == "open_t+1"
@@ -418,7 +467,68 @@ def audit_trade_timing(trades: list[dict], config: dict, backend: str) -> dict:
             if side == "exit" and trade.get("exit_reason") != "signal":
                 next_open = False
             compared += 1
-            if signal > fill or (next_open and signal == fill):
+            wrong_clock = post_auction and side == "entry" and (
+                signal != fill or trade.get("entry_signal_time") != "09:26" or trade.get("entry_fill_time") != "09:30"
+            )
+            same_day_sale = post_auction and side == "exit" and fill <= str(trade.get("entry_date"))[:10]
+            if timed_exit:
+                next_open = False
+                actual = str(trade[f"{side}_date"])[11:16]
+                stamp = trade.get(f"{side}_signal_time")
+                wrong_clock = (
+                    not stamp or not actual or trade.get(f"{side}_fill_time") != actual
+                    or (signal == fill and stamp >= actual)
+                )
+                if side == "entry":
+                    order = trade.get("entry_order_time")
+                    wrong_clock = wrong_clock or signal != fill or not order or not stamp <= order < actual
+                else:
+                    entry_day = str(trade.get("entry_date") or "")[:10]
+                    same_day_sale = signal <= entry_day
+                    raw_legs = trade.get("exit_fills") or []
+                    legs = [(str(x.get("date") or "")[:10], str(x.get("time") or "")) for x in raw_legs]
+                    wrong_clock = (
+                        wrong_clock or not legs
+                        or any(not d or not t for d, t in legs)
+                        or legs[-1] != (fill, actual)
+                        or legs != sorted(set(legs))
+                    )
+                    if not wrong_clock:
+                        same_day_sale = same_day_sale or legs[0][0] <= entry_day
+                        has_leg_signals = any("signal_date" in x or "signal_time" in x for x in raw_legs)
+                        if has_leg_signals:
+                            leg_signals = [
+                                (str(x.get("signal_date") or "")[:10], str(x.get("signal_time") or ""))
+                                for x in raw_legs
+                            ]
+                            same_day_sale = same_day_sale or any(d <= entry_day for d, _ in leg_signals)
+                            wrong_clock = (
+                                any(not d or not t for d, t in leg_signals)
+                                or leg_signals[-1] != (signal, stamp)
+                                or leg_signals != sorted(leg_signals)
+                                or any(leg <= sig for leg, sig in zip(legs, leg_signals, strict=True))
+                            )
+                        else:
+                            wrong_clock = legs[0] <= (signal, stamp)
+                    if etf_intraday and not wrong_clock:
+                        # T+1 允许买入日收盘发出次日卖单。只核对真实成交是否已解锁。
+                        entry_clock = str(trade.get("entry_fill_time") or "")
+                        try:
+                            lag = etf_policy.resolve(trade["symbol"], date.fromisoformat(entry_day)).sell_lag_sessions
+                        except (ValueError, KeyError):
+                            wrong_clock = True
+                        else:
+                            same_day_sale = (
+                                (signal, stamp) < (entry_day, entry_clock)
+                                or legs[0] <= (entry_day, entry_clock)
+                                or (lag == 1 and legs[0][0] == entry_day)
+                                or trade.get("sell_lag_sessions") != lag
+                                or not _valid_etf_fills(
+                                    trade, entry_day, entry_clock, signal, stamp,
+                                    (config.get("etf_orders") or {}).get("queue") == "depth",
+                                )
+                            )
+            if wrong_clock or same_day_sale or signal > fill or (next_open and signal == fill):
                 differences += 1
                 if len(examples) < _EXAMPLES:
                     examples.append({
@@ -459,9 +569,11 @@ def runtime_version() -> dict:
     root = Path(__file__).resolve().parents[1]
     paths = [
         "backtest/evidence.py", "backtest/engine.py", "backtest/strategy.py",
-        "backtest/dynamic_daily.py", "backtest/native_minute.py",
+        "backtest/dynamic_daily.py", "backtest/native_minute.py", "backtest/minute_limit.py",
         "backtest/matrix.py", "backtest/fundamentals.py", "backtest/minute_replay.py",
-        "strategy_library.py", "strategy/market_data.py",
+        "strategy_library.py", "strategy/market_data.py", "backtest/etf_minute.py", "etf_rules.py",
+        "backtest/etf_orders.py", "backtest/etf_actions.py", "services/etf_distributions.py", "services/etf_depth.py",
+        "backtest/execution_costs.py", "backtest/tick_portfolio.py",
         "strategy/engine.py", "strategy/scoring.py", "indicators/pipeline.py",
     ]
     files = {
@@ -502,6 +614,7 @@ class EvidenceRecorder:
     ):
         self.data_dir = data_dir
         self.config = config
+        self.etf_policy = None
         self.strategy = strategy
         self.cancel_event = cancel_event
         self.audit_future_leak = bool(audit_future_leak)
@@ -575,6 +688,7 @@ class EvidenceRecorder:
         dtype = history.schema["datetime"]
 
         def decisions(value):
+            price_fields = ("limit_price", "sell_limit_price") if self.config.asset_type == "etf" else ()
             rows = []
             for row in value.rows:
                 timestamp = row.get("last_datetime")
@@ -584,18 +698,39 @@ class EvidenceRecorder:
                     timestamp = datetime.fromisoformat(timestamp)
                 rows.append({
                     "symbol": str(row["symbol"]), "datetime": timestamp,
-                    "close": row.get("close"), "score": value.scores.get(str(row["symbol"]), 0.0),
+                    "close": row.get("close"),
+                    "score": (row.get("score") or 0.0) if self.config.asset_type == "etf"
+                    else value.scores.get(str(row["symbol"]), 0.0),
+                    **{key: row.get(key) for key in price_fields},
                 })
             return pl.DataFrame(rows, schema={
                 "symbol": pl.Utf8, "datetime": dtype, "close": pl.Float64, "score": pl.Float64,
+                **{key: pl.Float64 for key in price_fields},
             })
 
         try:
+            baseline = decisions(result)
             report = audit_frame(
-                history, decisions(result), lambda variant: decisions(evaluate(variant)),
+                history, baseline, lambda variant: decisions(evaluate(variant)),
                 start=history["datetime"].min(), end=history["datetime"].max(),
                 time_col="datetime", cancel_event=self.cancel_event,
             )
+            # 相邻两次信号之间可能没有常规抽样点，额外在实际信号处截断。
+            if self.config.asset_type == "etf" and report["status"] != "cancelled":
+                checked = {c["cutoff"] for c in report["checks"] if c["kind"] == "truncate"}
+                end = history["datetime"].max()
+                times = sorted({t for t in baseline["datetime"] if t < end and str(t) not in checked})
+                for cutoff in _cutoffs(times):
+                    if self.cancel_event is not None and self.cancel_event.is_set():
+                        report["status"] = "cancelled"
+                        break
+                    def compare(cutoff=cutoff):
+                        variant = history.filter(pl.col("datetime") <= cutoff)
+                        return _compare_frames(
+                            baseline, decisions(evaluate(variant)), "datetime",
+                            history["datetime"].min(), cutoff,
+                        )
+                    report = _report([*report["checks"], _check("truncate", cutoff, compare)])
         except (ValueError, TypeError, pl.exceptions.PolarsError):
             report = {"status": "error", "checks": [], "differences": 0}
         self.reports.append({"scope": "minute_signals", **report})
@@ -638,6 +773,7 @@ class EvidenceRecorder:
         }
         strategy["sha256"] = json_digest(strategy)
         runtime = self.runtime
+        execution = result.stats.get("execution") or {}
         return {
             "schema_version": 1, "run_id": result.run_id,
             "created_at": datetime.now(UTC).isoformat(),
@@ -654,12 +790,20 @@ class EvidenceRecorder:
                 "data": data_digest, "strategy": strategy["sha256"], "config": config_digest, "runtime": runtime,
             }),
             "lookahead": {**summary, "reports": self.reports, "sampled": sampled},
-            "execution_timing": audit_trade_timing(result.trades, effective_config, self.strategy.execution_backend),
+            "execution_timing": audit_trade_timing(
+                result.trades, effective_config, self.strategy.execution_backend, etf_policy=self.etf_policy,
+            ),
             "outputs": self.outputs,
             "result_summary": {
                 key: _scalar(result.stats.get(key)) for key in (
                     "total_return", "annual_return", "max_drawdown", "sharpe", "win_rate", "n_trades",
+                    "benchmark_symbol", "benchmark_return", "excess_return", "alpha",
                 )
             },
+            **({"position_policy_execution": {
+                "calls": execution["position_policy_calls"],
+                "fallback": execution.get("position_policy_fallback", 0),
+            }} if "position_policy_calls" in execution else {}),
+            **({"opening_orders": result.stats["opening_orders"]} if "opening_orders" in result.stats else {}),
             "limitations": limitations,
         }

@@ -334,12 +334,14 @@ export function FinancialPlot(props: Props) {
       }
       item.data = spec.data
       if (spec.pane > 0) item.api.priceScale().applyOptions({
-        ...(props.invertPriceScale !== undefined ? { invertScale: false } : {}),
+        invertScale: !!spec.invertScale,
         entireTextOnly: !!props.intraday,
         scaleMargins: volumePanes.has(spec.pane)
           ? { top: props.intraday ? 0.22 : props.paneLabels?.[spec.pane]?.length ? 0.38 : 0.3, bottom: 0 }
           : { top: 0.28, bottom: 0.08 },
       })
+      // 编辑器预览将独立副图放到第 0 个 pane。
+      else if (spec.invertScale != null) item.api.priceScale().applyOptions({ invertScale: spec.invertScale })
     }
     const primarySpec = props.series.find(s => s.pane === 0 && s.visible !== false && s.priceScaleId !== 'left')
     const primary = primarySpec && seriesRef.current.get(primarySpec.id)?.api

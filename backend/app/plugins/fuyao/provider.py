@@ -130,8 +130,9 @@ def _to_float(value) -> float | None:
     if value is None:
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -270,7 +271,7 @@ def _map_snapshot_row(row: dict, fetched_ms: int) -> dict | None:
 
     实测字段(2026-08): high_price / low_price / prev_price;
     官方文档示例: highest_price / lowest_price / prev_close_price。两者都取。
-    股票和指数快照的 volume 都以股返回, 统一转为手。
+    A 股与指数快照使用同一 PriceSnapshotItem，volume 均从股换算成手。
     """
     symbol = row.get("thscode")
     if not symbol:
@@ -283,9 +284,9 @@ def _map_snapshot_row(row: dict, fetched_ms: int) -> dict | None:
     change_pct = pct / 100.0 if pct is not None else None
 
     change_amount = _to_float(row.get("price_change"))
-    if change_amount is None and last is not None and prev is not None:
+    if change_amount is None and last is not None and last > 0 and prev is not None and prev > 0:
         change_amount = last - prev
-    if change_pct is None and change_amount is not None and prev not in (None, 0):
+    if change_pct is None and change_amount is not None and prev is not None and prev > 0:
         # 与 quote_service 的推导同口径: 小数制, 不乘 100
         change_pct = change_amount / prev
 

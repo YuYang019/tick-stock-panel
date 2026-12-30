@@ -26,6 +26,10 @@ const fixtures = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({
   api: {
     indexQuotes: async () => ({ rows: [] }),
+    syncIndexDaily: async () => ({
+      status: 'partial', rows_written: 3004, index_count: 599,
+      custom_coverage: { received: 599, requested: 599, missing: 0, missing_symbol_days: 590, earliest_gap: '2026-12-18' },
+    }),
     indexDaily: fixtures.daily,
     indexMinute: (symbol: string, day: string) => new Promise<MinuteResponse>((resolve, reject) => {
       fixtures.pending.push({ symbol, day, resolve, reject })
@@ -102,6 +106,19 @@ async function clickDay(day: string) {
   await act(async () => button!.click())
   await settle()
 }
+
+it('shows missing daily rows even when every requested index was returned', async () => {
+  await act(async () => root.render(
+    <MemoryRouter><QueryClientProvider client={client}><Indices /></QueryClientProvider></MemoryRouter>,
+  ))
+  await settle()
+  const sync = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('同步指数日K'))
+  expect(sync).toBeDefined()
+  await act(async () => sync!.click())
+  await settle()
+  expect(host.textContent).toContain('指数日 K 还有 590 条待核实，最早 2026-12-18')
+  expect(host.textContent).not.toContain('599/599')
+})
 
 async function renderIndices() {
   await act(async () => root.render(

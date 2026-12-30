@@ -28,6 +28,7 @@ import {
   Star,
   Trash2,
   TrendingUp,
+  Video,
   X,
 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -35,6 +36,7 @@ import { cn } from '@/lib/cn'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { getPageScale } from '@/lib/pageZoom'
+import { OPENDESIGN_GO_PROMO, OPENDESIGN_GO_URL } from '@/lib/sponsor-discount'
 import { usePreferences } from '@/lib/useSharedQueries'
 import {
   fetchAssistantStatus,
@@ -53,13 +55,13 @@ import {
   useAssistantStore,
 } from '../store'
 import { AssistantMessageView } from './messages'
+import './AssistantDrawer.css'
 
 const EASE_SMOOTH: [number, number, number, number] = [0.16, 1, 0.3, 1]
 
 const WIDTH_STORAGE_KEY = 'assistant.width.v2'
 const MIN_WIDTH = 480
 
-const MODELFLARE_PROMO_URL = 'https://modelflare.dev/sign-up?partner=CFYSN0AM2APC'
 // 沿用已有的关闭记录，切换赞助内容时也遵循用户选择的隐藏时长。
 const PROMO_DISMISS_KEY = 'assistant.rh_promo.dismissed_at.v1'
 const PROMO_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000
@@ -248,11 +250,43 @@ function DrawerPanel({
   )
 }
 
-/** 助手赞助横幅: 嵌在抽屉标题行中间, 单行跑马灯横向滚动(悬停暂停),
- * 琥珀色高亮(深浅主题各取一档), 可点击跳转邀请链接。
- * 点 X 后一周(7 天)内不再显示 —— 时间戳持久化到 localStorage; DrawerPanel 随抽屉
- * 开合挂载/卸载, 每次点开对话框重新检查是否已到期, 到期后自动恢复。 */
+const PROMO_HIGHLIGHT = 'whitespace-nowrap font-semibold text-amber-700 dark:text-amber-400'
+
+function AssistantPromoMessage({ duplicate = false }: { duplicate?: boolean }) {
+  const { monthly, models, video } = OPENDESIGN_GO_PROMO
+  return (
+    <span
+      aria-hidden={duplicate}
+      className="flex flex-auto flex-wrap items-center justify-center gap-x-4 gap-y-0.5 motion-safe:px-3"
+    >
+      <span className="flex flex-wrap items-center justify-center gap-x-1.5">
+        <strong className={PROMO_HIGHLIGHT}>OpenDesign Go · {monthly}</strong>
+        <span>月用量最高折合</span>
+        <span className="flex flex-wrap justify-center">
+          {models.map((model, i) => (
+            <span key={model.name} className="whitespace-nowrap">
+              {i > 0 && '或 '}
+              <strong className={PROMO_HIGHLIGHT}>{model.value}</strong>（{model.name}）
+            </span>
+          ))}
+        </span>
+      </span>
+      <span className="flex flex-wrap items-center justify-center">
+        <strong className={cn(PROMO_HIGHLIGHT, 'inline-flex items-center gap-1')}>
+          <Video aria-hidden="true" className="h-3.5 w-3.5" />
+          {video.headline}
+        </strong>
+        <span className="whitespace-nowrap">（{video.spec}）</span>
+        <strong className={cn(PROMO_HIGHLIGHT, 'ml-1')}>查看套餐 ↗</strong>
+      </span>
+    </span>
+  )
+}
+
+/** 只滚动链接文案，礼物图标和关闭按钮固定。 */
 function AssistantPromoBanner() {
+  const offer = OPENDESIGN_GO_PROMO
+  const { video } = offer
   const [dismissed, setDismissed] = useState(() => {
     try {
       const ts = Number(localStorage.getItem(PROMO_DISMISS_KEY))
@@ -260,36 +294,25 @@ function AssistantPromoBanner() {
     } catch { return false }
   })
   if (dismissed) return null
+  const usage = offer.models.map(model => `${model.value}（${model.name}）`).join('或 ')
   const snooze = () => {
     setDismissed(true)
     try { localStorage.setItem(PROMO_DISMISS_KEY, String(Date.now())) } catch { /* 存储不可用时仅本次关闭 */ }
   }
-  // 窗口(overflow-hidden)裁剪滚动内容, 礼包图标与 X 按钮在窗口外, 永不被文字盖住;
-  // 轨道 w-max 按内容撑宽, 份数为偶数时 translateX(-50%) 恰好位移整份文案宽度,
-  // 循环回跳视觉无缝。4 份保证极宽抽屉下窗口内也始终有内容。
   return (
-    <div className="group flex min-w-0 flex-1 items-center gap-1.5 rounded-btn border border-amber-400/30 bg-amber-400/15 py-1 pl-2 pr-1 dark:border-amber-400/25 dark:bg-amber-400/10">
-      <Gift className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+    <div className="assistant-promo flex min-w-0 flex-1 items-center gap-1 rounded-btn border border-amber-400/30 bg-amber-400/15 py-1 pl-1.5 pr-1 dark:border-amber-400/25 dark:bg-amber-400/10">
+      <Gift role="img" aria-label="推广" className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
       <a
-        href={MODELFLARE_PROMO_URL}
+        href={OPENDESIGN_GO_URL}
         target="_blank"
-        rel="noreferrer"
-        title="前往 Modelflare 注册"
-        className="min-w-0 flex-1 overflow-hidden text-[10px] leading-relaxed text-secondary transition-colors hover:text-foreground"
+        rel="noopener noreferrer sponsored"
+        title={`OpenDesign Go · ${offer.monthly}，${offer.monthlyRenewal}。月用量最高折合 ${usage}。${offer.usageNote}。\n${video.headline}（${video.spec}）。${video.features}${video.alternatives}`}
+        className="min-w-0 flex-1 overflow-clip text-[11px] leading-4 text-secondary transition-colors hover:text-foreground focus-visible:-outline-offset-2"
       >
-        <div className="flex w-max animate-[assistant-promo-marquee_26s_linear_infinite] whitespace-nowrap motion-reduce:animate-none group-hover:[animation-play-state:paused] group-focus-within:[animation-play-state:paused]">
-          {[0, 1, 2, 3].map(index => (
-            <span key={index} aria-hidden={index > 0} className="flex shrink-0 items-center gap-1 pr-8">
-              <strong className="font-medium text-amber-600 dark:text-amber-400">Modelflare</strong>
-              <span>· 单笔充值满 US$20 解锁</span>
-              <strong className="font-medium text-amber-600 dark:text-amber-400">GPT 0.015x</strong>
-              <span>，满 US$50 解锁</span>
-              <strong className="font-medium text-amber-600 dark:text-amber-400">Claude 0.1x</strong>
-              <span>· 指定 OpenAI 分组每日缓存保障 65% / 75% / 85%</span>
-              <span>· 前往注册</span>
-            </span>
-          ))}
-        </div>
+        <span className="assistant-promo-track flex motion-safe:w-max motion-safe:min-w-[200%] motion-safe:whitespace-nowrap">
+          <AssistantPromoMessage />
+          <AssistantPromoMessage duplicate />
+        </span>
       </a>
       <button
         onClick={snooze}
@@ -318,12 +341,12 @@ function DrawerHeader({
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   return (
-    <div className="relative flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
+    <div className="assistant-header relative flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-4 py-2">
       <Sparkles className="h-4 w-4 shrink-0 text-accent" />
       <span className="shrink-0 text-sm font-semibold text-foreground">AI 助手</span>
       {status?.model && (
         <span
-          className="min-w-0 truncate rounded-btn bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-muted"
+          className="min-w-0 max-w-[min(30%,calc(100%_-_232px))] truncate rounded-btn bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-muted"
           title={`模型: ${status.model}\n供应商: ${status.provider ?? '-'}`}
         >
           {status.model}
@@ -381,7 +404,7 @@ function AssistantSettingsMenu({ onDone }: { onDone: () => void }) {
         <div className="min-w-0">
           <div className="text-xs font-medium text-foreground">动作工具免确认</div>
           <div className="mt-1 text-[11px] leading-relaxed text-muted">
-            打开后创建信号/策略、回测、加自选、数据补全不再逐次弹确认卡, 直接执行。
+            打开后创建信号或策略、回测、加自选、数据补全可直接执行。向 AI 发送自选、持仓提醒、信号、扩展表目录或记录仍需逐次确认。
           </div>
         </div>
         <button
@@ -793,7 +816,7 @@ function InputArea({ sending, blocked }: { sending: boolean; blocked: boolean })
       </div>
       <div className="mt-2 flex items-center justify-between gap-2 px-1">
         <p className="text-[10px] leading-relaxed text-muted">
-          回答基于本地数据, 不构成投资建议
+          消息和工具结果交给所选 AI 服务处理。AI 生成内容仅供研究，不构成投资建议。
         </p>
         <span className="shrink-0 text-[10px] text-muted/70">
           Enter 发送 · ⌘K 呼出 · 左缘拖拽调宽

@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -22,9 +23,14 @@ import numpy as np
 import polars as pl
 from tivelo_backtest.legacy import minute_strategy
 from tivelo_backtest.research.matrix import LEGACY_PRICE_SCALE
-from tivelo_backtest.research.panel_selection import apply_panel_score, panel_signal_mask
+from tivelo_backtest.research.panel_selection import (
+    apply_panel_score,
+    panel_score_descending,
+    panel_signal_mask,
+)
 from tivelo_contracts.errors import ErrorCode, TiveloError
 
+from app.backtest import execution_costs
 from app.backtest.dynamic_daily import REPLAY_SCALE, current_replay
 from app.backtest.engine import (
     BacktestEngine,
@@ -75,6 +81,7 @@ from app.indicators.pipeline import (
 from app.services.engine_jobs.daily_snapshot import DailySnapshotRef
 from app.strategy.engine import StrategyDataContext, StrategyDef, StrategyEngine
 from app.strategy.scoring import (
+    MA_BIAS_FACTORS,
     effective_scoring,
     effective_scoring_directions,
     materialize_scoring_columns,
@@ -100,10 +107,18 @@ def validate_minute_backtest_coverage(
     """页面与 AI 工具共用分钟回测前置检查，不改变逐日回放的缺分区语义。"""
     if strategy.execution_backend != "minute_filter":
         return
-    if asset_type != "stock":
-        raise ValueError("分钟策略回测当前仅支持 A 股 (stock)")
+    if asset_type not in {"stock", "etf"}:
+        raise ValueError("分钟策略回测仅支持 A 股和 ETF")
+    if asset_type == "etf" and "etf" not in getattr(strategy, "meta", {}).get("asset_types", ()):
+        raise ValueError("该分钟策略未声明支持 ETF，请选择 ETF 分钟策略")
     if repo is None:
         raise ValueError("行情仓库未注入，无法检查分钟K覆盖范围")
+    if asset_type == "etf":
+        dates = repo.list_minute_dates(date.min, date.max, "etf")
+        if not dates or start < dates[0]:
+            hint = f"最早到 {dates[0]}" if dates else "暂无数据"
+            raise ValueError(f"本地 ETF 分钟K{hint}，无法覆盖回测起始日 {start}，请先同步 ETF 分钟K")
+        return
     earliest = repo.earliest_minute_date()
     if earliest is None or start < earliest:
         have = f"最早到 {earliest}, " if earliest else ""
@@ -248,6 +263,9 @@ class StrategyDependencyResolver:
         required_features.update(_basic_filter_dependencies(basic_filter))
         filter_features, filter_resolved = _filter_dependencies(strategy, params)
         required_features.update(filter_features)
+        bias_fields = MA_BIAS_FACTORS.intersection(required_features)
+        if bias_fields:
+            required_features.update(factor_dependencies(bias_fields))
         embedded_signals = {
             feature
             for feature in required_features
@@ -310,7 +328,7 @@ class StrategyDependencyResolver:
         )
         return ResolvedFeaturePlan(
             base_columns=base_columns,
-            intermediate_columns=frozenset(),
+            intermediate_columns=bias_fields,
             indicator_columns=indicator_columns,
             signal_columns=plan.required_signals,
             matrix_columns=frozenset(matrix_columns),
@@ -687,38 +705,17 @@ class StrategyBacktestConfig:
     price_basis: BacktestPriceBasis = "qfq"
     snapshot: DailySnapshotRef | None = None
     audit_future_leak: bool = True
+    entry_execution: Literal["post_auction"] | None = None
 
     def __post_init__(self) -> None:
+        if self.asset_type == "etf":
+            self.stamp_tax_pct = 0.0
         if self.price_basis not in ("qfq", "hfq", "dynamic"):
             raise ValueError("无效的策略回测复权方式")
         if self.entry_fill is None:
             self.entry_fill = self.matching
         if self.exit_fill is None:
             self.exit_fill = self.matching
-
-
-def _resolve_position_policy(
-    config: StrategyBacktestConfig,
-) -> tuple[Callable[..., object] | None, dict | None]:
-    """position_sizing="policy" 时解析用户仓位策略 → (compute, 合并参数)。
-
-    每次回测解析一次 (注册表有目录签名缓存); 策略不存在/不可用直接抛
-    ValueError — fail-closed 拒绝运行, 不静默回退等权 (见引擎侧兜底注释)。
-    """
-    if config.position_sizing != "policy" or not config.position_policy:
-        return None, None
-    from app.backtest import position_policies  # 按需导入: 默认路径零加载成本
-
-    policy = position_policies.get_policy(settings.data_dir, config.position_policy)
-    if policy is None:
-        raise ValueError(f"仓位策略不存在或不可用: {config.position_policy}")
-    defaults = {
-        str(p.get("id")): p.get("default")
-        for p in policy.params
-        if isinstance(p, dict) and p.get("id")
-    }
-    merged = {**defaults, **(config.position_policy_params or {})}
-    return policy.compute, merged
 
 
 @dataclass
@@ -1392,11 +1389,42 @@ class StrategyBacktestService:
         prepared_panel: PreparedPanelBacktest | None = None,
         evidence=None,
     ) -> StrategyBacktestResult:
+        policy = None
+        calls = 0
+        if config.position_sizing == "policy":
+            from app.backtest.position_policies import resolve_policy
+
+            try:
+                if config.mode != "position":
+                    raise ValueError("自定义仓位策略请使用仓位模拟")
+                policy, merged = resolve_policy(settings.data_dir, config.position_policy, config.position_policy_params)
+            except ValueError as exc:
+                return StrategyBacktestResult(
+                    run_id=uuid.uuid4().hex[:10], config=self._config_to_dict(config), error=str(exc),
+                )
+            # 将实际参与撮合的默认值也保留在报告与候选中，不改写调用方的配置。
+            config = replace(config, position_policy_params=merged)
+
+        def compute(ctx):
+            nonlocal calls
+            calls += 1
+            return policy.compute(ctx)
+
         with ExitStack() as replay_scope:
-            return self._run(
+            result = self._run(
                 config, progress_cb, cancel_event, prepared, result_policy, prepared_panel, evidence,
-                replay_scope=replay_scope,
+                replay_scope=replay_scope, position_policy_compute=compute if policy else None,
             )
+        if policy and not result.error:
+            execution = result.stats.setdefault("execution", {})
+            execution.setdefault("position_policy_calls", calls)
+            execution.setdefault("position_policy_fallback", 0)
+            if result.strategy_info:
+                result.strategy_info["position_policy_label"] = getattr(policy, "label", config.position_policy)
+                result.strategy_info["position_policy_param_labels"] = {
+                    p["id"]: p.get("label") or p["id"] for p in policy.params
+                }
+        return result
 
     def _run(
         self,
@@ -1409,6 +1437,7 @@ class StrategyBacktestService:
         evidence=None,
         *,
         replay_scope: ExitStack,
+        position_policy_compute: Callable | None,
     ) -> StrategyBacktestResult:
         t0 = time.perf_counter()
         run_id = uuid.uuid4().hex[:10]
@@ -1438,6 +1467,31 @@ class StrategyBacktestService:
             )
         except ValueError as e:
             return _err(str(e))
+
+        opening_order = s.meta.get("entry_execution") == "post_auction"
+        etf_minute = config.asset_type == "etf" and s.execution_backend == "minute_filter"
+        try:
+            cost_options = execution_costs.CostOptions() if etf_minute else execution_costs.CostOptions.read(config)
+        except ValueError as exc:
+            return _err(str(exc))
+        if not etf_minute and cost_options.slippage_model == "ticks":
+            config = replace(config, slippage_bps=0)
+        if (opening_order or s.meta.get("minute_exit")) and cost_options.slippage_model != "bps":
+            return _err("竞价和自定义分钟退出扩展由专用撮合器定价，仅支持按成交额滑点")
+        if opening_order:
+            from app.strategy_library import required_adapter
+
+            try:
+                execution = required_adapter(s)
+            except ValueError as exc:
+                return _err(str(exc))
+            opening = execution.opening()
+
+            if config.snapshot is not None or prepared is not None or prepared_panel is not None:
+                return _err("09:26 竞价策略需要单次回测读取本地竞价与分钟数据")
+            if config.minute_fill or config.position_policy or (config.entry_filters and config.entry_filters.enabled):
+                return _err("09:26 竞价策略使用固定开盘限价成交，当前分钟成交、扩展过滤或仓位策略不可用")
+            config = replace(config, entry_execution="post_auction", entry_fill="open_t", exit_fill="open_t+1")
 
         dynamic = config.price_basis == "dynamic"
         if dynamic:
@@ -1492,6 +1546,11 @@ class StrategyBacktestService:
         basic_filter = _basic_filter_for_asset(
             self._effective_basic_filter(s, overrides), config.asset_type
         )
+        if opening_order:
+            try:
+                basic_filter = opening.order_basic_filter(s, overrides)
+            except ValueError as exc:
+                return _err(str(exc))
         entry_signals = self._effective_signals(overrides, "entry_signals", s.entry_signals)
         exit_signals = self._effective_signals(overrides, "exit_signals", s.exit_signals)
         # 叠加条件 (每策略 overlay 硬过滤): 只 AND 进入场掩码, 不影响已持仓卖出
@@ -1551,6 +1610,10 @@ class StrategyBacktestService:
         take_profit_mode = str(raw_tp_mode)
         if take_profit_mode not in ("intraday", "close"):
             return _err(f"不支持的止盈触发模式 {take_profit_mode!r}, 仅支持 intraday / close")
+        if opening_order and any(value is not None for value in (
+            stop_loss, take_profit, trailing_stop, trailing_take_profit_activate, trailing_take_profit_drawdown,
+        )):
+            return _err("09:26 竞价策略使用到期当日开盘退出，当前日内止盈止损不可用")
         score_min, score_max = self._normalize_score_range(
             overrides.get("score_min"),
             overrides.get("score_max"),
@@ -1567,9 +1630,11 @@ class StrategyBacktestService:
 
         if s.execution_backend == "minute_filter":
             # 分钟策略回测: 逐交易日回放 filter_minute_history (与实盘策略同源),
-            # 按策略声明的分钟成交规则入场，之后复用日K矩阵模拟离场与组合管理。
+            # 股票沿用原有离场模型，ETF 的买入和卖出都按分钟撮合。
             return self._run_minute_backtest(
                 config, s, params, overrides,
+                cost_options=cost_options,
+                position_policy_compute=position_policy_compute,
                 stop_loss=stop_loss,
                 take_profit=take_profit,
                 hold_limit_up=hold_limit_up,
@@ -1604,7 +1669,7 @@ class StrategyBacktestService:
                 feature_plan = StrategyDependencyResolver().resolve(
                     s,
                     params=params,
-                    basic_filter=basic_filter,
+                    basic_filter={} if opening_order else basic_filter,
                     entry_signals=entry_signals,
                     exit_signals=exit_signals,
                     overrides=overrides,
@@ -1840,12 +1905,10 @@ class StrategyBacktestService:
             progress_cb({"day": 0, "total": 0, "date": str(config.start), "equity": 0,
                          "phase": "dynamic_signals"})
 
-        position_policy_compute, position_policy_params = _resolve_position_policy(config)
-        # Fused and weighted scores retain their numerical value for thresholds and attribution.
-        # Matrix strategies and unweighted panel order_by already encode their sort direction.
-        use_strategy_order = s.execution_backend == "composite" or (
-            _panel_backend(s.execution_backend) and bool(effective_scoring(s.meta.get("scoring"), overrides))
-        )
+        descending = bool(s.meta.get("descending", True))
+        score_descending = descending if s.execution_backend == "composite" else True
+        if _panel_backend(s.execution_backend):
+            score_descending = panel_score_descending(effective_scoring(s.meta.get("scoring"), overrides), descending)
         matcher_config = MatcherConfig(
             matching=config.matching,
             entry_fill=config.entry_fill,
@@ -1867,10 +1930,10 @@ class StrategyBacktestService:
             initial_capital=config.initial_capital,
             position_sizing=config.position_sizing,
             position_policy_compute=position_policy_compute,
-            position_policy_params=position_policy_params,
+            position_policy_params=config.position_policy_params,
             minute_fill=config.minute_fill,
             asset_type=config.asset_type,
-            score_descending=bool(s.meta.get("descending", True)) if use_strategy_order else True,
+            score_descending=score_descending,
             hold_limit_up=hold_limit_up,
             take_profit_mode=take_profit_mode,
         )
@@ -2155,18 +2218,38 @@ class StrategyBacktestService:
         else:
             if panel is None or formal_range is None:
                 return _err("非矩阵策略不能使用共享基础矩阵")
-            try:
-                panel, candidate_mask, entry_mask, raw_exit_mask = self._evaluate_panel_decisions(
-                    panel, s, params, overrides, basic_filter, entry_signals, exit_signals,
-                    factor_snapshot=factor_snapshot,
-                )
-            except ValueError as exc:
-                return _err(str(exc))
+            if opening_order:
+                opening_auction = execution.opening_match()
 
-            def audit_decisions(data):
-                return self._decision_frame(*self._evaluate_panel_decisions(
-                    data, s, params, overrides, basic_filter, entry_signals, exit_signals,
-                ))
+                days = panel["date"].filter(formal_range).unique().sort().to_list()
+                opening_security_status = opening_auction.OpeningSecurityStatus(self.engine.repo.store.data_dir)
+                opening_orders, opening_coverage = opening_auction.plan_orders(
+                    self.engine.repo.store.data_dir, days, s, params, basic_filter, cancel_event,
+                    security_status=opening_security_status,
+                )
+                panel, candidate_mask, entry_mask, raw_exit_mask = opening_auction.panel_decisions(panel, opening_orders)
+
+                def audit_decisions(data):
+                    return self._decision_frame(*opening_auction.panel_decisions(data, opening_orders))
+
+                if evidence is not None:
+                    evidence.record_frame("post_auction_order_inputs", opening_orders)
+            else:
+                # 传递本次参数解析出的虚拟列，逐日和批量过滤共享同一计划，不修改缓存的策略。
+                if feature_plan.intermediate_columns:
+                    s = replace(s, required_features=s.required_features | feature_plan.intermediate_columns)
+                try:
+                    panel, candidate_mask, entry_mask, raw_exit_mask = self._evaluate_panel_decisions(
+                        panel, s, params, overrides, basic_filter, entry_signals, exit_signals,
+                        factor_snapshot=factor_snapshot,
+                    )
+                except ValueError as exc:
+                    return _err(str(exc))
+
+                def audit_decisions(data):
+                    return self._decision_frame(*self._evaluate_panel_decisions(
+                        data, s, params, overrides, basic_filter, entry_signals, exit_signals,
+                    ))
 
             if evidence is not None:
                 evidence.check_panel(
@@ -2214,6 +2297,11 @@ class StrategyBacktestService:
                 except ValueError as exc:
                     return _err(str(exc))
             if not entry_mask.any():
+                if opening_order and days and all(
+                    str(day) in opening_coverage["missing_status_dates"] or str(day) in opening_coverage["missing_auction_dates"]
+                    for day in days
+                ):
+                    return _err("所选日期缺少历史 ST／退市状态或正式竞价归档")
                 return _err("在指定区间内未产生买入信号")
 
             sim_range = self._date_range_mask(panel, config.start, sim_end)
@@ -2293,28 +2381,42 @@ class StrategyBacktestService:
                 return _err(str(exc))
             finally:
                 del dynamic_quotes
+        if opening_order:
+            t_opening = time.perf_counter()
+            try:
+                market_matrix, opening_fills, eligible_orders = opening_auction.match_opening_orders(
+                    market_matrix, opening_orders, self.engine.repo,
+                    max_orders=config.max_positions if config.mode == "position" else None,
+                    slippage_bps=config.slippage_bps,
+                    security_status=opening_security_status,
+                )
+            except ValueError as exc:
+                return _err(str(exc))
+            if evidence is not None:
+                evidence.record_frame("continuous_open_order_outcomes", opening_fills)
+                evidence.record_frame("opening_security_status", opening_security_status.snapshot())
+            opening_coverage.update(
+                eligible=eligible_orders,
+                submitted=opening_fills.height,
+                fillable=opening_fills.filter(pl.col("status") == "fillable").height,
+                above_limit=opening_fills.filter(pl.col("status") == "above_limit").height,
+                missing_opening_minute=opening_fills.filter(pl.col("status") == "missing_opening_minute").height,
+            )
+            timing_ms["opening_orders"] = round((time.perf_counter() - t_opening) * 1000, 1)
         if prepared is None and prepared_panel is None and getattr(self.engine, "_evidence", None) is not None:
             gc.collect()
         t_sim = time.perf_counter()
 
         # 撮合 — 两条生产路径共享同一只读 MarketMatrix。
-        if config.mode == "full":
-            result = self.engine.simulate_independent_market_matrix(
-                market_matrix,
-                raw_candidates,
-                matcher_config,
-                progress_cb,
-                cancel_event,
-                result_policy.simulation_options(),
+        try:
+            candidates = opening_coverage["fillable"] if opening_order else raw_candidates
+            result = execution_costs.simulate(
+                self.engine, market_matrix, matcher_config, cost_options,
+                candidates=candidates if config.mode == "full" else None,
+                progress_cb=progress_cb, cancel_event=cancel_event, options=result_policy.simulation_options(),
             )
-        else:
-            result = self.engine.simulate_market_matrix(
-                market_matrix,
-                matcher_config,
-                progress_cb,
-                cancel_event,
-                result_policy.simulation_options(),
-            )
+        except ValueError as exc:
+            return _err(str(exc))
         timing_ms["simulate"] = round((time.perf_counter() - t_sim) * 1000, 1)
         timing_ms["statistics"] = float(result.stats.pop("statistics_ms", 0.0))
 
@@ -2337,6 +2439,10 @@ class StrategyBacktestService:
                 return _err(str(exc))
             result.stats["execution_price_basis"] = "raw_daily"
             result.stats["signal_price_basis"] = "effective_date_reconstruction"
+        if opening_order:
+            result.stats["execution_price_basis"] = "first_continuous_minute_open"
+            result.stats["signal_price_basis"] = "official_auction_and_prior_daily"
+            result.stats["opening_orders"] = opening_coverage
 
         timing_ms["total"] = round((time.perf_counter() - t0) * 1000, 1)
         result.stats["timing_ms"] = timing_ms
@@ -2355,11 +2461,7 @@ class StrategyBacktestService:
             result.stats["shared_prepare_timing_ms"] = prepared.prepare_timing_ms
             result.stats["matrix_compute_cache"] = prepared.compute_cache.snapshot()
 
-        benchmark_curve = (
-            self._build_benchmark_curve(config.start, config.end)
-            if result_policy.include_benchmark
-            else []
-        )
+        benchmark_curve = self._attach_benchmark(result) if result_policy.include_benchmark else []
 
         # 构建策略信息
         strategy_info = {
@@ -2418,7 +2520,7 @@ class StrategyBacktestService:
             drawdown_curve=result.drawdown_curve if result_policy.include_curves else [],
             benchmark_curve=benchmark_curve,
             trades=(
-                [self._trade_to_dict(t) for t in result.trades]
+                [self._trade_to_dict(t, opening=opening if opening_order else None) for t in result.trades]
                 if result_policy.include_trades
                 else []
             ),
@@ -2441,6 +2543,8 @@ class StrategyBacktestService:
         params: dict,
         overrides: dict,
         *,
+        cost_options: execution_costs.CostOptions,
+        position_policy_compute: Callable | None,
         stop_loss,
         take_profit,
         hold_limit_up: bool = False,
@@ -2468,12 +2572,73 @@ class StrategyBacktestService:
 
         if not hasattr(minute_strategy, "run_minute_backtest"):
             return _err("分钟回测需要 Tivelo Backtest 0.1.0a5 或更高版本，请升级回测引擎")
-        if config.asset_type != "stock":
-            return _err("分钟策略回测当前仅支持 A 股 (stock)")
+        etf = config.asset_type == "etf"
+        if config.asset_type not in {"stock", "etf"}:
+            return _err("分钟策略回测仅支持 A 股和 ETF")
+        if etf and "etf" not in s.meta.get("asset_types", ()):
+            return _err("该分钟策略未声明支持 ETF")
+        if etf:
+            # 全量模拟尊重页面的兜底上限，仓位模拟未指定期限时允许隔夜至 T+1。
+            if max_hold_days is None:
+                max_hold_days = config.holding_days if config.mode == "full" else 1
+            if type(max_hold_days) is not int or max_hold_days < 1:
+                return _err("最长持仓天数须为正整数，T+0 由基金规则决定")
+        if etf and s.meta.get("minute_exit"):
+            return _err("股票专用的扩展卖点不适用于 ETF 分钟策略")
+        if etf and config.regime_filter:
+            return _err("ETF 分钟策略不支持市场环境过滤")
         if config.exit_fill == "signal_next_minute":
             return _err("分钟策略回测暂不支持「信号触发卖出」离场口径")
 
-        minute_days = self.engine.repo.list_minute_dates(config.start, config.end, "stock")
+        next_limit = not etf and s.meta.get("minute_entry") == "next_minute_limit"
+        minute_exit = s.meta.get("minute_exit")
+        from app.strategy_library import adapter as strategy_adapter
+
+        execution = strategy_adapter(s)
+        if execution:
+            try:
+                execution.validate_exit(s.meta, max_hold_days)
+            except ValueError as exc:
+                return _err(str(exc))
+        if minute_exit:
+            if not execution or not next_limit:
+                return _err("当前策略未安装对应的分钟退出扩展")
+            if hold_limit_up or any(x is not None for x in (
+                stop_loss, take_profit, trailing_stop, trailing_take_profit_activate, trailing_take_profit_drawdown,
+            )):
+                return _err("动态分钟卖点不叠加日线止盈止损或涨停锁仓，请关闭后重试")
+            if config.position_sizing == "policy" or config.position_policy or config.regime_filter:
+                return _err("动态分钟卖点不支持自定义仓位策略或市场环境过滤")
+        if next_limit:
+            if config.exit_fill != "open_t+1" and not minute_exit:
+                return _err("下一分钟限价策略请使用开盘退出口径")
+            # 常规限价策略在开盘退出。动态策略用内置分钟卖点，期限决定是否允许续持。
+            if max_hold_days is None:
+                max_hold_days = s.max_hold_days
+            if type(max_hold_days) is not int or max_hold_days < 1:
+                return _err("下一分钟限价策略的最长持仓天数必须为正整数")
+            if config.symbols:
+                return _err("限价策略需要全市场分钟行情，请选择全部 A 股")
+            cap = s.meta.get("minute_position_limit")
+            # 上方已校验本机分钟卖点扩展，扩展自行管理组合。通用限价撮合仍最多两只。
+            max_slots = 9 if minute_exit else 2
+            if type(cap) is not int or not 1 <= cap <= max_slots or config.max_positions < 1:
+                return _err("请检查限价策略的最大持仓数")
+            capacity = min(config.max_positions, cap, int(params.get("max_picks", cap)))
+            if capacity < 1:
+                return _err("每日候选名额至少为 1")
+            if "max_picks" in params:
+                params = {**params, "max_picks": capacity}
+            # Preserve the configured per-slot budget when the strategy uses
+            # fewer slots. Otherwise one pick takes the entire account.
+            config = replace(
+                config, max_positions=capacity, params=params,
+                max_exposure_pct=config.max_exposure_pct * capacity / config.max_positions,
+            )
+
+        minute_days = self.engine.repo.list_minute_dates(config.start, config.end, config.asset_type)
+        if not minute_days and etf:
+            return _err("回测区间内无 ETF 分钟K数据，请先同步 ETF 分钟K")
         if not minute_days:
             earliest = self.engine.repo.earliest_minute_date()
             hint = f"本地分钟K最早到 {earliest}, " if earliest else "本地无分钟K数据, "
@@ -2483,8 +2648,8 @@ class StrategyBacktestService:
 
         # 日线面板一次加载: 覆盖首个回测日的日线窗口 + 模拟区间 (含 full 模式尾部)。
         daily_bars = int(s.minute_daily_bars or 0)
-        feature_plan = minute_replay_feature_plan(daily_bars)
-        load_start = minute_panel_start(config.start, daily_bars)
+        feature_plan = minute_replay_feature_plan(daily_bars, config.asset_type)
+        load_start = minute_panel_start(config.start, max(daily_bars, 61) if etf and config.position_sizing == "policy" else daily_bars)
         full_horizon_days = int(max_hold_days or config.holding_days or 5)
         load_end = config.end
         if config.mode == "full":
@@ -2499,20 +2664,24 @@ class StrategyBacktestService:
         inputs = getattr(self.engine, "_entry_data", None)
         dynamic = config.price_basis == "dynamic"
         try:
+            panel_symbols = config.symbols
+            if next_limit and execution:
+                # Determine the universe before replay, independent of later signals.
+                panel_symbols = execution.minute_symbols(s.meta, self.engine.repo.store.data_dir)
             if inputs is not None:
-                inputs.set_scope(load_start, load_end, config.symbols)
+                inputs.set_scope(load_start, load_end, panel_symbols)
             if dynamic:
                 from app.backtest import dynamic_daily
 
                 if progress_cb is not None:
                     progress_cb({"phase": "dynamic_prepare", "day": 0, "total": 0, "date": str(config.start)})
                 panel = dynamic_daily.load_minute_panel(
-                    self.engine, config.symbols, load_start, load_end, feature_plan,
+                    self.engine, panel_symbols, load_start, load_end, feature_plan,
                     evidence=evidence, cancel_event=cancel_event,
                 )
             else:
                 panel = self.engine.load_panel_for_backtest(
-                    config.symbols, load_start, load_end, feature_plan, asset_type="stock",
+                    panel_symbols, load_start, load_end, feature_plan, asset_type=config.asset_type,
                     **({"price_basis": config.price_basis} if config.price_basis == "hfq" else {}),
                     **({"evidence": evidence} if evidence is not None else {}),
                 )
@@ -2521,7 +2690,6 @@ class StrategyBacktestService:
         timing_ms["load_panel"] = round((time.perf_counter() - t_load) * 1000, 1)
         if panel.is_empty():
             return _err("无日线数据, 请检查日期范围或先运行盘后管道")
-        position_policy_compute, position_policy_params = _resolve_position_policy(config)
         matcher_config = MatcherConfig(
             matching=config.matching,
             entry_fill="close_t",
@@ -2543,8 +2711,8 @@ class StrategyBacktestService:
             initial_capital=config.initial_capital,
             position_sizing=config.position_sizing,
             position_policy_compute=position_policy_compute,
-            position_policy_params=position_policy_params,
-            # 分钟策略的成交价由 entry_price_override 提供 (触发分钟收盘价),
+            position_policy_params=config.position_policy_params,
+            # 分钟策略的成交价由 entry_price_override 提供 (分钟收盘或核验后的限价),
             # 不再叠加日线口径的分钟成交细化。
             minute_fill=False,
             hold_limit_up=hold_limit_up,
@@ -2552,11 +2720,43 @@ class StrategyBacktestService:
         )
 
         adapter = MinuteSignalReplayer(self.engine, self.strategy_engine)
+        runner = partial(
+            execution_costs.run_stock_minute, engine=self.engine, cost_options=cost_options, limit_buy=next_limit,
+        )
+        details = {}
+        if etf:
+            from app.backtest.etf_minute import run_etf_minute
+            from app.etf_rules import etf_rules
+
+            policy = etf_rules(getattr(getattr(self.engine.repo, "store", None), "data_dir", None))
+            matcher_config = replace(matcher_config, asset_type="etf", score_descending=s.meta.get("descending", True))
+            overrides = {
+                **overrides, "basic_filter": _basic_filter_for_asset(
+                    self._effective_basic_filter(s, overrides), "etf",
+                ),
+            }
+            order_settings = overrides.get("etf_orders", s.meta.get("etf_orders", {}))
+            if not isinstance(order_settings, dict):
+                return _err("ETF 委托配置需要提供对象")
+            # 策略文件的 META 只能声明交易参数，不能代用户授权向外部发送回测标的。
+            if "etf_orders" not in overrides and "public_actions" in order_settings:
+                order_settings = {**order_settings, "public_actions": False}
+            one_minute = s.meta.get("minute_entry") == "next_minute_limit"
+            if one_minute and not order_settings.get("buy"):
+                order_settings = {**order_settings, "buy": {"ticks": 0}}
+            runner = partial(
+                run_etf_minute, order_settings=order_settings, one_minute=one_minute,
+                explicit_symbols=bool(config.symbols), repo=self.engine.repo, policy=policy, details=details,
+                exit_time=overrides.get("etf_exit_time", "14:50"), evidence=evidence,
+            )
+        if minute_exit:
+            runner = execution.minute_runner(self.engine.repo, params, details, evidence)
         try:
-            run = minute_strategy.run_minute_backtest(
+            run = runner(
                 panel, matcher_config,
                 start=config.start, end=config.end, simulation_end=sim_end, mode=config.mode,
                 progress_cb=progress_cb, cancel_event=cancel_event, options=result_policy.simulation_options(),
+                exit_on_entry_seal=next_limit and bool(s.meta.get("exit_on_entry_seal")),
                 observe_panel=(
                     (lambda frame: evidence.record_frame("minute_daily_features", frame))
                     if evidence is not None else None
@@ -2564,6 +2764,7 @@ class StrategyBacktestService:
                 **adapter.inputs(
                     s, panel=panel, minute_days=minute_days, params=params, overrides=overrides,
                     symbols=config.symbols, evidence=evidence, price_basis=config.price_basis,
+                    asset_type=config.asset_type,
                 ),
             )
         except TiveloError as exc:
@@ -2604,11 +2805,7 @@ class StrategyBacktestService:
             "dropped_axis_hits": run.dropped_axis_hits,
         }
 
-        benchmark_curve = (
-            self._build_benchmark_curve(config.start, config.end)
-            if result_policy.include_benchmark
-            else []
-        )
+        benchmark_curve = self._attach_benchmark(result) if result_policy.include_benchmark else []
         strategy_info = {
             "id": s.meta.get("id", config.strategy_id),
             "name": s.meta.get("name", config.strategy_id),
@@ -2636,7 +2833,10 @@ class StrategyBacktestService:
             else []
         )
         # 入场时间戳补分钟: 交易记录携带触发分钟 (HH:MM), 与日线回测的纯日期区分。
-        for trade in trades:
+        for i, trade in enumerate(trades):
+            if etf:
+                trade.update(details[i])
+                continue
             entry_text = str(trade.get("entry_date") or "")
             try:
                 key = (str(trade.get("symbol")), date.fromisoformat(entry_text[:10]))
@@ -2645,12 +2845,24 @@ class StrategyBacktestService:
             trigger = trigger_times.get(key)
             if trigger:
                 trade["entry_date"] = f"{entry_text[:10]} {trigger}"
+            if minute_exit:
+                trade.update(details[key])
 
+        effective_config = self._config_to_dict(config)
+        if etf:
+            effective_config.update(
+                minute_exit="etf_intraday", timing_mode="etf_intraday", etf_orders=order_settings,
+                etf_exit_time=overrides.get("etf_exit_time", "14:50"), etf_rule_version=policy.fingerprint,
+            )
+        if minute_exit:
+            effective_config.update(minute_exit=minute_exit, timing_mode="custom")
+            if strategy_info:
+                strategy_info["minute_exit"] = minute_exit
         selected_stats = result_policy.select_stats(result.stats)
         elapsed = (time.perf_counter() - t0) * 1000
         return StrategyBacktestResult(
             run_id=run_id,
-            config=self._config_to_dict(config),
+            config=effective_config,
             stats=selected_stats,
             equity_curve=result.equity_curve if result_policy.include_curves else [],
             drawdown_curve=result.drawdown_curve if result_policy.include_curves else [],
@@ -2743,18 +2955,6 @@ class StrategyBacktestService:
             })
             drawdown_curve.append({"date": d_str, "value": round(dd, 4)})
 
-        # 同期上证收益 (用 benchmark close 算)
-        benchmark_curve = (
-            self._build_benchmark_curve(daily["date"].min(), daily["date"].max())
-            if daily.height > 0
-            else []
-        )
-        benchmark_return = 0.0
-        if benchmark_curve:
-            closes = [b["close"] for b in benchmark_curve if b.get("close")]
-            if len(closes) >= 2 and closes[0] > 0:
-                benchmark_return = closes[-1] / closes[0] - 1
-
         total_return = equity - 1.0
         max_dd = min((d["value"] for d in drawdown_curve), default=0.0)
 
@@ -2792,18 +2992,18 @@ class StrategyBacktestService:
             "total_return": round(float(total_return), 4),
             "max_drawdown": round(float(max_dd), 4),
             "sharpe": round(sharpe, 2),
-            "benchmark_return": round(float(benchmark_return), 4),
-            "excess": round(float(total_return - benchmark_return), 4),
             "return_distribution": dist,
         }
 
-        return SimResult(
+        result = SimResult(
             equity_curve=equity_curve,
             drawdown_curve=drawdown_curve,
             trades=[],
             per_symbol_stats=[],
             stats=stats,
         )
+        self._attach_benchmark(result)
+        return result
 
     # ── 向量化信号生成 ──
 
@@ -2917,6 +3117,14 @@ class StrategyBacktestService:
                 candidate_filter=self._build_candidate_filter_mask,
                 factor_snapshot=factor_snapshot,
             )
+        # 与选股一致，允许策略在过滤阶段直接读取评分或排序用的均线乖离率。
+        # 仅提前算逐行因子，归一化评分仍只在筛选通过的候选集上进行。
+        scoring = effective_scoring(strategy.meta.get("scoring"), overrides)
+        fields = {name for name, weight in scoring.items() if weight}
+        fields.add(strategy.meta.get("order_by"))
+        temporary = MA_BIAS_FACTORS.intersection(fields).difference(panel.columns)
+        if temporary:
+            panel = materialize_scoring_columns(panel, temporary)
         basic_mask = None
         if basic_filter and basic_filter.get("enabled", True):
             expr = StrategyEngine._basic_filter_expr(panel, basic_filter)
@@ -2933,6 +3141,8 @@ class StrategyBacktestService:
         panel = self._apply_score(
             panel, strategy, overrides, universe_mask=candidate, factor_snapshot=factor_snapshot,
         )
+        if temporary:
+            panel = panel.drop(temporary, strict=False)
         entry = self._build_entry_mask_from_candidate(panel, candidate, strategy, entry_signals)
         exits = self._build_signal_mask(panel, exit_signals, "_exit")
         return panel, candidate, entry, exits
@@ -2962,6 +3172,8 @@ class StrategyBacktestService:
 
         keys = ["symbol", "date"]
         try:
+            if bias_fields := s.required_features & MA_BIAS_FACTORS:
+                panel = materialize_scoring_columns(panel, bias_fields)
             candidates = s.filter_history_fn(panel, params) if s.filter_history_fn else panel
             if basic_mask is not None:
                 if candidates is panel:
@@ -2975,7 +3187,7 @@ class StrategyBacktestService:
                 elif s.filter_fn:
                     # Plugins may read the DataFrame eagerly. Pass the same daily snapshot as scan.
                     daily_keys = [
-                        day.filter(s.filter_fn(day, params)).select(keys)
+                        StrategyEngine._apply_daily_filter(day, s.filter_fn, params).select(keys)
                         for _, day in candidates.group_by("date", maintain_order=True)
                     ]
                     candidates = pl.concat(daily_keys)
@@ -3121,37 +3333,22 @@ class StrategyBacktestService:
 
     _build_signal_mask = staticmethod(panel_signal_mask)
 
-    def _build_benchmark_curve(self, start: date, end: date) -> list[dict]:
-        try:
-            df = self.engine.repo.get_index_daily(
-                BENCHMARK_SYMBOL, start, end, columns=["date", "close"], include_live=False,
-            )
-        except Exception as e:  # noqa: BLE001 — 记录可选分析或用户表达式失败
-            logger.warning("load benchmark %s failed: %s", BENCHMARK_SYMBOL, e)
-            return []
-
-        evidence = getattr(self.engine, "_evidence", None)
-        if evidence is not None:
-            evidence.record_frame("benchmark", df)
-
-        if df.is_empty() or "close" not in df.columns:
-            return []
-
-        df = df.filter(pl.col("close").is_not_null() & (pl.col("close") > 0)).sort("date")
-        if df.is_empty():
-            return []
-
-        return [
-            {
-                "date": str(row["date"])[:10],
-                "value": round(float(row["close"]), 4),
-                "close": round(float(row["close"]), 4),
-                "name": "上证指数",
-                "symbol": BENCHMARK_SYMBOL,
-            }
-            for row in df.iter_rows(named=True)
-            if row["close"] is not None
-        ]
+    def _attach_benchmark(self, result: SimResult) -> list[dict]:
+        # 全量模式可能在信号窗口结束后才平仓，按实际净值区间读取已收盘的指数日线。
+        prices = pl.DataFrame()
+        if result.equity_curve:
+            start = date.fromisoformat(str(result.equity_curve[0]["date"])[:10])
+            end = date.fromisoformat(str(result.equity_curve[-1]["date"])[:10])
+            try:
+                prices = self.engine.repo.get_index_daily(
+                    BENCHMARK_SYMBOL, start, end, columns=["date", "close"], include_live=False,
+                )
+            except Exception as exc:  # noqa: BLE001 — 基准行情缺失不影响策略回测
+                logger.warning("load benchmark %s failed: %s", BENCHMARK_SYMBOL, exc)
+            evidence = getattr(self.engine, "_evidence", None)
+            if evidence is not None and not prices.is_empty():
+                evidence.record_frame("benchmark", prices)
+        return result.attach_benchmark(prices, symbol=BENCHMARK_SYMBOL, name="上证指数")
 
     # ── 工具 ──
 
@@ -3254,7 +3451,14 @@ class StrategyBacktestService:
         return normalized
 
     @staticmethod
-    def _trade_to_dict(t) -> dict:
+    def _trade_to_dict(t, *, opening=None) -> dict:
+        if opening:
+            opening_times = {
+                "entry_signal_time": opening.REPORT_AT.isoformat(timespec="minutes"),
+                "entry_fill_time": opening.ENTRY_AT.isoformat(timespec="minutes"),
+            }
+        else:
+            opening_times = {}
         return {
             "symbol": t.symbol,
             "name": t.name,
@@ -3277,6 +3481,7 @@ class StrategyBacktestService:
             "blocked_exit_days": getattr(t, "blocked_exit_days", 0),
             "entry_signal_id": getattr(t, "entry_signal_id", None),
             "exit_signal_id": getattr(t, "exit_signal_id", None),
+            **opening_times,
         }
 
     @staticmethod
@@ -3297,6 +3502,7 @@ class StrategyBacktestService:
             "matching": c.matching,
             "entry_fill": c.entry_fill,
             "exit_fill": c.exit_fill,
+            **({"entry_execution": c.entry_execution} if c.entry_execution else {}),
             "timing_mode": (
                 "strict"
                 if c.entry_fill == "open_t+1" and c.exit_fill == "open_t+1"
@@ -3333,9 +3539,11 @@ class StrategyBacktestService:
         factor_snapshot: dict | None = None,
     ) -> pl.DataFrame:
         scoring = effective_scoring(s.meta.get("scoring"), overrides)
+        descending = bool(s.meta.get("descending", True))
         return apply_panel_score(
             panel, scoring, effective_scoring_directions(overrides),
-            order_by=s.meta.get("order_by"), descending=bool(scoring or s.meta.get("descending", True)),
+            order_by=s.meta.get("order_by"), descending=descending,
+            score_descending=panel_score_descending(scoring, descending),
             universe_mask=universe_mask, factor_snapshot=factor_snapshot,
             materialize=materialize_scoring_columns, value_expr=scoring_value_expr,
         )

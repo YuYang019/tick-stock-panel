@@ -30,10 +30,10 @@ class LocalMarket:
         return [('600000.SH', day, 12., 13., 11., 12., 100., 1200., None) for day in sorted(self.sessions)]
 
 
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, repo=None):
     from app.main import app, settings
 
-    market = LocalMarket(tmp_path)
+    market = LocalMarket(tmp_path) if repo is None else repo
     monkeypatch.setattr(settings, 'data_dir', tmp_path)
     monkeypatch.setattr(app.state, 'repo', market, raising=False)
     monkeypatch.setenv('API_TOKEN_LOCAL_ONLY', '0')
@@ -126,13 +126,10 @@ def test_gateway_only_opens_enumerated_methods_and_scopes(tmp_path, monkeypatch)
 
 
 def test_real_repository_snapshot_survives_daily_write(tmp_path, monkeypatch):
-    from app.main import app
     from app.tickflow.repository import DataStore, KlineRepository
 
-    http, _ = client(tmp_path, monkeypatch)
-    store = DataStore(tmp_path)
-    repo = KlineRepository(store)
-    monkeypatch.setattr(app.state, 'repo', repo)
+    repo = KlineRepository(DataStore(tmp_path))
+    http, _ = client(tmp_path, monkeypatch, repo)
     ledger = Ledger(tmp_path)
     aid = ledger.create_account('test')['id']
     other = ledger.create_account('separate')['id']

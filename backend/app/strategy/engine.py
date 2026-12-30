@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import copy
 import importlib.util
 import logging
 import sys
@@ -21,9 +22,12 @@ from typing import Any, Literal
 
 import numpy as np
 import polars as pl
+from tivelo_backtest.research.panel_selection import sort_strategy_rows
 
 from app.config import settings
+from app.strategy import auction
 from app.strategy.scoring import (
+    MA_BIAS_FACTORS,
     SCORING_DIRECTION_LOW,
     effective_scoring,
     effective_scoring_directions,
@@ -301,8 +305,11 @@ class StrategyEngine:
         self.definition_revision = 0
         self._load_errors: list[dict] = []  # 加载失败的策略 [{file, error}]
         self._strategy_dirs = strategy_dirs or []
+        self.auction_results = auction.AuctionResults(self._user_data_dir())
         self._realtime_matrices: dict[str, _RealtimeMatrixEntry] = {}
         self._realtime_matrix_lock = threading.RLock()
+        self._opening_session = None
+        self._opening_lock = threading.Lock()
         # run_all 共享矩阵进程级缓存: 矩阵 = 纯函数(history, 字段并集), 矩阵数组
         # 构建后只读, 同 generation 同窗口复用免重建 (全市场矩阵构建数秒)。
         # 失效: 指纹含 enriched generation + 窗口范围 (数据/窗口变化自动重建),
@@ -329,7 +336,7 @@ class StrategyEngine:
             if not d.exists():
                 continue
             for f in sorted(d.glob("*.py")):
-                if f.name.startswith("_"):
+                if f.name.startswith(("_", ".")):
                     continue
                 try:
                     s = self._load_file(f)
@@ -704,6 +711,15 @@ class StrategyEngine:
     # 查询
     # ================================================================
 
+    @property
+    def auction_only_ids(self) -> frozenset[str]:
+        return frozenset(
+            sid for sid, s in self._strategies.items()
+            if s.meta.get("auction_only") is True
+            and "stock" in s.meta.get("asset_types", ["stock"])
+            and "1d" in s.meta.get("timeframes", ["1d"])
+        )
+
     def list_strategies(self, *, include_research: bool = False) -> list[dict]:
         """Return public strategy metadata unless research templates are requested."""
         result = []
@@ -790,6 +806,9 @@ class StrategyEngine:
             resolved.update(saved)
         if params:
             resolved.update(params)
+        from app.strategy.field_units import validate_change_params
+
+        validate_change_params(strategy.meta, resolved)
         return resolved
 
     @staticmethod
@@ -1013,8 +1032,40 @@ class StrategyEngine:
         s = self.get(strategy_id)
         self.validate_context(s, context)
         as_of = context.as_of
+        if (
+            s.meta.get("auction_only") is True and context.asset_type == "stock"
+            and context.timeframe == "1d" and auction.frozen(as_of)
+        ):
+            # 当日重扫只读取定格结果。漏过竞价时不能用盘中行情补选或重新发出买卖信号。
+            snapshot = self.auction_results.get(strategy_id, as_of)
+            rows = snapshot["rows"] if snapshot else []
+            if pool:
+                allowed = set(pool)
+                rows = [r for r in rows if r["symbol"] in allowed]
+            return StrategyResult(
+                as_of=as_of, strategy_id=strategy_id, rows=copy.deepcopy(rows), total=len(rows),
+                scores={r["symbol"]: r["score"] for r in rows if r.get("score") is not None},
+            )
         overrides = overrides or {}
         params = self.resolve_params(s, params, overrides)
+        if s.meta.get("entry_execution") == "post_auction":
+            from app.market_time import cn_now
+            from app.strategy_library import required_adapter
+
+            opening = required_adapter(s).opening()
+            basic = opening.order_basic_filter(s, overrides)
+            now = cn_now()
+            with self._opening_lock:
+                if self._opening_session is None or self._opening_session[0] != as_of:
+                    live = as_of == now.date() and now.time() < opening.ENTRY_AT
+                    self._opening_session = (as_of, opening.OpeningOrders(self._user_data_dir() or settings.data_dir, live=live))
+                picked = self._opening_session[1].select(as_of, s, params, basic)
+            if pool and not picked.is_empty():
+                picked = picked.filter(pl.col("symbol").is_in(pool))
+            return StrategyResult(
+                as_of=as_of, strategy_id=strategy_id, rows=picked.to_dicts(), total=picked.height,
+                elapsed_ms=(time.perf_counter() - t0) * 1000,
+            )
         entry_signals = self._effective_signals(overrides, "entry_signals", s.entry_signals)
         exit_signals = self._effective_signals(overrides, "exit_signals", s.exit_signals)
         overlay_conditions = self._effective_overlay(overrides)
@@ -1053,6 +1104,7 @@ class StrategyEngine:
             context.current,
             context.history,
             scoring,
+            extra=MA_BIAS_FACTORS.intersection(s.required_features | {str(s.meta.get("order_by"))}),
         )
 
         signal_df = current if current is not None else history
@@ -1149,6 +1201,10 @@ class StrategyEngine:
         bf = dict(s.basic_filter) if s.basic_filter else {}
         if overrides and overrides.get("basic_filter"):
             bf.update(overrides["basic_filter"])
+        if context.asset_type != "stock":
+            # 与矩阵策略、回测保持一致，ETF 不使用股票板块、价格和股本限制。
+            from app.backtest.strategy import _basic_filter_for_asset
+            bf = _basic_filter_for_asset(bf, context.asset_type)
 
         # Stage 1: 基础过滤（enabled 默认开启; 显式 enabled=false 才跳过）
         if bf and bf.get("enabled", True):
@@ -1160,8 +1216,7 @@ class StrategyEngine:
 
         # Stage 2: 策略过滤
         if s.filter_fn:
-            expr = s.filter_fn(df, params)
-            df = df.filter(expr)
+            df = self._apply_daily_filter(df, s.filter_fn, params)
 
         # Stage 2.5: 叠加条件 (每策略 overlay 硬过滤) — 策略过滤之后、评分之前:
         # 评分 min-max 归一化与 limit 截断都在过滤后的候选上进行; exit_signal_hits
@@ -1215,7 +1270,16 @@ class StrategyEngine:
                     df = df.filter(overlay_expr.fill_null(False))
 
         # Stage 3: 评分
-        df = self._apply_scoring(df, scoring, scoring_directions)
+        # ETF 同一日可多次入场。归一化、排名及名额均只属于当前的信号分钟。
+        minute_etf = s.execution_backend == "minute_filter" and context.asset_type == "etf"
+        group = None
+        if minute_etf:
+            if "last_datetime" not in df.columns:
+                raise ValueError("ETF 分钟信号缺少 last_datetime")
+            group = pl.col("last_datetime")
+            if isinstance(df.schema["last_datetime"], pl.Datetime):
+                group = group.dt.truncate("1m")
+        df = self._apply_scoring(df, scoring, scoring_directions, group=group)
         entry_signal_hits = self._collect_signal_hits(df, entry_signals)
         if not entry_signals and (
             s.filter_history_fn or s.filter_fn or s.execution_backend == "minute_filter"
@@ -1228,13 +1292,18 @@ class StrategyEngine:
         # 排序 + 限制
         limit = self._result_limit(s, overrides)
         order_desc = s.meta.get("descending", True)
-        if "score" in df.columns:
-            df = df.sort("score", descending=order_desc, nulls_last=True)
-        elif s.meta.get("order_by") and s.meta["order_by"] != "score":
-            ob = s.meta["order_by"]
-            if ob in df.columns:
-                df = df.sort(ob, descending=order_desc, nulls_last=True)
-        if limit is not None:
+        if minute_etf:
+            rank = "score" if "score" in df.columns else s.meta.get("order_by")
+            fields = [rank] if rank in df.columns and rank != "symbol" else []
+            df = df.sort(
+                [group, *fields, "symbol"], descending=[False, *([order_desc] * len(fields)), False],
+                nulls_last=True, maintain_order=True,
+            )
+            if limit is not None:
+                df = df.filter(pl.int_range(pl.len()).over(group) < limit)
+        else:
+            df = sort_strategy_rows(df, s.meta.get("order_by"), order_desc)
+        if limit is not None and not minute_etf:
             df = df.head(limit)
 
         # 输出
@@ -1322,20 +1391,24 @@ class StrategyEngine:
         for _, strategy in selected:
             self.validate_context(strategy, context)
 
-        history_strats = [
-            (sid, strategy)
-            for sid, strategy in selected
-            if strategy.filter_history_fn
-            or strategy.execution_backend in ("matrix_native", "minute_filter")
-        ]
+        active = selected
+        if (
+            context.asset_type == "stock" and context.timeframe == "1d"
+            and any(s.meta.get("auction_only") is True for _, s in selected)
+            and auction.frozen(context.as_of)
+        ):
+            active = [(sid, s) for sid, s in selected if s.meta.get("auction_only") is not True]
         shared_history = context.history
-        if history_strats and shared_history is None:
+        if shared_history is None and any(
+            s.filter_history_fn or s.execution_backend in ("matrix_native", "minute_filter")
+            for _, s in active
+        ):
             raise ValueError("selected strategies require history data")
 
         shared_matrix = context.market
         if shared_matrix is None:
             shared_matrix = self.build_shared_matrix(
-                context, selected, params_map, overrides_map
+                context, active, params_map, overrides_map
             )
 
         results: dict[str, StrategyResult] = {}
@@ -1903,6 +1976,17 @@ class StrategyEngine:
         return None
 
     @staticmethod
+    def _apply_daily_filter(
+        df: pl.DataFrame, filter_fn: Callable[[pl.DataFrame, dict], pl.Expr], params: dict,
+    ) -> pl.DataFrame:
+        expr = filter_fn(df, params)
+        if isinstance(expr, pl.Expr):
+            missing = {name for name in expr.meta.root_names() if name in MA_BIAS_FACTORS and name not in df}
+            if missing:
+                return materialize_scoring_columns(df, missing).filter(expr).drop(missing)
+        return df.filter(expr)
+
+    @staticmethod
     def _apply_basic_filter(df: pl.DataFrame, bf: dict) -> pl.DataFrame:
         """Stage 1: 基础参数过滤"""
         expr = StrategyEngine._basic_filter_expr(df, bf)
@@ -1980,6 +2064,8 @@ class StrategyEngine:
         df: pl.DataFrame,
         weights: dict,
         directions: Mapping[str, str] | None = None,
+        *,
+        group: pl.Expr | None = None,
     ) -> pl.DataFrame:
         """通用评分: min-max 归一化 → 加权求和 → 0~100 分"""
         if not weights:
@@ -2012,6 +2098,8 @@ class StrategyEngine:
         score_expr = score_parts[0]
         for part in score_parts[1:]:
             score_expr = score_expr + part
+        if group is not None:
+            score_expr = score_expr.over(group)
         return df.with_columns((score_expr * 100).alias("score"))
 
     @staticmethod
@@ -2019,8 +2107,11 @@ class StrategyEngine:
         current: pl.DataFrame | None,
         history: pl.DataFrame | None,
         scoring: Mapping[str, Any],
+        *,
+        extra: frozenset[str] = frozenset(),
     ) -> tuple[pl.DataFrame | None, pl.DataFrame | None]:
         names = [str(name) for name, weight in scoring.items() if weight]
+        names.extend(sorted(extra.difference(names)))
         if not names:
             return current, history
         if history is None or history.is_empty():

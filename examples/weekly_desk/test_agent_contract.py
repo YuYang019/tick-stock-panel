@@ -133,15 +133,15 @@ async def verify_mcp():
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mcp-server/src"))
     env = {
-        "TSP_BASE": "http://test.invalid",
-        "TSP_TOKEN": "local-fixture",
+        "TSP_BASE": "http://127.0.0.1:3018",
+        "TSP_TOKEN": "tspmcp_local-fixture",
         "TSP_SCOPES": "read:market,read:analysis,read:ext",
     }
 
     def echo(request):
         if request.method == "POST":
             assert request.url.path in {WEEKLY + "advice", WEEKLY + "research-result"}
-            assert request.headers["Authorization"] == "Bearer local-fixture"
+            assert request.headers["Authorization"] == "Bearer tspmcp_local-fixture"
             return httpx.Response(
                 200,
                 json=dict(
@@ -149,7 +149,7 @@ async def verify_mcp():
                 ),
             )
         assert request.method == "GET"
-        assert request.headers["Authorization"] == "Bearer local-fixture"
+        assert request.headers["Authorization"] == "Bearer tspmcp_local-fixture"
         return httpx.Response(
             200, json={"path": request.url.path, "params": dict(request.url.params)}
         )

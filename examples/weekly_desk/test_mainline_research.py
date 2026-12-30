@@ -226,7 +226,8 @@ def test_citation_scope_clock_and_append(tmp_path, monkeypatch):
     assert lab.delta(v, PAIR)["total"] == 0
 
 
-def test_public_and_private_tools_are_not_interchangeable(tmp_path, monkeypatch):
+@pytest.mark.parametrize("local_mcp", [False, True])
+def test_public_and_private_tools_are_not_interchangeable(tmp_path, monkeypatch, local_mcp):
     v, p, bs, _ = sample(tmp_path, monkeypatch)
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(agent, "View", lambda *args: v)
@@ -236,7 +237,7 @@ def test_public_and_private_tools_are_not_interchangeable(tmp_path, monkeypatch)
     extension.setup(app)
 
     def token(scope):
-        _, value = api_tokens.create_token(tmp_path, "test", [scope])
+        _, value = api_tokens.create_token(tmp_path, "test", [scope], local_mcp=local_mcp)
         return {"Authorization": "Bearer " + value}
 
     week, history, submit = map(
@@ -245,7 +246,7 @@ def test_public_and_private_tools_are_not_interchangeable(tmp_path, monkeypatch)
 
     async def verify():
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:3018"
         ) as c:
             base = BASE + "v1/"
             url = base + "mainline-context"
@@ -255,6 +256,10 @@ def test_public_and_private_tools_are_not_interchangeable(tmp_path, monkeypatch)
             assert a.status_code == 200 and a.headers["cache-control"] == "no-store", (
                 a.text
             )
+            if local_mcp:
+                # A loopback address reported by a proxy is not a direct connection.
+                forwarded = week | {"X-Forwarded-For": "127.0.0.1"}
+                assert (await c.get(url, params=q, headers=forwarded)).status_code == 403
             t = a.json()["research_task"]
             team = await c.get(url, params=q | {"team": True}, headers=week)
             assert team.status_code == 200 and len(team.json()["assignments"]) == 3

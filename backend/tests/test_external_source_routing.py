@@ -157,9 +157,13 @@ def _session(stage, endpoint, day):
             _install(client, _package(1, endpoint, day))
             caps = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
             choices = {c["field"]: NAME for c in caps if c["id"] in _sample(1, day)}
-            defaults = {c["field"]: "" for c in caps if c["field"] not in choices}
-            configured = {**defaults, **choices}
-            assert _json(client.put(route_url, json=choices)) == configured
+            assert len(choices) == len(_sample(1, day))
+            # Installing a package can initialize the two observation routes.
+            # Changing the seven supported routes must preserve those selections.
+            unchanged = {c["field"]: c["current"] for c in caps if c["field"] not in choices}
+            configured = {**unchanged, **choices}
+            selected = _json(client.put(route_url, json=choices))
+            assert selected == configured, (selected, configured)
             separate = {**configured, "financial_data_provider": "tickflow"}
             assert (
                 _json(client.put(route_url, json={"financial_data_provider": "tickflow"}))
@@ -207,6 +211,8 @@ def test_all_declared_routes_survive_cold_upgrades_and_rollback(tmp_path, monkey
             pass
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "workbench"))
+    monkeypatch.setenv("TICKFLOW_ENV_FILE", str(tmp_path / ".env"))
+    monkeypatch.setenv("TUSHARE_TOKEN", "")
     monkeypatch.setenv("TICKFLOW_API_KEY", "")
     with ThreadingHTTPServer(("127.0.0.1", 0), Source) as source:
         worker = threading.Thread(target=source.serve_forever, daemon=True)

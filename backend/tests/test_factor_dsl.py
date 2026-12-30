@@ -66,6 +66,17 @@ def test_error_codes(formula: str, code: str) -> None:
     assert any(error.code == code for error in compiled.errors), [e.code for e in compiled.errors]
 
 
+def test_chart_alias_only_binds_declared_source_qualified_external_inputs():
+    def compile_alias(column: str, inputs: frozenset[str]):
+        return compile_formula("FLOW/100", aliases={"FLOW": column}, input_columns=inputs)
+
+    allowed = frozenset({"__ext_flows.amount", "__ext_flows", "__private"})
+    assert compile_alias("__ext_flows.amount", allowed).ok
+    for column in ("__ext_other.amount", "__ext_flows", "__private"):
+        result = compile_alias(column, allowed)
+        assert not result.ok and any(error.code == "E001" for error in result.errors)
+
+
 def test_depth_and_token_limits() -> None:
     # AST 深度: 嵌套 13 层二元运算 (每层 bin 算 1) 超限
     deep = "close"

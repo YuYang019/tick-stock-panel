@@ -82,15 +82,15 @@ async def auth_middleware(request: Request, call_next):
     if authz.startswith("Bearer "):
         from app.services import local_admin
 
-        supplied = authz[len("Bearer "):].strip()
-        if supplied.startswith(local_admin.PREFIX):
+        plaintext = authz[len("Bearer "):].strip()
+        if plaintext.startswith(local_admin.PREFIX):
             expected = getattr(request.app.state, "local_admin_token", None)
-            if settings.local_admin_enabled and local_admin.accepts(request, supplied, expected):
+            if settings.local_admin_enabled and local_admin.accepts(request, plaintext, expected):
                 return await call_next(request)
             return JSONResponse(status_code=401, content={
                 "code": "invalid_local_admin", "detail": "本机管理员凭据无效，或请求未直连本机后端。",
             })
-        from app.services import api_gateway
+        from app.services import api_gateway, api_tokens
 
         # 网络门禁先行: 默认仅本机/内网可调 Token 通道 (API_TOKEN_LOCAL_ONLY=0 放开);
         # 先于 evaluate 拦截 → 不消耗限流额度, 公网探测者也拿不到 Token 有效性信号
@@ -100,11 +100,19 @@ async def auth_middleware(request: Request, call_next):
                 status_code=gate["status"],
                 content={"detail": gate["detail"], **({"code": "token_network_denied"} if is_core else {})},
             )
+        # 本机 MCP 必须直连。即使转发的源地址为回环，也不信任代理请求。
+        direct_loopback = False
+        if plaintext.startswith(api_tokens.MCP_TOKEN_PREFIX):
+            direct_loopback = auth_api._is_local_setup(request) and not any(
+                name in {"forwarded", "via", "x-real-ip"} or name.startswith("x-forwarded-")
+                for name in request.headers
+            )
         verdict = api_gateway.evaluate(
             settings.data_dir,
             request.method,
             path,
-            authz[len("Bearer ") :].strip(),
+            plaintext,
+            direct_loopback=direct_loopback,
         )
         if verdict["status"] is not None:
             content = {"detail": verdict["detail"]}

@@ -50,6 +50,8 @@
 | `read:research` | `get_research_delta` | GET `research-delta` | 读已存方向。传 `scope_id` 可加 `prior_to` 取该日之前的综合或增量结论。也可单独传 `symbol` 查个股复核 |
 | `write:research` | `save_research_result` | POST `research-result` | 独立授权后传原任务的 `as_of`、完整 `result` 和 `watch=[]`。主线不修改个股跟踪，原个股任务的 watch 语义保持不变 |
 
+合并宿主 0.5.4 后，使用 MCP 的客户端需改用勾选「用于本机 MCP」生成的专用令牌，直连本机后端。原普通令牌仍可按授权用于 HTTP。不要用读写权限替代令牌类型或来源校验。
+
 公开目录和变化默认一次 40 项，最多 100。档案默认 20，最多 50。按 `offset`、`limit` 和 `total` 翻页。方向用稳定的 `scope_id`，历史旧名标识不冒充已核对的代码。检查 `member_version`、行情来源、`through` 和 `evidence_id`，保证分工使用相同样本。五个 `lane` 值依次为 `overview`、`industry`、`valuation`、`challenge`、`update`。各自的 `task_id` 不可互换。HTTP 综合任务可加 `team=true`，只返回一份共同证据和三份分工字段。
 
 只读研究时不授予档案权限。允许读取研究的令牌可读授权范围内所有档案，筛选条件和页面勾选不能限制这类客户端。已获写权限的外部调用直接追加版本，不经过页面预览。默认建议走页面人工确认。开放网关没有删除工具。

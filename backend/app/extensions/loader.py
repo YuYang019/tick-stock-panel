@@ -6,7 +6,7 @@ import logging
 import pkgutil
 from dataclasses import dataclass
 
-from fastapi import FastAPI
+from fastapi import FastAPI, routing
 from fastapi.routing import APIRoute
 
 from app.extensions.contracts import BACKEND_EXTENSION_API_VERSION, ExtensionContext
@@ -64,26 +64,35 @@ def configure_backend_extensions(
     return registry, tuple(errors)
 
 
-def _validate_router_conflicts(app: FastAPI, registrar: BackendExtensionRegistrar) -> None:
-    existing = {
-        (route.path, method)
-        for route in app.routes
-        if isinstance(route, APIRoute)
-        for method in route.methods
-    }
-    staged: set[tuple[str, str]] = set()
+def _http_routes(routes, *, required_prefix: str | None = None):
+    """Check the mounted path, including every parent APIRouter's prefix."""
+    # Older FastAPI versions already materialize included APIRoutes in this list.
+    contexts = getattr(routing, "iter_route_contexts", iter)(routes)
+    for context in contexts:
+        route = getattr(context, "original_route", context)
+        if not isinstance(route, APIRoute):
+            if required_prefix is not None:
+                raise ValueError(f"外部扩展接口必须位于 {required_prefix}")
+            continue
+        path = context.path
+        if required_prefix is not None and not path.startswith(required_prefix):
+            raise ValueError(f"外部扩展接口必须位于 {required_prefix}")
+        for method in context.methods:
+            yield path, method
+
+
+def _validate_router_conflicts(
+    app: FastAPI, registrar: BackendExtensionRegistrar, *, required_prefix: str | None = None,
+) -> None:
+    existing = set(_http_routes(app.routes))
     for router in registrar.routers:
-        for route in router.routes:
-            if not isinstance(route, APIRoute):
-                continue
-            for method in route.methods:
-                key = (route.path, method)
-                if key in existing or key in staged:
-                    raise ValueError(
-                        f"extension {registrar.extension_id!r} route conflicts: "
-                        f"{method} {route.path}"
-                    )
-                staged.add(key)
+        for path, method in _http_routes(router.routes, required_prefix=required_prefix):
+            if (path, method) in existing:
+                raise ValueError(
+                    f"extension {registrar.extension_id!r} route conflicts: "
+                    f"{method} {path}"
+                )
+            existing.add((path, method))
 
 
 def start_backend_extensions(

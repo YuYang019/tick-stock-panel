@@ -2,6 +2,8 @@
 
 ## 5.40.0 先选研究方式
 
+**宿主 0.5.4 的 MCP 接入变化**　升级后为本机 MCP 客户端新建勾选「用于本机 MCP」的专用令牌，换入客户端配置后重启。仅接受回环地址直连本机后端。普通 HTTP 客户端仍使用原有 API 令牌，网页复制和文件方式无需令牌。
+
 导入 `weekly-desk-v5.40.0.zip` 并重启。Stock 生成主线的可核对证据，外部金融 Agent 负责查原文和推演。初次使用可在「产业主线 → 主线变化 → 深研方向」直接复制问题。需要保存时，勾选附上回传模板再复制，或下载任务。让外部对话填好单份回传模板，再到页面预览和确认。没有客户端也能看同业对照和估值试算。
 
 - 要独立研究，下载三方任务，给产业、估值和反方三个独立对话。只读接口用 `get_mainline_context` 选组和取任务，`get_mainline_changes` 查公开变化。
@@ -263,8 +265,8 @@ uv run --project mcp-server --frozen python mcp-server/weekly_smoke.py --evidenc
 
 1. 更新本 fork 的工作台后端、前端和 `mcp-server`。按照[构建说明](../../examples/weekly_desk/README.md)生成并导入 `weekly-desk-v5.21.1.zip`，重启宿主。已有三库资源可继续使用。单独换 ZIP 不会给旧宿主增加授权项。
 2. 同步全市场前复权和未复权行情、指数与 P0 历史成分、上市和风险警示、市值及交易日历。先在页面确认所选周可用。启动预警需要至少 53 个完整交易周，历史复核还取决于更早的可用数据。概念依赖东财 `dc_index` 与 `dc_member` 同日快照。
-3. 进入「设置 → 开放接口」，为每个 Agent 独立新建 Token。仅研究时只勾选「周线观察台（只读）」。需要仓位计算时增加「周线仓位试算」。保存在客户端密钥管理中，避免粘贴到提示词、仓库和日志。Token 通道默认只接受本机和内网，远端可使用 SSH 隧道。
-4. 采用 [MCP stdio 配置](../../mcp-server/README.md)，启动命令为 `uv --directory /绝对路径/mcp-server run --frozen tsp-mcp-server`。设置 `TSP_BASE` 为后端地址，注入 `TSP_TOKEN`，并设置 `TSP_SCOPES=read:weekly` 或 `TSP_SCOPES=read:weekly,read:advice`。修改后重启 MCP 客户端。变量只控制展示，权限由网关裁决。建议客户端超时至少 200 秒，初次计算可能较慢。
+3. 进入「设置 → 开放接口」，为每个 Agent 独立新建 Token。通过 MCP 连接时另勾选「用于本机 MCP」。仅研究时只勾选「周线观察台（只读）」。需要仓位计算时增加「周线仓位试算」。保存在客户端密钥管理中，避免粘贴到提示词、仓库和日志。MCP 专用令牌仅限本机直连，不能复用普通 API 令牌。
+4. 采用 [MCP stdio 配置](../../mcp-server/README.md)，启动命令为 `uv --directory /绝对路径/mcp-server run --frozen tsp-mcp-server`。设置 `TSP_BASE` 为本机回环地址，注入 `TSP_TOKEN`，并设置 `TSP_SCOPES=read:weekly` 或 `TSP_SCOPES=read:weekly,read:advice`。修改后重启 MCP 客户端。变量只控制展示，权限由网关裁决。建议客户端超时至少 200 秒，初次计算可能较慢。
 5. 不使用 MCP 时直接走 HTTP，访问 `GET /api/openapi.json?tier=a` 检查当前安装实际公开的路径及入参。下列接口均需 `Authorization: Bearer <Token>`。内用的 `discover`、`swing`、`changes`、`plans`、`review`、`risk` 和页面试算路径都未开放给这些 Token。
 
 ### 先验证连接

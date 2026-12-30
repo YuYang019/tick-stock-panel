@@ -503,7 +503,10 @@ def compile_formula(
 
     for name in sorted(identifiers):
         if input_columns is not None:
-            if name not in input_columns or name.startswith("__"):
+            # Chart aliases expand to internal, source-qualified external columns.
+            # Keep reserved inputs inaccessible unless bound by the chart definition.
+            external = name.startswith("__ext_") and "." in name and aliases and name in aliases.values()
+            if name not in input_columns or (name.startswith("__") and not external):
                 errors.append(DslError("E001", f"未知输入: {name}", detail={"name": name}))
             continue
         try:

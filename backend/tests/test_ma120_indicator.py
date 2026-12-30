@@ -45,7 +45,8 @@ def test_ma120_equals_rolling_mean_per_symbol_and_null_before_120_bars():
         expected = frame["close"].rolling_mean(120).to_list()
         got = frame["ma120"].to_list()
         assert got[:119] == [None] * 119, symbol
-        assert got == pytest.approx(expected, rel=1e-12, nan_ok=True), symbol
+        assert expected[:119] == [None] * 119, symbol
+        assert got[119:] == pytest.approx(expected[119:], rel=1e-12, nan_ok=True), symbol
     short = out.filter(pl.col("symbol") == "000002.SZ")
     assert short["ma120"].null_count() == short.height  # 不足 120 根全为空
 

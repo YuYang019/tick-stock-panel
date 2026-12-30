@@ -10,8 +10,6 @@
 
 Docker 镜像工作流在推送到 `main`、推送 `v*` 标签或手动运行时构建多架构镜像（`linux/amd64`、`linux/arm64`）并发布到 GHCR。手动选择候选分支构建时会上传提交 SHA 对应的镜像标签。按目标版本选择镜像标签后即可直接拉取运行。[构建工作流](../.github/workflows/docker.yml)
 
-TdxQuant 随附的 Linux 行情库仅支持 x86_64。ARM64 主机需要使用这个数据源时，可在支持 amd64 仿真的 Docker 上给下方 `docker run` 加上 `--platform linux/amd64`，或在 Compose 的 `app` 服务下设置 `platform: linux/amd64`。宿主机也可以选用原生 x86_64 后端。
-
 ```bash
 # 先从 .env.example 复制出 .env，并设置 AUTH_PASSWORD
 docker run -d --name tsp -p 127.0.0.1:3018:3018 --env-file .env -e DATA_DIR=/app/data -v "${PWD}/data:/app/data" ghcr.io/shy3130/tick-stock-panel:latest
@@ -101,7 +99,7 @@ Windows x64、macOS Apple Silicon、Linux x64 和 Linux ARM64 支持标准 CPyth
 - 首次启动时，uv 优先使用本机合适的解释器。没有合适的版本时，默认自动下载，不替换系统 Python。禁用了自动下载时，可先运行 `uv python install 3.14`。
 - 已有兼容的 `backend/.venv` 时，继续使用该环境。启动器按锁文件更新依赖，并保留额外安装且无冲突的数据源 SDK。
 - 原环境版本不兼容或解释器损坏时，启动器保留原目录，改用 `backend/.uv/.venv`。旧环境的额外依赖不会自动迁移，按需在数据源页面重新安装。两个环境均不可用时，启动器会停止并提示检查。
-- 使用 3.14 遇到 `tivelo-backtest` 缺少安装包时，先更新源码和锁文件到包含 `0.1.0a8` 的版本，再重新启动。旧版 `0.1.0a7` 只提供 3.11 至 3.13 的包。
+- 使用 3.14 遇到 `tivelo-backtest` 缺少安装包时，请同时更新源码和锁文件，再重新启动。引擎从 `0.1.0a8` 起支持 3.14，当前 TSP 使用 `0.1.0a9` 的候选排序和基准指标接口。
 
 ### 手动分别启动(不想用 dev.sh)
 
@@ -114,7 +112,7 @@ cd backend && uv sync --frozen --inexact
 uv run --no-sync uvicorn app.main:app --reload --port 3018
 
 # 前端
-cd frontend && pnpm install && pnpm dev   # http://localhost:3011
+cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://localhost:3011
 ```
 
 ---
@@ -140,7 +138,7 @@ BACKEND_EXTRAS=legacy-cpu          # 兼容老 CPU
 
 ## 更新代码(已部署用户必读)
 
-升级到 0.5.1 前，请核对当前运行版本、数据目录和备份。[升级与回滚](./release-v0.5.1.md#升级与回滚)
+升级到 0.5.4 前，请核对当前运行版本、数据目录和备份。[升级与回滚](./release-v0.5.4.md#升级与回滚)
 
 拉取新版本只需一条命令(Dev / Compose 本地构建用户):
 
@@ -148,7 +146,7 @@ BACKEND_EXTRAS=legacy-cpu          # 兼容老 CPU
 git pull
 ```
 
-`dev.sh` / `dev.ps1` 启动时会检查 `uv.lock`、`pyproject.toml`、`package.json` 和 `pnpm-lock.yaml`。依赖变化时会按需执行 `uv sync --frozen --inexact` 或 `pnpm install`，不必手动删 `.venv` 或 `node_modules`。手动启动的用户仍需自行同步依赖。
+`dev.sh` / `dev.ps1` 启动时会检查 `uv.lock`、`pyproject.toml`、`package.json` 和 `pnpm-lock.yaml`。依赖变化时会按需执行 `uv sync --frozen --inexact` 或 `pnpm install --frozen-lockfile`，不必手动删 `.venv` 或 `node_modules`。手动启动的用户仍需自行同步依赖。
 
 > 用方式 A 镜像直跑(无本地仓库)的用户:`docker pull ghcr.io/shy3130/tick-stock-panel:latest` 后删除旧容器重跑;compose 换 `image:` 的用户执行 `docker compose pull && docker compose up -d`。
 

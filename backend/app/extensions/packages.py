@@ -17,7 +17,6 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
 from packaging.version import Version
 
 from app.extensions.contracts import BACKEND_EXTENSION_API_VERSION, ExtensionContext
@@ -333,13 +332,8 @@ def _prepare(app: FastAPI, context: ExtensionContext, store: ExtensionPackageSto
         raise ValueError("扩展需要同步 setup(registrar)")
     registrar = BackendExtensionRegistrar(extension_id, api_version=BACKEND_EXTENSION_API_VERSION)
     setup(registrar)
-    prefix = f"/api/extensions/{extension_id}/"
-    for router in registrar.routers:
-        for route in router.routes:
-            if not isinstance(route, APIRoute) or not route.path.startswith(prefix):
-                raise ValueError(f"外部扩展接口必须位于 {prefix}")
     from app.extensions.loader import _validate_router_conflicts
-    _validate_router_conflicts(app, registrar)
+    _validate_router_conflicts(app, registrar, required_prefix=f"/api/extensions/{extension_id}/")
     registry.register(registrar)
     startup = getattr(module, "startup", None)
     if startup is not None:

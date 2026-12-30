@@ -16,7 +16,7 @@ class LedgerTools(unittest.TestCase):
 
     def tools(self, scopes):
         server._client.close()
-        with patch.dict(os.environ, TSP_SCOPES=scopes, TSP_TOKEN='test-only'):
+        with patch.dict(os.environ, TSP_SCOPES=scopes, TSP_TOKEN='tspmcp_test-only'):
             importlib.reload(server)
         return {tool.name for tool in asyncio.run(server.mcp.list_tools())}
 

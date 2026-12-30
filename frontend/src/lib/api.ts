@@ -5,6 +5,7 @@
 
 import { toast } from '@/components/Toast'
 import type { NavLayout } from './navLayout'
+import type { ScreenerColumnProfiles } from './screenerColumnProfiles'
 import type { StockInfoBarLayout } from './stock-info-fields'
 import type { ChartIndicatorDefinition, ChartIndicatorLibrary, IndicatorEvaluation, IndicatorEvaluationRequest, IndicatorImportPreview, IndicatorLibraryResponse, IndicatorPackage } from './custom-chart-indicators'
 import type { EngineCalendarPreset, EngineInputCatalog, EngineJobPlan, EngineJobPreview, EngineJobRecord, EngineJobRequest, EngineResearchReport, EngineScheduleCalendar, EngineScheduleDelivery, EngineScheduleRecord, EngineScheduleRequest, EngineSnapshotSummary } from './engineJobTypes'
@@ -252,6 +253,9 @@ export interface LevelSeries {
 }
 
 export interface StockLevels {
+  asset_type?: 'stock' | 'etf' | 'index'
+  rows?: KlineRow[]
+  level_days?: number
   levels: Record<LevelType, PriceLevel[]>
   close: number | null
   summary: string
@@ -263,6 +267,7 @@ export interface StockLevels {
 
 export interface AiStockReport {
   id: string
+  asset_type?: StockLevels['asset_type']
   symbol: string
   name: string
   focus: string
@@ -283,6 +288,8 @@ export interface MinuteKlineRow {
   close: number
   volume: number
   amount: number | null
+  /** 历史成交均价转为分钟价格的比例。省略表示同口径，null 表示无法确认。 */
+  vwap_factor?: number | null
 }
 
 export interface MinuteKlineSession {
@@ -297,6 +304,7 @@ export interface MinuteGapRow {
   symbol: string
   date: string
   actual_bars: number
+  covered_bars?: number
   expected_bars: number
   missing_bars: number
   /** 现有数据的首/末分钟 (HH:MM), 用于显示"仅到 13:49" */
@@ -378,6 +386,7 @@ export interface KlineDailyLatestResponse {
 // ===== Watchlist =====
 export interface WatchlistEntry {
   symbol: string
+  asset_type?: 'stock' | 'etf' | 'index'
   added_at: string
   note?: string
   name?: string | null
@@ -1102,35 +1111,38 @@ export interface ParamVisibleIf {
 }
 
 /** 仓位策略定义 (设置 → 定义 → 仓位策略 / 回测设置引用) */
+export type PositionPolicyParam = Omit<StrategyParamDef, 'type'> & { type: StrategyParamDef['type'] | 'date' }
+export type PositionPolicyValues = Record<string, number | boolean | string>
 export interface PositionPolicyMeta {
   id: string
   label: string
   description: string
-  params: StrategyParamDef[]
+  params: PositionPolicyParam[]
 }
 export interface PositionPolicyInfo {
   id: string
   label: string
   description: string
-  params: StrategyParamDef[]
+  params: PositionPolicyParam[]
   source_file: string
 }
 export interface PositionPolicyTemplate {
   key: string
   label: string
   description: string
-  meta: { id: string; label: string; description: string; params: StrategyParamDef[] }
+  meta: PositionPolicyMeta
   code: string
 }
 export interface PositionPolicySavePayload {
   id?: string
   label: string
   description?: string
-  params?: StrategyParamDef[]
+  params?: PositionPolicyParam[]
   code: string
 }
 
 export interface StrategyParamDef {
+  unit?: string
   id: string
   label: string
   type: 'float' | 'int' | 'select' | 'bool' | 'string'
@@ -1155,7 +1167,64 @@ export interface CompositeChildInfo {
   weight: number
 }
 
+export type EtfSyncTask = 'live' | 'history' | 'actions'
+
+export interface EtfSyncConfig {
+  symbols: string[]
+  allow_network: boolean
+  authorized_routes?: { depth5: string; adj_factor: string } | null
+  rule_sync: boolean
+  actions_source: 'route' | 'eastmoney'
+  live: boolean
+  actions: boolean
+  live_source: 'route' | 'tencent'
+  history_source: 'route' | 'zhundata' | 'archive'
+  auto_days: number
+}
+
+export interface EtfSyncReport {
+  task: EtfSyncTask
+  at: string
+  ok: boolean
+  received: number
+  missing: number
+  added: number
+  events: number
+  missing_slots?: number
+  empty_symbols?: string[]
+  warnings: string[]
+}
+
+export interface EtfSyncStatus {
+  routes?: { depth5: string; adj_factor: string }
+  rules?: { at: string; as_of: string | null } | null
+  config: EtfSyncConfig
+  direct_sources: ('tencent' | 'eastmoney')[]
+  results: Partial<Record<EtfSyncTask, EtfSyncReport>>
+  running: EtfSyncTask[]
+  slots: number
+}
+
+export type EtfLimit = { ticks: number } | { price: number } | { signal: true }
+
+export interface SlippageOptions {
+  slippage_model?: 'rounded' | 'bps' | 'ticks'
+  slippage_ticks?: number
+}
+
+export interface EtfOrders extends SlippageOptions {
+  t1_exit_time?: string | null
+  buy?: EtfLimit | null
+  sell?: EtfLimit | null
+  queue?: 'off' | 'estimate' | 'depth'
+  participation_pct?: number
+  ahead_lots?: number
+  public_actions?: boolean
+}
+
 export interface StrategyDetail {
+  etf_orders?: EtfOrders
+  etf_exit_time?: string | null
   id: string
   name: string
   description: string
@@ -1164,6 +1233,22 @@ export interface StrategyDetail {
   research_only?: boolean
   library?: StrategyLibraryInfo | null
   execution_backend: 'polars_expr' | 'matrix_native' | 'python_history_legacy' | 'composite' | 'minute_filter'
+  entry_execution?: 'post_auction'
+  minute_entry?: 'next_minute_limit'
+  minute_exit?: string
+  minute_display?: {
+    entry_label?: string
+    entry_hint?: string
+    exit_label?: string
+    exit_hint?: string
+    summary?: string
+    timing_note?: string
+    signals?: Record<string, string>
+    options?: { days: number; label: string; hint?: string; rule?: string }[]
+    preset?: { capital: number; positions: number; exposure: number; label: string }
+  }
+  minute_position_limit?: number
+  exit_on_entry_seal?: boolean
   asset_types: string[]
   timeframes: string[]
   version: string
@@ -1548,6 +1633,7 @@ export interface PaperArenaSource {
 }
 
 export interface PaperHolding {
+  at_cost?: boolean
   symbol: string
   asset_type: string
   qty: number
@@ -1557,14 +1643,19 @@ export interface PaperHolding {
   pnl: number
   pnl_pct: number
   available_qty: number
+  sell_lag_sessions?: 0 | 1
 }
 
 export interface PaperNavItem {
   date: string
   cash: number
+  receivable?: number
   mv: number
   nav: number
   benchmark_close?: number
+  reconstructed?: boolean
+  estimated_symbols?: string[]
+  cost_symbols?: string[]
 }
 
 export interface PaperOverview {
@@ -1574,6 +1665,7 @@ export interface PaperOverview {
   status?: 'active' | 'frozen'
   queue_limit_orders?: boolean
   cash?: number
+  receivable?: number
   market_value?: number
   total?: number
   total_pnl?: number
@@ -1589,7 +1681,9 @@ export interface PaperOrder {
   asset_type: string
   side: 'buy' | 'sell'
   qty: number
-  order_type: 'market' | 'next_open' | 'close'
+  order_type: 'market' | 'next_open' | 'close' | 'limit'
+  limit_price?: number
+  close_if_unfilled?: boolean
   status: 'pending' | 'filled' | 'cancelled' | 'expired'
   ref_price?: number | null
   postponed: number
@@ -1629,9 +1723,13 @@ export interface PaperFill {
   qty?: number
   price?: number
   fee?: number
-  kind?: 'fill' | 'corp_action'
+  kind?: 'fill' | 'corp_action' | 'dividend_payment'
+  dividend?: number
+  payment_date?: string
+  cash_delta?: number
   factor?: number
   qty_before?: number
+  qty_after?: number
   cost_before?: number
 }
 
@@ -1762,7 +1860,13 @@ export interface BacktestResult {
 }
 
 // ===== Factor Backtest =====
-export interface FactorColumn {
+export interface FactorDataStatus {
+  /** 本地数据源可用性，独立于生命周期。旧版本可能没有该字段。 */
+  data_ready?: boolean | null
+  data_hint?: string | null
+}
+
+export interface FactorColumn extends FactorDataStatus {
   id: string
   label: string
   group: string
@@ -1774,7 +1878,7 @@ export interface FactorColumn {
 export type FactorKind = 'base' | 'virtual' | 'composite' | 'custom' | 'indicator'
 export type FactorStability = 'stable' | 'experimental' | 'deprecated'
 
-export interface FactorLibraryItem {
+export interface FactorLibraryItem extends FactorDataStatus {
   id: string
   label: string
   group: string
@@ -2320,6 +2424,7 @@ export interface ResearchCandidateCreate {
 // ===== Strategy Backtest =====
 export interface StrategyBacktestTrade {
   symbol: string
+  sell_lag_sessions?: 0 | 1
   name?: string
   entry_date: string
   entry_fill_time?: string
@@ -2327,7 +2432,27 @@ export interface StrategyBacktestTrade {
   entry_order_time?: string
   exit_signal_time?: string
   exit_fill_time?: string
-  exit_fills?: { date: string; time: string; price: number; shares: number; value: number }[]
+  entry_fills?: StrategyBacktestTrade['exit_fills']
+  entry_limit_price?: number | null
+  exit_limit_price?: number | null
+  exit_shares?: number
+  dividend_amount?: number
+  quantity_ratio?: number
+  exit_fills?: {
+    reference_price?: number
+    slippage?: number
+    limit_price?: number | null
+    fee?: number
+    queue_ahead?: number | null
+    depth_at?: string | null
+    date: string
+    time: string
+    signal_date?: string
+    signal_time?: string
+    price: number
+    shares: number
+    value: number
+  }[]
   exit_date: string
   entry_price: number
   exit_price: number
@@ -2398,7 +2523,7 @@ export interface BacktestEvidence {
     examples: { symbol: string; side: string; signal_date: string; fill_date: string }[]
   }
   limitations: string[]
-  result_summary?: Record<string, number | null>
+  result_summary?: Record<string, number | string | null>
   performance?: {
     phase_ms: Record<string, number>
     lookahead_check_ms: number
@@ -2408,11 +2533,49 @@ export interface BacktestEvidence {
 
 export type BacktestPriceBasis = 'qfq' | 'hfq' | 'dynamic'
 
+export interface EtfOpenPosition extends Pick<StrategyBacktestTrade, 'symbol' | 'entry_fills' | 'exit_fills' | 'dividend_amount' | 'quantity_ratio'> {
+  remaining_shares: number
+  mark: number
+  last_sell_limit: number | null
+  queue_remaining: number | null
+}
+
+export interface EtfCosts {
+  gross_pnl: number
+  gross_return: number
+  net_pnl: number
+  commission: number
+  slippage: number
+  effective_slippage_bps: number
+  reference_notional: number
+  overnight_pnl: number | null
+  intraday_pnl: number | null
+  overnight_missing: number
+}
+
+export interface ExecutionCosts extends EtfCosts, SlippageOptions {
+  stamp_tax: number
+  slippage_bps: number
+  scope: 'portfolio' | 'candidates'
+  unattributed_positions: number
+  unattributed_pnl: number
+}
+
 export interface StrategyBacktestResult {
   run_id: string
   config: Record<string, any>
-  stats: Record<string, any>
-  equity_curve: { date: string; value: number; cash?: number; positions?: number; exposure?: number }[]
+  stats: Record<string, any> & {
+    etf_open_positions?: EtfOpenPosition[]
+    etf_costs?: EtfCosts
+    execution_costs?: ExecutionCosts
+    etf_orders?: EtfOrders
+    benchmark_symbol?: string
+    benchmark_return?: number | null
+    excess_return?: number | null
+    /** 上证指数日收益回归截距 × 252，无风险利率为 0。 */
+    alpha?: number | null
+  }
+  equity_curve: { date: string; value: number; cash?: number; receivable?: number; positions?: number; exposure?: number }[]
   drawdown_curve: { date: string; value: number }[]
   benchmark_curve?: { date: string; value: number; close?: number; name?: string; symbol?: string }[]
   trades: StrategyBacktestTrade[]
@@ -2433,6 +2596,8 @@ export interface StrategyBacktestResult {
   strategy_info: {
     id: string
     name: string
+    position_policy_label?: string
+    position_policy_param_labels?: Record<string, string>
     description: string
     entry_signals: string[]
     exit_signals: string[]
@@ -2777,6 +2942,7 @@ export interface ApiTokenRecord {
   id: string
   name: string
   scopes: string[]
+  local_mcp?: boolean
   created_at: string
   last_used_at?: string | null
   revoked: boolean
@@ -2900,6 +3066,8 @@ export type StockPreviewSidePrefs = Pick<StockPreviewPeriodsPref, 'side_panel' |
 export interface Preferences {
   /** 个股详情日 K 首屏显示根数 */
   stock_preview_daily_bars?: number
+  /** 个股详情预加载相邻股票，默认开启 */
+  stock_preview_prefetch?: boolean
   /** 个股详情周期与布局配置 */
   stock_preview_periods?: StockPreviewPeriodsPref
   stock_info_bar_layout?: StockInfoBarLayout | null
@@ -2960,8 +3128,12 @@ export interface Preferences {
   system_notify_enabled: boolean
   /** 模拟盘成交是否推送到 Webhook (默认 false); 开启只影响模拟盘, 不动策略告警与竞价推送 */
   paper_webhook_enabled?: boolean
+  /** 模拟盘成交推送渠道 (多选, 支持多个飞书通道 ID) */
+  paper_webhook_channels?: string[]
   feishu_webhook_url?: string
   feishu_webhook_secret?: string
+  /** 全部飞书 Webhook 通道列表 (首位 id='feishu' 为默认项, 额外项 id='feishu:<slug>') */
+  feishu_webhooks?: FeishuWebhookItem[]
   wecom_webhook_url?: string
   custom_webhook_url?: string
   custom_webhook_secret_set?: boolean
@@ -2988,6 +3160,13 @@ export interface Preferences {
   minute_intraday_refresh: boolean
   minute_intraday_refresh_interval: number
   monitor_ext_fields: { concept: MonitorExtFieldItem | null; industry: MonitorExtFieldItem | null }
+}
+
+export interface FeishuWebhookItem {
+  id: string
+  name: string
+  url: string
+  secret: string
 }
 
 export interface EmailSmtpConfig {
@@ -3612,11 +3791,12 @@ const tradeReviewApi = {
   ),
 
 }
-function listQuoteParams(extColumns?: string, includeEvents = false, asOf?: string): string {
+function listQuoteParams(extColumns?: string, includeEvents = false, asOf?: string, strategyIds?: string): string {
   const params = new URLSearchParams()
   if (extColumns) params.set('ext_columns', extColumns)
   if (includeEvents) params.set('include_events', 'true')
   if (asOf) params.set('as_of', asOf)
+  if (strategyIds !== undefined) params.set('strategy_ids', strategyIds)
   return params.size ? `?${params}` : ''
 }
 
@@ -3778,7 +3958,37 @@ export const api = {
     }),
   upgradeGuardDismiss: () => request<{ ok: boolean }>('/api/upgrade-guard/dismiss-report', { method: 'POST' }),
 
-  /** 赞助商(RunningHub)模型列表(后端代理, 规避其网关按 Origin 过滤) */
+  // 数据存储目录管理
+  dataDirStatus: () => request<DataDirStatus>('/api/settings/data-dir'),
+  dataDirPreflight: (payload: {
+    target_dir: string
+    mode: DataDirChangeMode
+    auto_append_subdir?: boolean
+  }) =>
+    request<DataDirPreflightResult>('/api/settings/data-dir/preflight', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 60_000,
+    }),
+  dataDirApply: (payload: {
+    target_dir: string
+    mode: DataDirChangeMode
+    auto_append_subdir?: boolean
+    confirmed_warnings?: string[]
+  }) =>
+    request<DataDirApplyResult>('/api/settings/data-dir/apply', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  dataDirCleanupPrevious: (action: 'delete' | 'dismiss', ticket: string) =>
+    request<DataDirCleanupResult>('/api/settings/data-dir/cleanup-previous', {
+      method: 'POST',
+      body: JSON.stringify({ action, ticket }),
+      // 大目录清理需对旧备份逐文件校验并删除，耗时可能超过默认 30s，避免前端提前中止而后端仍在执行。
+      timeoutMs: action === 'delete' ? null : 30_000,
+    }),
+
+  /** 按需读取服务商允许展示的模型目录 */
   sponsorModels: () =>
     request<{ models: string[]; items?: SponsorModelItem[] }>('/api/settings/ai/sponsor-models'),
 
@@ -3787,10 +3997,10 @@ export const api = {
     request<{ tokens: ApiTokenRecord[] }>('/api/settings/api-tokens'),
 
   /** 创建 Token — 明文只在本次响应出现一次 */
-  apiTokenCreate: (name: string, scopes: string[]) =>
+  apiTokenCreate: (name: string, scopes: string[], local_mcp = false) =>
     request<{ token: ApiTokenRecord; plaintext: string }>('/api/settings/api-tokens', {
       method: 'POST',
-      body: JSON.stringify({ name, scopes }),
+      body: JSON.stringify({ name, scopes, local_mcp }),
     }),
 
   apiTokenRevoke: (id: string) =>
@@ -3805,9 +4015,10 @@ export const api = {
     }),
   updateStockPreviewPreferences: (patch: {
     stock_preview_daily_bars?: number
+    stock_preview_prefetch?: boolean
     stock_preview_periods?: StockPreviewPeriodsPref | StockPreviewSidePrefs
   }) =>
-    request<{ stock_preview_daily_bars?: number; stock_preview_periods?: StockPreviewPeriodsPref }>(
+    request<Pick<Preferences, 'stock_preview_daily_bars' | 'stock_preview_prefetch' | 'stock_preview_periods'>>(
       '/api/settings/preferences/stock-preview',
       { method: 'PUT', body: JSON.stringify(patch), quiet: true },
     ),
@@ -3939,8 +4150,7 @@ export const api = {
       { method: 'DELETE' },
     ),
   savePluginKey: (plugin: string, apiKey: string) => {
-    // 先探后存: 后端用候选 Key 实探一次。HTTP 型源秒级; 子进程实探型源(如 TdxQuant
-    // 冷启动 DLL + 预热 + 实探)实测 ~35s, 超时给到 75s 兼顾最坏情况, 报错可读。
+    // 后端保存前会用候选 Key 验证连接，为插件的网络请求预留时间。
     return request<PluginKeyResult>('/api/settings/plugin-key', {
       method: 'POST',
       body: JSON.stringify({ plugin, api_key: apiKey }),
@@ -4027,8 +4237,9 @@ export const api = {
 
   /** 分钟数据缺口体检: 列出本地分区中分钟 K 不完整的 (标的, 交易日)。
    *  只发现不补齐 — 超出上游历史窗口的缺口补不回来, 前端据此标注。 */
-  minuteGaps: (params?: { symbols?: string[]; dates?: string[]; limit?: number }) => {
+  minuteGaps: (params?: { symbols?: string[]; dates?: string[]; limit?: number; asset_type?: 'stock' | 'etf' }) => {
     const q = new URLSearchParams()
+    if (params?.asset_type) q.set('asset_type', params.asset_type)
     if (params?.symbols?.length) q.set('symbols', params.symbols.join(','))
     if (params?.dates?.length) q.set('dates', params.dates.join(','))
     if (params?.limit) q.set('limit', String(params.limit))
@@ -4162,16 +4373,22 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(cfg),
     }),
-  /** 模拟盘成交推送开关 (只停模拟盘, 不动监控规则与竞价推送) */
-  updatePaperWebhook: (enabled: boolean) =>
-    request<{ paper_webhook_enabled: boolean }>('/api/settings/preferences/paper-webhook', {
+  /** 模拟盘成交推送开关与渠道多选 (只影响模拟盘, 不动监控规则与竞价推送) */
+  updatePaperWebhook: (enabled: boolean, channels?: string[]) =>
+    request<{ paper_webhook_enabled: boolean; paper_webhook_channels: string[] }>('/api/settings/preferences/paper-webhook', {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify(channels === undefined ? { enabled } : { enabled, channels }),
     }),
   updateSystemNotify: (enabled: boolean) =>
     request<{ system_notify_enabled: boolean }>('/api/settings/preferences/system-notify', {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
+      quiet: true,
+    }),
+  testSystemNotify: () =>
+    request<{ accepted: boolean }>('/api/settings/preferences/system-notify/test', {
+      method: 'POST',
+      quiet: true,
     }),
   /** AI 助手「动作工具免确认」开关 (默认关闭) */
   updateAssistantAutoApprove: (enabled: boolean) =>
@@ -4186,9 +4403,21 @@ export const api = {
       body: JSON.stringify({ enabled }),
     }),
   updateFeishuWebhook: (url: string, secret: string = '') =>
-    request<{ feishu_webhook_url: string; feishu_webhook_secret: string }>('/api/settings/preferences/feishu-webhook', {
+    request<{ feishu_webhook_url: string; feishu_webhook_secret: string; feishu_webhooks: FeishuWebhookItem[] }>('/api/settings/preferences/feishu-webhook', {
       method: 'PUT',
       body: JSON.stringify({ url, secret }),
+    }),
+  updateFeishuWebhooks: (items: FeishuWebhookItem[]) =>
+    request<{
+      feishu_webhooks: FeishuWebhookItem[]
+      feishu_webhook_url: string
+      feishu_webhook_secret: string
+      webhook_default_channels: string[]
+      review_push_channels: string[]
+      paper_webhook_channels: string[]
+    }>('/api/settings/preferences/feishu-webhooks', {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
     }),
   updateWecomWebhook: (url: string) =>
     request<{ wecom_webhook_url: string }>('/api/settings/preferences/wecom-webhook', {
@@ -4205,7 +4434,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ ...config, ...(password !== undefined ? { password } : {}) }),
     }),
-  sendTestWebhook: (channel: 'feishu' | 'wecom' | 'custom' | 'email') =>
+  sendTestWebhook: (channel: string) =>
     request<{ ok: boolean; detail: string }>('/api/settings/preferences/webhook-test', {
       method: 'POST',
       body: JSON.stringify({ channel }),
@@ -4367,6 +4596,12 @@ export const api = {
     }),
 
   // 策略结果列表列配置
+  screenerColumnProfiles: () =>
+    request<ScreenerColumnProfiles>('/api/settings/preferences/screener-column-profiles', { quiet: true }),
+  updateScreenerColumnProfiles: (data: ScreenerColumnProfiles) =>
+    request<{ revision: string }>('/api/settings/preferences/screener-column-profiles', {
+      method: 'PUT', body: JSON.stringify(data), quiet: true,
+    }),
   screenerResultColumns: () =>
     request<{ columns: any[] | null }>('/api/settings/preferences/screener-result-columns'),
   updateScreenerResultColumns: (columns: any[]) =>
@@ -4381,14 +4616,14 @@ export const api = {
   redetectCapabilities: () =>
     request<CapabilitiesResponse>('/api/capabilities/redetect', { method: 'POST' }),
 
-  klineDaily: (symbol: string, days = 120, dateRange?: { start: string; end: string }, extColumns?: string, signal?: AbortSignal, compact = false) =>
+  klineDaily: (symbol: string, days = 120, dateRange?: { start: string; end: string }, extColumns?: string, signal?: AbortSignal, compact = false, quiet = false) =>
     request<KlineDailyResponse>(
       (dateRange
         ? `/api/kline/daily?symbol=${encodeURIComponent(symbol)}&start_date=${dateRange.start}&end_date=${dateRange.end}`
         : `/api/kline/daily?symbol=${encodeURIComponent(symbol)}&days=${days}`)
       + (extColumns ? `&ext_columns=${encodeURIComponent(extColumns)}` : '')
       + (compact ? '&compact=true' : ''),
-      signal ? { signal } : undefined,
+      { signal, quiet },
     ),
   klineDailyLatest: (symbol: string) =>
     request<KlineDailyLatestResponse>(
@@ -4422,7 +4657,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(symbols),
     }),
-  klineMinute: (symbol: string, date?: string, live?: boolean, signal?: AbortSignal) =>
+  klineMinute: (symbol: string, date?: string, live?: boolean, signal?: AbortSignal, quiet = false) =>
     request<{
       symbol: string
       name?: string
@@ -4434,14 +4669,15 @@ export const api = {
       /** local_partial 时: 该交易日应有根数 / 实有根数 */
       expected?: number
       actual?: number
+      covered_bars?: number
       asset_type?: 'stock' | 'etf' | 'index'
       price_limit?: PriceLimitInfo | null
       prev_close?: number | null
     }>(
       `/api/kline/minute?symbol=${encodeURIComponent(symbol)}${date ? `&date=${date}` : ''}${live ? '&live=1' : ''}`,
-      signal ? { signal } : undefined,
+      { signal, quiet },
     ),
-  klineMinuteRange: (symbol: string, days = 10, signal?: AbortSignal, asOf?: string) =>
+  klineMinuteRange: (symbol: string, days = 10, signal?: AbortSignal, asOf?: string, quiet = false) =>
     request<{
       symbol: string
       name?: string
@@ -4451,7 +4687,7 @@ export const api = {
       source: 'local' | 'none'
     }>(
       `/api/kline/minute-range?symbol=${encodeURIComponent(symbol)}&days=${days}${asOf ? `&as_of=${encodeURIComponent(asOf)}` : ''}`,
-      signal ? { signal } : undefined,
+      { signal, quiet },
     ),
   indexDaily: (symbol: string, days = 120, dateRange?: { start: string; end: string }) =>
     request<{
@@ -4481,7 +4717,7 @@ export const api = {
   syncIndexInstruments: () =>
     request<{ status: string; count: number }>('/api/index/sync_instruments', { method: 'POST' }),
   syncIndexDaily: (days = 365) =>
-    request<{ status: string; index_count: number; rows_written: number }>(
+    request<{ status: string; index_count: number; rows_written: number; custom_coverage?: DailySourceCoverage | null }>(
       `/api/index/sync_daily?days=${days}`,
       { method: 'POST' },
     ),
@@ -4511,15 +4747,40 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ date, symbols }),
     }),
-  repairMinuteGaps: (targets: Pick<MinuteGapRow, 'symbol' | 'date'>[] | string[]) =>
+  repairMinuteGaps: (targets: Pick<MinuteGapRow, 'symbol' | 'date'>[] | string[], asset_type: 'stock' | 'etf' = 'stock') =>
     request<{ status: string; job_id: string }>('/api/kline/repair_minute_gaps', {
       method: 'POST',
-      body: JSON.stringify(typeof targets[0] === 'string' ? { symbols: targets } : { targets }),
+      body: JSON.stringify(typeof targets[0] === 'string' ? { symbols: targets, asset_type } : { targets, asset_type }),
     }),
-  clearMinute: () =>
+  clearMinute: (asset_type: 'stock' | 'etf' = 'stock') =>
     request<{ status: string; removed: number }>('/api/kline/clear_minute', {
       method: 'POST',
-      body: JSON.stringify({ confirm: true }),
+      body: JSON.stringify({ confirm: true, asset_type }),
+    }),
+  migrateMinuteToRaw: () =>
+    request<MinuteMigrateResult>('/api/kline/minute-migrate', {
+      method: 'POST',
+      timeoutMs: COMPUTE_REQUEST_TIMEOUT_MS,
+    }),
+  etfSyncStatus: () => request<EtfSyncStatus>('/api/data/etf-sync'),
+  saveEtfSync: (config: EtfSyncConfig) => request<EtfSyncStatus>('/api/data/etf-sync', {
+    method: 'PUT', body: JSON.stringify(config),
+  }),
+  runEtfSync: (task: EtfSyncTask, start?: string, end?: string) =>
+    request<{ job_id: string }>('/api/data/etf-sync/run', {
+      method: 'POST', body: JSON.stringify({ task, start, end }),
+    }),
+  importEtfDepth: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<{ added: number; days: number; skipped: number }>('/api/data/etf-sync/import', {
+      method: 'POST', body, timeoutMs: COMPUTE_REQUEST_TIMEOUT_MS,
+    })
+  },
+  extendEtfHistory: (range: { value: number; unit: 'month' | 'year' } | { start_date: string } | { full_history: true }) =>
+    request<{ status: string; job_id: string }>('/api/kline/extend_history', {
+      method: 'POST',
+      body: JSON.stringify({ asset_type: 'etf', ...range }),
     }),
   extendHistory: (value: number, unit: 'day' | 'month' | 'year') =>
     request<{ status: string; job_id: string }>('/api/kline/extend_history', {
@@ -4667,6 +4928,10 @@ export const api = {
     )
     return { presets: data.strategies, load_errors: data.load_errors, legacy_migration: data.legacy_migration }
   },
+  screenerResultExt: (symbols: string[], asOf: string, extColumns: string) =>
+    request<{ values: Record<string, Record<string, unknown>> }>('/api/screener/result-ext', {
+      method: 'POST', body: JSON.stringify({ symbols, as_of: asOf, ext_columns: extColumns }), quiet: true,
+    }),
   screenerRunPreset: (strategy_id: string, pool?: string[], asOf?: string, extColumns?: string, assetType: 'stock' | 'etf' = 'stock', timeframe: '1d' | '1m' = '1d', ensure = false) =>
     request<ScreenerResult>('/api/screener/run_preset', {
       method: 'POST',
@@ -4683,19 +4948,20 @@ export const api = {
     request<ScreenerRunAllSummary>(
       '/api/screener/run_all', { method: 'POST', timeoutMs: COMPUTE_REQUEST_TIMEOUT_MS, body: JSON.stringify({ as_of: asOf ?? null, strategy_ids: strategyIds ?? null, asset_type: assetType, timeframe, summary_only: true, ensure }) },
     ),
-  screenerCachedSummary: (taskId?: string, asOf?: string) => {
+  screenerCachedSummary: (taskId?: string, asOf?: string, strategyIds?: string) => {
     const params = new URLSearchParams()
     if (taskId) params.set('task_id', taskId)
     if (asOf) params.set('as_of', asOf)
+    if (strategyIds !== undefined) params.set('strategy_ids', strategyIds)
     return request<ScreenerCachedSummary>(`/api/screener/cached-summary${params.size ? `?${params}` : ''}`)
   },
-  screenerCachedResult: (strategyId: string, extColumns?: string, includeEvents = false, asOf?: string) =>
+  screenerCachedResult: (strategyId: string, extColumns?: string, includeEvents = false, asOf?: string, strategyIds?: string) =>
     request<ScreenerCachedResult>(
-      `/api/screener/cached-result/${encodeURIComponent(strategyId)}${listQuoteParams(extColumns, includeEvents, asOf)}`,
+      `/api/screener/cached-result/${encodeURIComponent(strategyId)}${listQuoteParams(extColumns, includeEvents, asOf, strategyIds)}`,
     ),
-  screenerCached: (extColumns?: string, includeEvents = false, asOf?: string) =>
+  screenerCached: (extColumns?: string, includeEvents = false, asOf?: string, strategyIds?: string) =>
     request<{ as_of: string | null; results: Record<string, { total: number; as_of: string; rows: any[] }>; today_ever_matched: Record<string, string[]> | null; today_ever_rows: Record<string, Record<string, any>> | null; updated_at: number | null }>(
-      `/api/screener/cached${listQuoteParams(extColumns, includeEvents, asOf)}`,
+      `/api/screener/cached${listQuoteParams(extColumns, includeEvents, asOf, strategyIds)}`,
     ),
   marketSnapshot: () =>
     request<{ as_of: string | null; rows: MarketSnapshotRow[] }>('/api/screener/market-snapshot'),
@@ -4887,6 +5153,8 @@ export const api = {
 
   factorColumns: () =>
     request<{ columns: FactorColumn[] }>('/api/backtest/factor/columns'),
+  factorColumnsFor: (assetType: 'stock' | 'etf') =>
+    request<{ columns: FactorColumn[] }>(`/api/backtest/factor/columns?asset_type=${assetType}`),
 
   factorLibrary: (assetType?: 'stock' | 'etf') =>
     request<{ factors: FactorLibraryItem[] }>(
@@ -5206,6 +5474,11 @@ export const api = {
   positionPolicyGet: (id: string) => request<{ id: string; meta: PositionPolicyMeta; code: string }>(
     `/api/backtest/position-policies/${id}`,
   ),
+  positionPolicyPreview: (id: string, params: PositionPolicyValues) =>
+    request<{ weights: number[]; budget_scale: number }>(
+      `/api/backtest/position-policies/${encodeURIComponent(id)}/preview`,
+      { method: 'POST', body: JSON.stringify(params), quiet: true },
+    ),
   positionPolicyValidate: (payload: PositionPolicySavePayload) => request<{
     ok: boolean
     issues: string[]
@@ -5244,15 +5517,16 @@ export const api = {
   dataIntegrity: () => request<{
     report: IntegrityReport | null
     blocking_assets?: IntegrityAsset[]
+    pending_issues?: IntegrityReport['issues']
     data_revisions?: DailyDataRevisions
   }>('/api/data/integrity'),
   scanDataIntegrity: (lookbackDays: number, assetTypes: IntegrityAsset[]) =>
     request<{ job_id: string }>('/api/data/integrity/scan', {
       method: 'POST', body: JSON.stringify({ lookback_days: lookbackDays, asset_types: assetTypes }),
     }),
-  repairDataIntegrity: (reportId: string) =>
+  repairDataIntegrity: (reportId: string, includeHistory = false) =>
     request<{ job_id: string }>('/api/data/integrity/repair', {
-      method: 'POST', body: JSON.stringify({ report_id: reportId }),
+      method: 'POST', body: JSON.stringify({ report_id: reportId, include_history: includeHistory }),
     }),
   dataClear: () => request<{ deleted_files: number }>('/api/data/clear', { method: 'POST' }),
   refreshCache: () => request<{ ok: boolean }>('/api/data/refresh-cache', { method: 'POST' }),
@@ -5659,9 +5933,10 @@ export const api = {
   financialStatus: () =>
     request<FinancialStatus>('/api/financials/status'),
 
-  financialMetrics: (symbol?: string) =>
+  financialMetrics: (symbol?: string, quiet = false) =>
     request<{ data: FinancialMetricRecord[] }>(
       `/api/financials/metrics${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''}`,
+      { quiet },
     ),
 
   financialIncome: (symbol?: string) =>
@@ -5765,7 +6040,7 @@ export const api = {
   },
 
   // ===== 个股分析 =====
-  stockAnalysisLevels: (symbol: string, days = 120) =>
+  stockAnalysisLevels: (symbol: string, days = 250) =>
     request<StockLevels>(`/api/stock-analysis/levels?symbol=${encodeURIComponent(symbol)}&days=${days}`),
 
   stockAnalysisReportsList: () =>
@@ -6227,7 +6502,7 @@ export const api = {
     request<{ fills: PaperFill[] }>(accUrl('/api/paper/trades', account)),
 
   paperNav: (account?: string) =>
-    request<{ nav: Array<{ date: string; cash: number; mv: number; nav: number }> }>(accUrl('/api/paper/nav', account)),
+    request<{ nav: PaperNavItem[] }>(accUrl('/api/paper/nav', account)),
 
   paperStats: (account?: string) =>
     request<{ rounds: number; win_rate: number; profit_loss_ratio: number | null; avg_holding_days: number; realized_pnl: number; max_drawdown: number | null }>(accUrl('/api/paper/stats', account)),
@@ -6446,6 +6721,7 @@ export interface PipelineJob {
   finished_at: string | null
   duration_s: number | null
   result: {
+    etf_sync?: EtfSyncReport
     integrity_report?: IntegrityReport
     universe_size?: number
     daily_days?: number
@@ -6455,12 +6731,30 @@ export interface PipelineJob {
     enriched_days?: number
     index_count?: number
     index_daily_rows?: number
+    index_custom_coverage?: DailySourceCoverage | null
+    etf_custom_coverage?: DailySourceCoverage | null
+    asset_type?: 'stock' | 'etf'
+    earliest_before?: string | null
+    earliest_after?: string | null
+    requested_start?: string
+    history_unchanged?: boolean
+    symbols_covered?: number
+    etf_daily_rows?: number
+    etf_adj_factor_symbols?: number
     requested_gaps?: number
     remaining_gaps?: number
     minute_rows?: number
     minute_added?: number
     minute_updated?: number
     minute_received?: number
+    minute_skipped?: number
+    minute_source_rows?: number
+    minute_rejected?: number
+    minute_requested?: number
+    distinct_days?: number
+    symbols_missing?: number
+    coverage_status?: 'full' | 'partial'
+    coverage_by_day?: Array<{ date: string; asset_type: 'stock' | 'etf'; level: 'full' | 'partial' | 'unknown' | 'missing'; rows?: number; symbols?: number; complete_symbols?: number; expected_symbols?: number | null }>
     minute_missing?: number
     skipped_stages?: string[]
   } | null
@@ -6509,11 +6803,42 @@ interface TableStats {
   trading_days: number
 }
 
+interface DailySourceCoverage {
+  missing_symbol_days?: number
+  earliest_gap?: string
+  status: 'empty' | 'partial' | 'full'
+  requested: number
+  received: number
+  missing: number
+  missing_examples: string[]
+}
+
+interface MinuteStats extends TableStats {
+  raw_basis?: boolean
+  checked_days?: number
+  full_days?: number
+  partial_days?: number
+  unknown_days?: number
+  earliest_full?: string | null
+  latest_full?: string | null
+}
+
 interface InstrumentsStats {
   rows: number
   symbols_covered: number
   latest_as_of: string | null
   named: number
+}
+
+export interface MinuteMigrateResult {
+  status: string
+  partitions: number
+  converted_symbols: number
+  skipped_no_daily: number
+  skipped_incomplete: number
+  incomplete_dates?: string[]
+  failed: number
+  marked: boolean
 }
 
 export interface DataStatus {
@@ -6525,7 +6850,8 @@ export interface DataStatus {
   etf_daily: TableStats | null
   etf_enriched: TableStats | null
   etf_instruments: InstrumentsStats | null
-  minute: TableStats | null
+  minute: MinuteStats | null
+  etf_minute?: MinuteStats | null
   adj_factor: TableStats | null
   instruments: InstrumentsStats | null
   financials: { rows: number; tables: Record<string, { rows: number; symbols: number }> } | null
@@ -6548,6 +6874,8 @@ export interface DataStatus {
     etf_instruments_size_mb?: number
     etf_adj_factor_files?: number
     etf_adj_factor_size_mb?: number
+    etf_minute_files?: number
+    etf_minute_size_mb?: number
     minute_files: number
     minute_size_mb: number
     adj_factor_files: number
@@ -6843,4 +7171,81 @@ export interface AnalysisMenu {
   created_at?: string | null
   updated_at?: string | null
   builtin?: boolean
+}
+
+export type DataDirChangeMode = 'migrate' | 'rebind'
+
+export interface DataDirIssue {
+  code: string
+  message: string
+}
+
+export interface DataDirStatus {
+  data_dir: string
+  deployment_mode: 'desktop' | 'source' | 'docker'
+  source: 'env' | 'dotenv' | 'desktop_config' | 'default'
+  pinned: boolean
+  env_overridden: boolean
+  can_modify_in_ui: boolean
+  can_auto_migrate: boolean
+  default_data_dir: string
+  env_file?: string | null
+  bootstrap_config_path?: string | null
+  previous_data_dir?: string | null
+  previous_cleanup_pending: boolean
+  cleanup_ticket?: string | null
+  previous_dir_stats?: { bytes: number; files: number } | null
+  pending_migration?: {
+    id: string
+    mode: DataDirChangeMode
+    source: string
+    target: string
+    created_at: string
+    state: string
+  } | null
+  source_stats: { bytes: number; files: number }
+  disk_stats: { free_bytes: number | null; total_bytes: number | null }
+}
+
+export interface DataDirPreflightResult {
+  ok: boolean
+  mode: DataDirChangeMode
+  source_dir?: string
+  requested_target: string
+  resolved_target: string
+  auto_appended_subdir: boolean
+  errors: DataDirIssue[]
+  warnings: DataDirIssue[]
+  source_stats?: { bytes: number; files: number }
+  target_info?: {
+    exists: boolean
+    is_empty: boolean
+    has_tsp_signature: boolean
+    matched_entries: string[]
+    entry_count: number
+  }
+  disk_stats?: {
+    target_free_bytes: number | null
+    target_total_bytes: number | null
+    required_bytes: number | null
+    same_device: boolean | null
+  }
+  active_tasks: { kind: string; label: string; detail: string }[]
+}
+
+export interface DataDirApplyResult {
+  ok: boolean
+  action: 'migrate' | 'rebind' | 'dotenv_updated'
+  migration_id?: string
+  target: string
+  restarting: boolean
+  message: string
+}
+
+export interface DataDirCleanupResult {
+  ok: boolean
+  action: 'deleted' | 'dismissed' | 'partial' | 'noop' | 'already_missing'
+  previous_data_dir?: string | null
+  remaining_errors?: string[]
+  message?: string
 }

@@ -240,6 +240,10 @@ const extension: FrontendExtension = {
 
 设置始终位于侧栏底部固定入口；宿主读取旧布局时忽略已有的 `/settings` 页面引用，保留其他页面的顺序和归属。
 
+侧栏与菜单管理页共用[默认分组](../frontend/src/lib/navLayout.ts)。只按指定的内置页面和官方扩展路径归类，不能按 EXT 标签把所有扩展自动移入分类。无布局和排序时按默认顺序排列。读取已保存的布局或 `nav_order` 时，先兼容旧路径和排序，再按各组首个成员的位置归类。跳过 `nav_hidden` 中的页面、离线记录和已分组页面，侧栏显示时仍过滤隐藏或停用的页面。读取时不写回偏好。
+
+已有分类时，顶层的指数、因子和项目自带 EXT 仍按同一规则归类。按侧栏顺序查找去掉首尾空白后名称相同的第一个分类，保留其 ID、位置和已有成员，按原顺序追加符合条件的页面。若没有同名组且默认 ID 已被改名的分类占用，跳过该类。手动移回顶层、解散分类或恢复平铺后，对应顶层页面可带 `keep_top_level: true`，阻止再次自动归类。移入分类后清除此标记。旧版平铺记录没有保存操作历史，无法区分只做排序和曾解散全部分类。
+
 布局持久化字段为 `preferences.nav_layout`：`{v: 1, items: [...]}`，顶层项为 `{type: 'page', id: '/path'}` 或 `{type: 'group', id: 'group:<id>', label, children: [{type: 'page', id: '/path'}]}`。分类不能嵌套，看板固定在顶层首位，同一页面不能重复；保存接口为 `PUT /api/settings/preferences/nav-layout`，提交 `nav_layout` 和可选的 `nav_hidden`。归属、顺序与隐藏项统一原子保存，并同步平铺 `nav_order` 供旧版本回退；更高布局版本拒绝覆盖。无新布局时兼容原有 `nav_order`、`nav_hidden` 和分析页裸 ID。暂时不可用的页面引用保留在配置中，侧栏只显示已注册且可见的页面；新建的空分类保留显示，包含页面但其全部隐藏或不可用的分类暂不显示。
 
 完整前端模板位于 [`frontend/src/custom/_template/extension.tsx.example`](../frontend/src/custom/_template/extension.tsx.example)。
@@ -457,7 +461,9 @@ TSP 现有外置数据源继续使用 `plugin.yaml` 和原有 Provider 接口。
 
 独立回测通过 `tivelo-backtest` 接收准备好的数据和策略。接入前复权或后复权时，应明确数据价格口径、因子和锚点，并用固定样本核对回测结果。
 
-当前源码锁定 Tivelo Backtest 0.1.0a8。分钟回测使用 `tivelo_backtest.legacy.minute_strategy.run_minute_backtest`。TSP 提供逐日行情、选股回调、市场规则和证据记录。引擎控制历史窗口、确认成交、执行仓位或全量模拟。动态复权把同一个已授权的价格视图传给引擎，盘中使用原价，历史价格按交易日换算。
+当前源码锁定 Tivelo Backtest 0.1.0a9。日线候选的文本排序由引擎统一处理。TSP 按策略净值区间读取上证指数收盘价，调用引擎的 `SimResult.attach_benchmark` 获取基准曲线和统计结果，页面和导出直接读取 `stats`。
+
+分钟回测使用 `tivelo_backtest.legacy.minute_strategy.run_minute_backtest`。TSP 提供逐日行情、选股回调、市场规则、限价参数和证据记录。引擎控制历史窗口、确认成交、执行仓位或全量模拟。动态复权把同一个已授权的价格视图传给引擎，盘中使用原价，历史价格按交易日换算。
 
 本地联合开发时，使用与 TSP 后端操作系统和处理器架构匹配的引擎 wheel。标准 CPython 3.11 至 3.14 可复用同一份 `cp311-abi3` 安装包。在 `backend` 目录同步依赖，再用 `uv pip install --no-deps --python .venv <wheel 路径>` 安装本机构建，执行 `uv pip check --python .venv` 检查依赖。运行时使用 `uv run --no-sync`，避免覆盖本机构建。通过回测报告中的 `runtime.tivelo_backtest` 核对实际版本。TSP 运行时不依赖引擎源码目录。
 

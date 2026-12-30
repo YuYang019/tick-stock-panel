@@ -130,15 +130,20 @@ class FactorColumnsResponse(BaseModel):
 
 
 @router.get("/factor/columns")
-def factor_columns(request: Request):
+def factor_columns(request: Request, asset_type: Literal["stock", "etf"] | None = None):
     """返回可用的因子列列表 (含运行期注册的自定义/复合因子)。"""
     from app.factors import store
-    from app.factors.registry import factor_columns_view
+    from app.factors.readiness import factor_readiness
+    from app.factors.registry import all_factors
 
+    data_dir = request.app.state.repo.store.data_dir
+    # 保留已选因子，切换资产后对不适用的因子显示原因。
+    specs = all_factors()
+    readiness = factor_readiness(specs, data_dir, asset_type)
     archived = {item["id"]: item.get("archived") is True
-                for item in store.load_all(request.app.state.repo.store.data_dir)}
-    return {"columns": [{**item, "archived": archived.get(item["id"], False)}
-                        for item in factor_columns_view()]}
+                for item in store.load_all(data_dir)}
+    return {"columns": [{**spec.column_view(), "archived": archived.get(spec.id, False), **readiness[spec.id]}
+                        for spec in specs]}
 
 
 class FactorBacktestRequest(BaseModel):
@@ -387,10 +392,27 @@ class StrategyBacktestRequest(BaseModel):
     audit_future_leak: bool = True
 
 
+def _etf_minute_start(request: Request, strategy_id: str, end: date) -> date | None:
+    """只在未给出起点时使用基金分钟分区，避免从股票日线推断可回测区间。"""
+    engine = getattr(request.app.state, "strategy_engine", None)
+    if engine is None:
+        return None
+    try:
+        strategy = engine.get(strategy_id)
+    except ValueError:
+        return None
+    if strategy is None or strategy.execution_backend != "minute_filter":
+        return None
+    dates = request.app.state.repo.list_minute_dates(date.min, end, "etf")
+    if not dates:
+        raise HTTPException(400, "回测区间内无 ETF 分钟K数据，请先同步 ETF 分钟K")
+    return dates[0]
+
+
 def _guard_minute_strategy_backtest(
     request: Request, strategy_id: str, start: date, asset_type: str,
 ) -> None:
-    """分钟策略回测入口守卫: 仅 A 股 + 本地分钟K覆盖检查 (fail-fast)。"""
+    """按所选资产检查已落盘的分钟K覆盖范围。"""
     engine = getattr(request.app.state, "strategy_engine", None)
     if engine is None:
         return
@@ -421,6 +443,21 @@ def _guard_snapshot_request(snapshot, start, end, asset_type, price_basis, minut
         raise HTTPException(400, "日线快照缺少分钟K，请选择日线成交方式")
 
 
+def _guard_position_policy(sizing: str, mode: str, policy_id: str | None, params: dict | None) -> None:
+    if sizing not in ("equal", "score_weight", "policy"):
+        raise HTTPException(400, "不支持的买入权重")
+    if sizing != "policy":
+        return
+    if mode != "position":
+        raise HTTPException(400, "自定义仓位策略请使用仓位模拟")
+    from app.backtest.position_policies import resolve_policy
+
+    try:
+        resolve_policy(settings.data_dir, policy_id, params)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+
+
 @router.post("/strategy/run")
 def strategy_run(req: StrategyBacktestRequest, request: Request):
     """策略回测 — 复用 StrategyDef 体系做全周期回测。"""
@@ -432,20 +469,13 @@ def strategy_run(req: StrategyBacktestRequest, request: Request):
     )
     end = req.end or cn_today()
     start = _resolve_start(req, end, FACTOR_DEFAULT_DAYS)
+    if req.asset_type == "etf" and not req.start:
+        start = _etf_minute_start(request, req.strategy_id, end) or start
     _guard_server_backtest_range(start, end)
     if req.snapshot is None:
         _guard_minute_strategy_backtest(request, req.strategy_id, start, req.asset_type)
 
-    if req.position_sizing == "policy":
-        from app.backtest import position_policies
-
-        if not req.position_policy or position_policies.get_policy(
-            settings.data_dir, req.position_policy
-        ) is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"仓位策略不存在或不可用: {req.position_policy!r}",
-            )
+    _guard_position_policy(req.position_sizing, req.mode, req.position_policy, req.position_policy_params)
     cfg = StrategyBacktestConfig(
         strategy_id=req.strategy_id,
         symbols=req.symbols if req.symbols else None,
@@ -682,6 +712,10 @@ def _make_job_key(
     audit_future_leak: bool = True,
 ) -> str:
     raw = f"{strategy_id}|{symbols}|{start}|{end}|{matching}|{entry_fill}|{exit_fill}|{fees_pct}|{slippage_bps}|{max_positions}|{max_exposure_pct}|{initial_capital}|{position_sizing}|{params}|{overrides}|{mode}|{holding_days}|{commission_pct}|{stamp_tax_pct}|{asset_type}|{minute_fill}|{regime_filter}|{position_policy}|{position_policy_params}|force={force}"
+    if asset_type == "etf":
+        from app.etf_rules import etf_rules
+
+        raw += f"|etf_rules={etf_rules().fingerprint}"
     if price_basis != "qfq":
         raw += f"|price_basis={price_basis}"
     if not audit_future_leak:
@@ -759,6 +793,8 @@ async def strategy_stream(
         start_date = date.fromisoformat(start) if start else None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"日期格式错误: {e}") from e
+    if start_date is None and asset_type == "etf":
+        start_date = _etf_minute_start(request, strategy_id, end_date)
     if start_date is None:
         # 空 start = 全部历史: 用本地最早日K日期, 查不到再回退到默认窗口
         earliest = request.app.state.repo.earliest_daily_date()
@@ -796,7 +832,7 @@ async def strategy_stream(
 
     _cleanup_stale_jobs()
 
-    for raw in (params, overrides, regime_filter, position_policy_params):
+    for raw in (params, overrides, regime_filter):
         if raw:
             try:
                 json.loads(raw)
@@ -818,6 +854,19 @@ async def strategy_stream(
         market_revision = (str(data_dir), regime_history_signature(data_dir))
         if any(condition.pair is not None for condition in conditions):
             market_revision += (index_history_signature(data_dir, end_date),)
+    try:
+        policy_params = json.loads(position_policy_params) if position_policy_params else None
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, "仓位策略参数必须是有效 JSON") from exc
+    # 预检和重连复用已受理的任务，策略后来被编辑或删除也能接收原结果。
+    if position_sizing not in ("equal", "score_weight"):
+        with _jobs_lock:
+            existing = _running_jobs.get(job_key)
+            reuse = existing is not None and not (
+                existing.done and ((force and request_id is None) or existing.market_revision != market_revision)
+            )
+        if not reuse:
+            await asyncio.to_thread(_guard_position_policy, position_sizing, mode, position_policy, policy_params)
     job, _ = (_BacktestJob(job_key), False) if guard_violated else _acquire_or_evict_job(
         job_key, force=force and request_id is None, on_submit=lambda: admit_request(request, COOKIE_NAME),
         pinned_daily=snapshot_ref is not None,
@@ -830,13 +879,14 @@ async def strategy_stream(
             yield f"event: error\ndata: {json.dumps({'message': BACKTEST_SERVER_GUARD_MESSAGE}, ensure_ascii=False)}\n\n"
             return
 
-        # 分钟K精确回测: Pro+ 门控 + 数据范围检查
+        # 精确回测需要分钟 K 能力和足够的本地历史。
         if minute_fill:
             capset = request.app.state.capabilities
-            from app.data_providers.capability_set import Cap
+            from app.data_providers.capability_set import Cap, capability_hint
             if not capset.has(Cap.KLINE_MINUTE_BATCH):
                 _discard_unstarted_job(job)
-                yield f"event: error\ndata: {json.dumps({'message': '分钟K精确回测需要 Pro+ 权限 (kline.minute.batch)'}, ensure_ascii=False)}\n\n"
+                msg = "精确回测" + capability_hint(Cap.KLINE_MINUTE_BATCH)
+                yield f"event: error\ndata: {json.dumps({'message': msg}, ensure_ascii=False)}\n\n"
                 return
             # 检查本地分钟K历史是否覆盖回测区间
             repo = request.app.state.repo
@@ -869,9 +919,7 @@ async def strategy_stream(
                 initial_capital=float(initial_capital),
                 position_sizing=position_sizing,
                 position_policy=position_policy,
-                position_policy_params=(
-                    json.loads(position_policy_params) if position_policy_params else None
-                ),
+                position_policy_params=policy_params,
                 mode=mode,
                 holding_days=int(holding_days),
                 asset_type=asset_type,
@@ -967,10 +1015,10 @@ async def strategy_cancel(request: Request):
         # 可选成本参数: 缺省或空串 → None (与 stream 侧 float | None 口径一致, 保证 job_key 对齐)。
         v = _get(key)
         return float(v) if v else None
-    def _get_opt_bool(key: str) -> bool:
+    def _get_opt_bool(key: str, default: bool = False) -> bool:
         # 与 FastAPI/pydantic v2 查询参数 bool 解析口径一致 (真值别名集合),
         # 否则 stream/cancel 两端算出不同 job_key, 停止按钮失效
-        return _get(key).lower() in ("1", "true", "on", "yes", "t", "y")
+        return _get(key, str(default)).lower() in ("1", "true", "on", "yes", "t", "y")
     job_key = _make_job_key(
         _get("strategy_id"),
         _get("symbols") or None,
@@ -1002,6 +1050,7 @@ async def strategy_cancel(request: Request):
         entry_filters=_get("entry_filters") or None,
         filter_data_version=_get("filter_data_version") or None,
         request_id=_get("request_id") or None,
+        audit_future_leak=_get_opt_bool("audit_future_leak", True),
     )
     # 持锁读任务表: 与 _cleanup_stale_jobs 的 pop、stream 的写入互斥
     with _jobs_lock:
