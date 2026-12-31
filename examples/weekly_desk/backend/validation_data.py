@@ -36,6 +36,7 @@ class Quote:
     relative: float = 0.0
     ma20: float | None = None
     recovered: bool = False
+    repeated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +48,7 @@ class Session:
     cycle: tuple
     quote: Callable[[str], Quote]
     expanded: tuple | None = None
+    over: tuple = ()
 
 
 def _completed(day, calendar):
@@ -115,10 +117,28 @@ def _market(root, weeks):
     ]
 
 
-def _signals(weeks, axis):
+def _signals(weeks, axis, eligible=None):
     # Weekly arrays include delisted and currently ineligible names. Removal
     # from a discovery pool must never suppress the sale of an existing lot.
-    c, h, v, _ = extension.price_arrays(weeks, axis)
+    from .supply_signals import failures
+
+    if eligible is None:
+        c, h, v, _ = extension.price_arrays(weeks, axis)
+    else:
+        c, h, v, _, _low, _peak, _amount, total = extension.price_arrays(
+            weeks, axis, include_low=True, include_amount=True, include_coverage=True
+        )
+        complete = total == np.array([len(w) for w in weeks])[:, None]
+        symbols = axis["symbol"].to_list()
+        pool = np.zeros_like(complete)
+        for t in range(29, len(weeks)):
+            allowed = eligible.get(weeks[t][-1][0].strftime("%Y%m%d"), set())
+            pool[t] = [s in allowed for s in symbols]
+        _, repeated = failures(
+            np.where(complete, c, np.nan),
+            np.where(complete, h, np.nan),
+            pool & complete,
+        )
     ma10, ma24, ma30 = [risk.aligned_mean(c, n) for n in (10, 24, 30)]
     hot = risk.acceleration(c)
     turnover = np.zeros_like(c, bool)
@@ -148,6 +168,7 @@ def _signals(weeks, axis):
         tight,
         cross,
         risk.aligned_mean(c, 20),
+        *((repeated,) if eligible is not None else ()),
     )
 
 
@@ -223,9 +244,19 @@ def _block(
     root, raw, weeks, t0, states, history, assets, axis, calendar, start, eligible
 ):
     ids = {s: i for i, s in enumerate(axis["symbol"])}
-    m10, m24, confirm, can_buy, can_try, stretched, gain, tight, cross, m20 = _signals(
-        weeks, axis
-    )
+    (
+        m10,
+        m24,
+        confirm,
+        can_buy,
+        can_try,
+        stretched,
+        gain,
+        tight,
+        cross,
+        m20,
+        repeated,
+    ) = _signals(weeks, axis, eligible)
     # 22 previous sessions cover the longest daily pattern, independent of
     # holiday weeks. No signal is generated from an incomplete week.
     pairs = [p for week in weeks[:32] for p in week][-22:] + [
@@ -256,7 +287,7 @@ def _block(
                 else None
             )
             state = states[t] if t is not None else ""
-            trend = cycles = expanded = ()
+            trend = cycles = expanded = over = ()
             items = {}
             if t is not None:
                 items = history[day.strftime("%Y%m%d")]
@@ -274,6 +305,7 @@ def _block(
                         or (stretched[w, ids[s]] and tight[w, ids[s]])
                     )
                 )
+                over = tuple(s for s in items if items[s][2] and stretched[w, ids[s]])
                 cycles = tuple(
                     s for s, x in items.items() if x[3] and can_try[w, ids[s]]
                 )
@@ -314,9 +346,10 @@ def _block(
                     and bool(can_buy[w, j])
                     and close[i, j] * scale[i, j] > m10[w, j] * (1 + 1e-12)
                     and close[i, j] * scale[i, j] >= m20[w, j],
+                    t is not None and bool(repeated[w, j]),
                 )
 
-            yield Session(day, t, state, trend, cycles, quote, expanded)
+            yield Session(day, t, state, trend, cycles, quote, expanded, over)
 
 
 def sessions(root, cut, start, raw):

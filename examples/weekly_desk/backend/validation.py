@@ -18,7 +18,13 @@ from uuid import uuid4
 from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
-from . import fragility, validation_data, validation_engine as engine
+from . import (
+    advice,
+    supply_review,
+    fragility,
+    validation_data,
+    validation_engine as engine,
+)
 
 ZONE = timezone(timedelta(hours=8))
 VERSION = "desk510-v1"
@@ -162,7 +168,28 @@ def _check(report):
         != {(v, n, "A") for n in (2, 3) for v in ("twenty", "half20", "recover13")}
     ):
         raise ValueError("incomplete exit comparison")
-    for a in report["accounts"] + variants + added:
+    shadow = report.get("parallel", [])
+    if report.get("parallel_version"):
+        if (
+            report["parallel_version"] != engine.PARALLEL
+            or len(shadow) != 8
+            or any(
+                q["group"] != ("C" if q["variant"] == "linked" else "A") for q in shadow
+            )
+            or {(q["variant"], q["slots"]) for q in shadow}
+            != {(v, n) for v in engine.SHADOW for n in (2, 3)}
+            or any(
+                not q["curve"] or q["curve"][0]["day"] != report["parallel_start"]
+                for q in shadow
+            )
+        ):
+            raise ValueError("incomplete shadow accounts")
+        if any(
+            not report["parallel_start"] <= z["day"] <= report["day"]
+            for z in report["opportunities"]
+        ):
+            raise ValueError("wrong paper cutoff")
+    for a in report["accounts"] + variants + added + shadow:
         if a["cash"] < -0.01 or a["nav"] < a["cash"] - 0.01:
             raise ValueError("cash mismatch")
         curve = a["curve"]
@@ -181,14 +208,25 @@ def _consistent(old, fresh):
         return False
     if bool(old.get("comparisons")) != bool(fresh.get("comparisons")):
         return False
+    if old.get("parallel_version") and (
+        old["parallel_version"] != fresh.get("parallel_version")
+        or old["parallel_start"] != fresh.get("parallel_start")
+        or old["opportunities"]
+        != fresh.get("opportunities", [])[: len(old["opportunities"])]
+    ):
+        return False
     by = {
         (a.get("variant", "base"), a["group"], a["slots"]): a
         for a in fresh["accounts"]
         + fresh.get("experiments", [])
         + fresh.get("comparisons", [])
+        + fresh.get("parallel", [])
     }
     for before in (
-        old["accounts"] + old.get("experiments", []) + old.get("comparisons", [])
+        old["accounts"]
+        + old.get("experiments", [])
+        + old.get("comparisons", [])
+        + old.get("parallel", [])
     ):
         after = by[before.get("variant", "base"), before["group"], before["slots"]]
         for key in ("events", "curve"):
@@ -219,7 +257,11 @@ def _publish(root, kind, cut, job, now, force):
         and not force
         and old["cut"] == str(cut)
         and old["signature"] == stamp
-        and (kind != "historical" or old.get("diagnostics") == fragility.VERSION)
+        and (
+            kind != "historical"
+            or old.get("diagnostics") == fragility.VERSION
+            and old.get("parallel") == engine.PARALLEL
+        )
         and not current.get("error")
     ):
         _load(folder, old)
@@ -249,7 +291,12 @@ def _publish(root, kind, cut, job, now, force):
             )
         ):
             raise ValueError("validation input checksum mismatch")
-    report = engine.run(root, cut, start, raw=raw)
+    # Never manufacture a pre-upgrade forward position for an added trial.
+    parallel_start = (
+        date.fromisoformat(prior.get("parallel_start", str(cut))) if prior else start
+    )
+    extra = {"parallel_start": parallel_start} if parallel_start != start else {}
+    report = engine.run(root, cut, start, raw=raw, **extra)
     _check(report)
     if kind == "historical":
         fragility.replay(report, validation_data.sessions(root, cut, start, raw))
@@ -279,6 +326,7 @@ def _publish(root, kind, cut, job, now, force):
         signature=stamp,
         created=now.isoformat(timespec="seconds"),
         job=job,
+        parallel=report.get("parallel_version"),
         gaps=gaps,
     )
     if kind == "historical":
@@ -495,6 +543,10 @@ def summary(root, kind, cut=None, slots=2):
         experiments=[
             slim(a) for a in report.get("experiments", []) if a["slots"] == slots
         ],
+        parallel=[slim(a) for a in report.get("parallel", []) if a["slots"] == slots],
+        differences=supply_review.compare(report.get("parallel", []), slots),
+        parallel_start=report.get("parallel_start"),
+        parallel_version=report.get("parallel_version"),
         comparison=paired_exits(report, slots),
         paths=compare_paths(report, slots),
         paired=pair,
@@ -518,11 +570,30 @@ def register(router, context):
     ):
         return summary(folder(), kind, as_of, slots)
 
+    @router.get("/validation/review", include_in_schema=False)
+    def review(origin: date, as_of: date, symbol: advice.Symbol):
+        if origin > as_of:
+            raise HTTPException(422, "起点不能晚于复盘日")
+        status, report = _status(folder(), "historical", as_of)
+        if not report or report["day"] != str(as_of):
+            return dict(ready=False)
+        rows = [supply_review.explain(report, str(origin), symbol, n) for n in (2, 3)]
+        return dict(
+            ready=all(rows),
+            origin=str(origin),
+            day=str(as_of),
+            symbol=symbol,
+            rows=rows,
+            revision=status["head"]["revision"],
+        )
+
     @router.get("/validation/events", include_in_schema=False)
     def events(
         kind: Kind,
         group: Group,
-        variant: Literal["base", "sold", "reset", "both"] = "base",
+        variant: Literal[
+            "base", "sold", "reset", "both", "reference", "tight", "repeat", "linked"
+        ] = "base",
         revision: str = Query(pattern="^[0-9a-f]{64}$"),
         slots: int = Query(2, ge=2, le=3),
         book: Literal["events", "pending", "trades", "paired", "renewed"] = "events",
@@ -536,7 +607,9 @@ def register(router, context):
         a = next(
             (
                 a
-                for a in report["accounts"] + report.get("experiments", [])
+                for a in report["accounts"]
+                + report.get("experiments", [])
+                + report.get("parallel", [])
                 if a["group"] == group
                 and a["slots"] == slots
                 and a.get("variant", "base") == variant

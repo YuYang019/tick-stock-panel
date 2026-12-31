@@ -388,6 +388,7 @@ function mountDesk(el,ctx){
     const relativeHost=$('[data-vw-rs]')
     return mountWeeklyChart(target,ctx,{symbol:k,stock:r,day:data.day,market:data.market,
       relativeHost,session:relativeHost?portal:null,live:ui.live,
+      annotate:ui.dg&&$('[data-sq-chart]')?update=>sqAnnotate(ui.dg,k,$('[data-sq-chart]'),update):undefined,
       watchLevel,breakoutLevel:ui.live&&move?.kind==='突破'?move.level:null,
       attachEvents:workbench&&data.insights&&$('[data-life]')?update=>journeyAttach(body,ctx,data,k,ui,update,anchor=>{
         ui.replayAt=anchor
@@ -1712,7 +1713,10 @@ function mountDesk(el,ctx){
           }else if(!$('.sheet')&&(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&root.activeElement?.id!=='ws-query'||ui.view===2&&ui.sub===1))render(box.scrollTop)
         })
       }
-      if(ui.dg)dgWarm(ui.dg,()=>dgRefresh(body,ui,data))
+      if(ui.dg)dgWarm(ui.dg,()=>{
+        dgRefresh(body,ui,data)
+        if(ui.dg.peek('radar')&&ui.view===0&&!ui.stock&&!ui.replay)fcSyncHome(body,ui,data)
+      })
       if(currentWeek()&&ctx.api.watchlistGroups){
         longTerm.refresh().then(()=>{if(token===generation)syncFollow()},()=>{})
       }

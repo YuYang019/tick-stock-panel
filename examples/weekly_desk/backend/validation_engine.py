@@ -9,6 +9,8 @@ from statistics import fmean, median
 from . import validation_data
 
 VERSION = "weekly-validation-4"
+PARALLEL = "supply-1"
+SHADOW = ("reference", "tight", "repeat", "linked")
 GROUPS = ("A", "B", "C")
 CAPITAL = 1_000_000.0
 WINDOW = 26
@@ -200,6 +202,15 @@ class Position:
             and self.mark < q.ma10 * (1 - 1e-12)
         ):
             return Order(self.entry.symbol, frame.day, "half10", "half", frame.week)
+        if (
+            variant == "repeat"
+            and q.repeated
+            and frame.week is not None
+            and not cycle
+            and not self.half_day
+            and not self.pending
+        ):
+            return Order(self.entry.symbol, frame.day, "repeat", "half", frame.week)
         if group == "A" or cycle or self.half_day or self.pending:
             return None
         if q.confirm and frame.week is not None and frame.week > self.entry.week + 1:
@@ -412,7 +423,7 @@ class Account:
         cash = self.cash
         space = 0.8 * self.nav - value
         normal = frame.trend
-        if self.variant in ("reset", "both") and frame.expanded is not None:
+        if self.variant in ("reset", "both", "tight") and frame.expanded is not None:
             normal = frame.expanded
         retry = sorted(
             (
@@ -596,7 +607,14 @@ class Paired:
         )
 
 
-def replay(tape, start):
+def replay(tape, start, *, parallel_start=None):
+    parallel_start = parallel_start or start
+    parallel = [
+        Account("C" if v == "linked" else "A", n, v) for n in (2, 3) for v in SHADOW
+    ]
+    opportunities = []
+    sold = {}
+    counts = {n: 0 for n in (2, 3)}
     accounts = [Account(group, slots) for slots in (2, 3) for group in GROUPS]
     experiments = [
         Account(g, n, v)
@@ -624,6 +642,46 @@ def replay(tape, start):
         weeks += int(frame.week is not None)
         for account in ledgers:
             account.step(frame)
+        if frame.day >= parallel_start:
+            for shadow in parallel:
+                shadow.step(frame)
+                if shadow.variant == "reference":
+                    for event in shadow.events[counts[shadow.slots] :]:
+                        if event["action"] == "exit" and event["status"] == "filled":
+                            scale = frame.quote(event["symbol"]).scale
+                            if scale:
+                                sold[shadow.slots, event["symbol"], event["day"]] = [
+                                    event["price"] * scale,
+                                    0,
+                                ]
+                    counts[shadow.slots] = len(shadow.events)
+            if frame.week is not None:
+                follow = []
+                for key, (base, age) in list(sold.items()):
+                    n, k, day = key
+                    if day == str(frame.day):
+                        continue
+                    q = frame.quote(k)
+                    change = (
+                        q.close * q.scale / base - 1 if q.close and q.scale else None
+                    )
+                    follow.append(
+                        dict(symbol=k, slots=n, exit=day, age=age + 1, change=change)
+                    )
+                    if age >= 12:
+                        del sold[key]
+                    else:
+                        sold[key][1] += 1
+                opportunities.append(
+                    dict(
+                        day=str(frame.day),
+                        state=frame.state,
+                        follow=follow,
+                        trend=list(frame.trend),
+                        cycle=list(frame.cycle),
+                        over=list(frame.over),
+                    )
+                )
         paired.step(frame)
         last = frame
     if not last:
@@ -650,11 +708,23 @@ def replay(tape, start):
         experiments=[finish(a) for a in experiments],
         comparisons=[a.report(last, start) for a in comparisons],
         paired=paired.report(),
+        parallel_version=PARALLEL,
+        parallel_start=str(parallel_start),
+        parallel=[a.report(last, parallel_start) for a in parallel]
+        if last.day >= parallel_start
+        else [],
+        opportunities=opportunities,
     )
 
 
-def run(root: Path, cut: date, start: date, *, raw: Path | None = None):
+def run(
+    root: Path, cut: date, start: date, *, raw: Path | None = None, parallel_start=None
+):
     """Consume only local snapshots, starting with the first allowed signal close."""
     data = Path(root)
     source = Path(raw) if raw else data / "research/weekly-validation-inputs"
-    return replay(validation_data.sessions(data, cut, start, source), start)
+    return replay(
+        validation_data.sessions(data, cut, start, source),
+        start,
+        parallel_start=parallel_start,
+    )

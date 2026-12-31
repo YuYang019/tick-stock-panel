@@ -97,6 +97,7 @@ function fcTasks(ui,s){
   }
   if(s.lines&&typeof ltAddEvents==='function')ltAddEvents(ui,s,result,held,add)
   if(s.lines?.pulse&&typeof pdAdd==='function')pdAdd(ui,s,result,held,add)
+  if(typeof sqChanges==='function')sqChanges(ui,s,result,held,add)
   const g=fcDirection(s,ui)
   if(g){
     const event=g.event

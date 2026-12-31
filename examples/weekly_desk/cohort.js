@@ -110,6 +110,7 @@ function crCard(ui,s,v,k,shot,record){
     ${pair('起点时的名单',(v.public?rank+'，':'')+path+first+'。'+(v.covered.length<v.days.length?'部分周榜缺档，首次仅指可查周次。':''))}
     ${pair('后续价格',fact+(x.dip?' 首次跌两成 '+x.dip+'。':'')+(x.verdict?' 先后结果为“'+crVerdict(x)+'”。':''))}
     ${v.participation?pair('趋势条件与开盘',crCondition(v,x)):''}
+    <div><b>起点时的模拟基线</b><div data-sq-review="${esc(k)}">正在核对当周条件和空位…</div></div>
     ${record?pair('本机展示与操作',crReason(k,shot,v)+'。'+(record.opened.includes(k)?'当周有主动打开记录。':'没有当周打开记录，不能推断是否阅读。'))+
       pair('当时的限制',shot?.limits?.[k]||'没有记录到具体限制，交易资格未知。')+
       pair('我的判断',crDecision(ui,k,v.start))+
@@ -218,6 +219,8 @@ function crMount(node,ctx,s,ui,restorePosition){
       <div class="cr-tools row wrap">${prompt}${record?`<div class="flex wrap">${btn('wpLedger:1',ui.cwLedger?'查看我的成交':'核对个人成交','wallet','link')}
         ${ui.cwLedger?'<button class="link" data-cr-delete>清除本次成交关联</button>':''}${btn('cwSettings','本机记录设置','filter','link')}</div>`:''}</div>
       ${state.deep?crScan(ui,v,state,record,shot):''}`
+    const check=node.querySelector('[data-sq-review]')
+    if(check)sqReview(check,ctx,s.day,v.start)
     if(scroll){
       const el=node.querySelector(scroll==='card'?'[data-cr-card]':scroll==='scan'?'[data-cr-scan]':'.cr-last')
       el?.scrollIntoView({block:'start'})

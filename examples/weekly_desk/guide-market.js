@@ -32,6 +32,7 @@ function dgSectorSets(rows){
   const all=rows.slice().sort((a,b)=>b.delta-a.delta||a.name.localeCompare(b.name,'zh-CN'))
   return {growing:all.filter(r=>r.stage==='扩散'&&!r.caution),
     caution:all.filter(r=>r.caution).sort((a,b)=>a.width-a.old_width-(b.width-b.old_width)),
+    relay:all.filter(r=>r.relay),mature:all.filter(r=>r.high_risk),
     crowded:all.filter(r=>r.crowded).sort((a,b)=>b.heat-a.heat),
     fading:all.filter(r=>r.stage==='收缩').reverse(),all}
 }
@@ -50,6 +51,7 @@ function dgSectorDetail(r,s,ui){
     <div class="dg-flex dg-spaced"><h3>${esc(r.name)}　${dgPill(r.line)} ${r.caution?dgPill('热后收窄','warn'):''}</h3>
       <small>${r.valid} / ${r.total} 家可比</small></div>
     <p class="dg-point">${esc(r.reason)}</p>
+    ${sqIndustry(r,s,ui)}
     <div class="dg-facts">
       ${cell('成交占全市场',num(r.old_share*100,2)+'% → '+num(r.share*100,2)+'%',dgPoints(r.delta))}
       ${cell('日均成交额',ret(r.amount_change,1),'近四周相对前四周')}
@@ -67,7 +69,7 @@ function dgSectorDetail(r,s,ui){
 function dgRotation(dest,d,v,s,ui){
   if(!d.covered||!d.rows?.length){dest.innerHTML=dgBlank(d.reason||'需要时点行业、成交额和完整行情，暂不能比较。');return}
   const groups=dgSectorSets(d.rows)
-  const tabs={growing:'扩散',caution:'热后收窄',crowded:'成交偏热',fading:'收缩',all:'全部'}
+  const tabs={growing:'扩散',relay:'新接力',mature:'高位收窄',caution:'热后收窄',crowded:'成交偏热',fading:'收缩',all:'全部'}
   const units=groups.growing.filter(x=>x.line==='未入主线').length
   const overall=d.liquidity==='收缩'?'全市场成交和参与面同时收缩。':''
   const max=Math.max(.000001,...d.rows.map(x=>Math.abs(x.delta)))
@@ -96,6 +98,7 @@ function dgRotation(dest,d,v,s,ui){
     <div data-dg-list></div>
     <details><summary>怎样判断扩散、拥挤和退潮？</summary>
       <p>近四周与此前四周（截至 ${d.previous_end}）相比。行业成交占比提高、至少三周高于基准、日均额增加，且多数同行上涨、多数站上十周线、涨跌中位数跑赢市场，才算扩散。份额回落且上涨未过半算收缩。</p>
+      <p>至少两家新成员接力，线上比例提升至少 15 个百分点且行业跑赢市场，列入新接力。近 26 周上涨至少 25% 且跑赢基准，线上比例下降至少 15 个百分点，并伴随新高减少、原前排至少两家失守或相对市场不占优，列入高位收窄。它不要求成交偏热。</p>
       <p>逐周用成交占比除以流通市值占比，取最近四周平均，与此前最多 52 个四周窗口比较。进入自身历史前一成，提示成交偏热。当前或四周前偏热，站上十周线的比例下降至少 15 个百分点，还要有新高减少、原前排至少两家失守或相对市场不占优，才列入热后收窄。这是复核提醒，不能断定见顶。</p>
       <p>同一行业可在多个标签下出现，一只股票每周只归一个二级行业。缺热度历史不当作低风险。${esc(d.reason||'')}${esc(d.hub?.note||'')}</p></details>`
   const list=dest.querySelector('[data-dg-list]'),input=dest.querySelector('[data-dg-find]')

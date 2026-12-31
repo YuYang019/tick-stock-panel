@@ -24,8 +24,16 @@ function dgSession(ctx,s,asOf,active){
           v.end>s.day||v.day>=v.end||v.symbol===q.symbol||v.path?.length!==x.horizon+1||
           v.path[0].day!==v.day||v.path.at(-1).day!==v.end||v.path.some((p,i)=>
             !drDate(p.day)||(i&&p.day<=v.path[i-1].day)||!Number.isFinite(p.gain)))))throw Error('行情版本不一致')
+      if(['radar','response'].includes(topic)&&x.ready&&(
+        x.tracked.some(t=>!drDate(t.day)||t.day>s.day||!swingCode(t.symbol)||q.symbol&&q.symbol!==t.symbol||
+          t.confirmed&&(!drDate(t.confirmed)||t.confirmed<=t.day||t.confirmed>s.day))||
+        topic==='radar'&&(x.weeks.at(-1)!==s.day||x.weeks.some((d,i)=>!drDate(d)||i&&d<=x.weeks[i-1]))||
+        x.dispute&&(x.dispute.timeline.at(-1)?.day!==s.day||x.dispute.timeline.some((a,i)=>!drDate(a.day)||i&&a.day<=x.dispute.timeline[i-1].day))
+      ))throw Error('观察日期不一致')
+      if(topic==='reports'&&x.reaction&&(x.reaction.published>=s.day||x.reaction.base>x.reaction.published||
+        x.reaction.rows.some(r=>r.day&&(r.day>s.day||r.day<=x.reaction.published))))throw Error('公告日期不一致')
       cache.set(k,x)
-      if(cache.size>30)cache.delete([...cache.keys()].find(k=>!['feedback?','rotation?'].includes(k)))
+      if(cache.size>30)cache.delete([...cache.keys()].find(k=>!['feedback?','rotation?','radar?'].includes(k)))
       return x
     }).finally(()=>pending.delete(k))
     pending.set(k,promise)
@@ -92,7 +100,7 @@ function dgRefresh(body,ui,s){
 function dgWarm(service,update){
   // Non-blocking, bounded and independent. Historical analogs stay on demand.
   ;(async()=>{
-    for(const field of ['feedback','rotation']){
+    for(const field of ['feedback','rotation','radar']){
       if(!service.active())return
       try{await service.read(field)}catch{/* A manual retry remains available. */}
       if(service.active())update()

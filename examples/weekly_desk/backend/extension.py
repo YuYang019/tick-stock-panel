@@ -494,6 +494,7 @@ def price_arrays(
     include_low=False,
     barrier=False,
     include_open=False,
+    include_coverage=False,
 ):
     # Use the actual last session of holiday-shortened weeks. Do not forward-fill.
     ends = [w[-1][0] for w in weeks]
@@ -524,13 +525,31 @@ def price_arrays(
             .then(amount.sum())
             .alias("amount")
         )
+    if include_coverage:
+        # Only for optional paper-study signals. Leave the original price gates unchanged.
+        fields.append("valid_sessions")
+        good = (
+            pl.all_horizontal(
+                [
+                    pl.col(k).is_finite() & (pl.col(k) > 0)
+                    for k in ("close", "volume", "high", "low", "amount")
+                ]
+            )
+            & (pl.col("high") >= pl.col("close") - 1e-6)
+            & (pl.col("low") <= pl.col("close") + 1e-6)
+        )
+        totals.append(pl.col("date").filter(good).n_unique().alias("valid_sessions"))
     week_index = (
         pl.DataFrame({"end": ends})
         .with_row_index("i")
         .with_columns(week=pl.col("end").dt.truncate("1w"))
     )
     aggregated = (
-        scan.select("date", "symbol", *[f for f in fields if f != "phase_high"])
+        scan.select(
+            "date",
+            "symbol",
+            *[f for f in fields if f not in ("phase_high", "valid_sessions")],
+        )
         .filter((pl.col("volume") > 0) & (pl.col("close") > 0))
         .group_by(pl.col("date").dt.truncate("1w").alias("week"), "symbol")
         .agg(

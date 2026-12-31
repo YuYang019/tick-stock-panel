@@ -118,8 +118,17 @@ function mountWeeklyChart(el,ctx,options){
     target.style.cssText='padding:20px 14px'
     target.textContent='请更新主程序以启用内嵌行情图'
   }
+  let events=[],edges=[]
+  const stopRange=options.annotate?.(z=>{
+    edges=[{date:z.day,above:true,label:'分歧 '+z.high.toFixed(2)}]
+    if(!native.level)native.support={date:z.day,value:z.low}
+    if(z.status==='broken'||z.status==='relief')edges.push({date:day,above:z.status==='relief',label:z.status==='broken'?'破下沿':'收上沿'})
+    native.markers=[...edges,...events]
+    chart?.update?.({...native})
+  })
   const stopLife=options.attachEvents?.(markers=>{
-    native.markers=markers
+    events=markers
+    native.markers=[...edges,...markers]
     if(markers.some(x=>x.date===native.marker?.date))native.marker=undefined
     chart?.update?.({...native})
   })
@@ -155,6 +164,7 @@ function mountWeeklyChart(el,ctx,options){
     disposed=true
     release?.()
     stopLife?.()
+    stopRange?.()
     changes?.disconnect()
     resize?.disconnect()
     el.style.height=previousHeight

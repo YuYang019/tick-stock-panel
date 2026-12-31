@@ -142,6 +142,8 @@ def test_scheduled_job_is_downstream_and_independent_of_private_visits(
 ):
     from examples.weekly_desk.backend import agent, reading_lab, priority_snapshot as ps
 
+    from examples.weekly_desk.backend import supply
+
     root = tmp_path / "research/p0"
     root.mkdir(parents=True)
     (root / "current.json").write_text("{}")
@@ -154,6 +156,10 @@ def test_scheduled_job_is_downstream_and_independent_of_private_visits(
     def fail(*args):
         raise OSError("locked")
 
+    called = []
+    monkeypatch.setattr(
+        supply, "capture", lambda frame, now: called.append((frame, now))
+    )
     monkeypatch.setattr(reading_lab, "capture", fail)
     assert ps.run(tmp_path, stamp) == FRIDAY
     assert log.read(v)["recorded"]
@@ -161,6 +167,7 @@ def test_scheduled_job_is_downstream_and_independent_of_private_visits(
     monkeypatch.setattr(log, "capture", fail)
     assert ps.run(tmp_path, stamp) == FRIDAY
     assert log.read(v)["history"] == original
+    assert called == [(v, stamp), (v, stamp)]
 
 
 def test_internal_routes_guard_origin_and_hide_input_failures(tmp_path, monkeypatch):

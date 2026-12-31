@@ -149,3 +149,25 @@ test('an early alert marks the observed week and prior high without claiming a f
   assert.equal(chart.level,14)
   stop()
 })
+
+test('分歧标注保留原来的价格线和生命周期事件，切股时释放订阅',t=>{
+  const el=target(t)
+  if(!el)return
+  const v={day:'2026-01-09',status:'broken',low:10.2,high:11.25}
+  for(const existing of [false,true]){
+    let annotate,marks,stopped=false,last
+    const ctx={ui:{mountStockChart(){return {update:n=>last=n,unmount(){}}}}}
+    const dispose=mountWeeklyChart(el,ctx,{...state,market:{day},
+      entry:existing?{day,h4:13}:null,
+      annotate:fn=>{annotate=fn;return ()=>stopped=true},
+      attachEvents:fn=>{marks=fn;return ()=>{}}
+    })
+    annotate(v)
+    marks([{date:'2025-12-31',label:'转强'}])
+    assert.equal(last.level,existing?13:undefined)
+    assert.deepEqual(last.support,existing?undefined:{date:v.day,value:v.low})
+    assert.deepEqual(last.markers.map(x=>x.label),['分歧 11.25','破下沿','转强'])
+    dispose()
+    assert.equal(stopped,true)
+  }
+})

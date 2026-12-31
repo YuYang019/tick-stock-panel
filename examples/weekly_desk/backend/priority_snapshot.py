@@ -426,7 +426,7 @@ def run(root, now=None):
     cut = extension.complete_friday(now=now)
     if not (root / "research/p0/current.json").is_file():
         return
-    from . import line_log, reading_lab
+    from . import line_log, reading_lab, supply
 
     view = View(root, cut)
     frame = read(view, scheduled=True)
@@ -449,6 +449,19 @@ def run(root, now=None):
         ):
             logging.getLogger(__name__).exception(
                 "产业主线未留存，将在下次周收任务重试"
+            )
+        try:
+            supply.capture(view, now)
+        except (
+            HTTPException,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            pl.exceptions.PolarsError,
+        ):
+            logging.getLogger(__name__).exception(
+                "突破前名单未留存，将在下次周收任务重试"
             )
     return frame["day"] if frame else None
 

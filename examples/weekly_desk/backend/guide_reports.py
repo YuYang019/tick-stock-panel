@@ -6,7 +6,7 @@ from math import isfinite
 from fastapi import HTTPException
 import polars as pl
 
-from . import extension
+from . import extension, supply_reports
 
 _TABLES = {
     "income": (
@@ -110,6 +110,7 @@ def read(view, symbol):
         result.extend(rows)
         if gap:
             gaps.append(name + " · " + gap)
+    reaction = supply_reports.reaction(view, symbol, result, cutoff)
     if stamp != _stamp(paths):
         raise HTTPException(409, "财报已更新，请重新核对")
     return dict(
@@ -120,4 +121,5 @@ def read(view, symbol):
         ready=bool(result),
         rows=result,
         missing=gaps,
+        reaction=reaction,
     )

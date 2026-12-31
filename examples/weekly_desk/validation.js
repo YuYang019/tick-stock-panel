@@ -1,6 +1,6 @@
 // Account numbers here belong exclusively to the versioned simulation.
 const wdValidationGroups={A:'现行基线',B:'周线保护',C:'日周联动'}
-const wdVReasons={reentry:'旧仓再入',reset:'整理再突破',
+const wdVReasons={repeat:'高位反复冲高未稳',reentry:'旧仓再入',reset:'整理再突破',
   overextended:'再突破 · 超过涨幅上限',renewed:'减仓后盈利再突破',lot_size:'不满足拆分手数',trend:'强市趋势突破',cycle:'过渡市放量收复',volume:'放量触高后次周收低',blade:'放量断头铡刀',
   high:'放量新高顶分型',ma10:'失守十周线',ma24:'失守二十四周线',delist:'退市',open:'尚未平仓',
   suspension:'停牌',limit_up:'涨停',limit_down:'跌停',missing:'缺少报价',price_error:'价格异常',
@@ -21,6 +21,7 @@ function wdVCheck(report,n,cut){
        a.curve.some(([d,v,dd],j)=>!swingValidDay(d)||d>day||d!==report.accounts[0].curve[j][0]||
          j&&d<=a.curve[j-1][0]||![v,dd].every(Number.isFinite)))throw Error()
   }
+  if(report.parallel?.length&&!sqValid(report,n))throw Error()
   return report
 }
 function wdVCurves(rows,metric,group){
@@ -133,6 +134,7 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay,week){
        <span>${money(r.nav/10000)} 万</span><span>${rate(r.cagr)}</span><span class="amber">${rate(r.dd)}</span><span>${rate(r.average_exposure)}</span><span>${r.closed}</span><span>${r.halves}</span></button>`).join('')}
      <div class="wv-note">${forward||until<'2026-12-11'?'满 52 个新观察周再复核。新规则不会自动写回个人交易设置。':'<b>历史反证 · 2018 至 2026-12-11 审计</b>　相邻五名内重排 100 次，日周联动年化中位数 '+(slots===2?'0.91%，60':'0.13%，50')+' 组盈利。此处曲线按本地数据重建，不能作为未来预期。'}</div>
     </section>
+    ${sqLab(current,node.querySelector('[data-sq-lab]')?.open)}
     ${txRisk(a,forward,openRisk)}
     ${journal()}
     ${typeof lifeCompare==='function'?lifeCompare(current):''}
@@ -159,6 +161,7 @@ function wdValidation(node,ctx,state,cut,ready,replay,canReplay,week){
     <p class="mt">使用归档行情和复权等价份额，开盘撮合未模拟盘口排队和卖出冲击。历史输入可能修订。相同标的跨组仓位可不同，单笔回报不能直接相加。</p>
     <small>${esc(current.version)} · ${esc(current.engine)} · 行情 ${esc(head.signature.slice(0,16))} · 记录 ${esc(head.revision.slice(0,16))} · 发布 ${esc(head.created)}</small></details>`
     bindJournal()
+    sqLedger(node,current,api,params)
     const trades=node.querySelector('[data-v-trades]')
     if(tradesOpen)lines()
     else trades.ontoggle=()=>{

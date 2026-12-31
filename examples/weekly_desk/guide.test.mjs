@@ -3,9 +3,9 @@ import test from 'node:test'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 const {JSDOM}=createRequire(new URL('../../frontend/package.json',import.meta.url))('jsdom')
-const names=['weekly_desk','swing','layout','deep_research','alerts','pulse','reading','participation','priority','viewer-read','guide-context','guide-batch','guide-market','guide-stock','guide-watch','guide-tracks','guide-panel']
+const names=['weekly_desk','swing','layout','deep_research','alerts','pulse','reading','participation','priority','viewer-read','supply','supply-details','guide-context','guide-batch','guide-market','guide-stock','guide-watch','guide-tracks','guide-panel']
 const src=(await Promise.all(names.map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
-const api=Function(src.replace('export default weeklyDeskPack','')+';return {dgSession,dgWait,dgPlay,dgBook,dgReview,dgPanel,dgSectorSets,dgBrief,dgCaseBody,dgImpact,dgRefresh,dgWatch,dgHold,dgQueue,dgTracked}')()
+const api=Function(src.replace('export default weeklyDeskPack','')+';return {sqList,sqResponse,sqChanges,sqIndustry,dgSession,dgWait,dgPlay,dgBook,dgReview,dgPanel,dgSectorSets,dgBrief,dgCaseBody,dgImpact,dgRefresh,dgWatch,dgHold,dgQueue,dgTracked}')()
 const k='300001.SZ',other='000002.SZ',day='2026-12-25',asOf=day,source='m1'
 const s={day,source_id:source,stocks:{[k]:{name:'甲',close:100,m10:96,l2_name:'示例',l3_name:'测试'},[other]:{name:'乙',close:20,m10:19}}}
 function dom(){return new JSDOM('<div class="sheet"><div id="target"></div></div>',{url:'https://example.test'})}
@@ -210,4 +210,45 @@ test('逻辑清单打开期间抵达的行业和公告要展示，个人草稿�
   assert.equal(node.querySelector('[data-dg-field=why]').value,'用户正在输入')
   close()
   assert(!ui.dgRefreshPanel)
+})
+
+test('切换突破前观察筛选时不补位，历史入选依据不随当周改写',()=>{
+  const ui={rules:{maxGain:.5}},v={section:'pre'},snap={...s,insights:{rows:{[k]:{},[other]:{}}}}
+  const d={source:'saved',picks:{pre:[k],dual:[other],impact:[k],both:[]},candidates:[
+    {symbol:k,gap:-.045,dual:false,impact:true,gain:.51},{symbol:other,gap:-.025,dual:true,impact:false,gain:.12}],
+    facts:{[k]:{gap:-.01,dual:true,impact:true,gain:.501}},weeks:['2026-12-18',day]}
+  const text=()=>api.sqList(d,v,snap,ui)
+  assert(text().includes('涨幅超限')&&text().includes('涨跌都强'))
+  v.dual=true
+  assert(!text().includes(k)&&text().includes(other))
+  v.impact=true
+  assert(!text().includes(k)&&!text().includes(other))
+  v.section='tracked'
+  d.tracked=[{symbol:k,day:d.weeks[0],views:['both'],source:'saved',status:'missing',age:1,original:d.facts[k]}]
+  assert(text().includes('资料中断')&&text().includes('当时距高点'))
+})
+test('持仓退出与分歧合并，原始持仓动作仍优先，观察确认只在本周出现',()=>{
+  const a={k,group:'held',reason:'退出',next:'正式复核',id:'a',action:'stk:'+k},result=[a]
+  const x={ready:true,day,risks:{[k]:{day:'2026-12-18',status:'broken',low:90,high:113}},
+    tracked:[{symbol:other,views:['pre'],confirmed:'2026-12-18',day:'2026-12-11',age:1}]}
+  const ui={canFollow:true,dg:{peek:()=>x}}
+  const sync=()=>api.sqChanges(ui,{...s,insights:{rows:{[k]:{},[other]:{}}}},result,new Set([k]),(g,code)=>result.push({group:g,k:code}))
+  sync()
+  assert.equal(a.action,'stk:'+k)
+  assert.equal(a.reason,'退出')
+  assert(a.next.includes('跌破'))
+  assert.equal(result.length,1)
+  x.tracked[0].confirmed=day
+  sync()
+  assert.equal(result[1].k,other)
+})
+test('不能向历史周注入后续确认、分歧行情或未来披露',async()=>{
+  const wrong=async(topic,fields)=>{
+    const r=reply(topic,{ready:true,symbol:k,tracked:[],...fields})
+    const svc=api.dgSession(ctx(async()=>r),s,asOf,()=>true)
+    await assert.rejects(svc.read(topic,{symbol:k}))
+  }
+  await wrong('response',{tracked:[{symbol:k,day,confirmed:'2027-01-08'}]})
+  await wrong('response',{dispute:{timeline:[{day:'2027-01-08'}]}})
+  await wrong('reports',{reaction:{published:day,rows:[]}})
 })

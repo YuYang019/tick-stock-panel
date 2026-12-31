@@ -7,7 +7,7 @@ import numpy as np
 import polars as pl
 from fastapi import HTTPException
 
-from . import extension, line_industry, line_log, line_signals
+from . import extension, line_industry, line_log, line_signals, supply_signals
 from .guide_rotation_hub import hub_close
 
 VERSION = "guide-rotation-2"
@@ -368,11 +368,16 @@ def _load(view, weeks, values):
 
 def _calculate(view, weeks, values):
     weeks, axis, pools = _load(view, weeks, values)
-    close, _, _, _, amount = extension.price_arrays(weeks, axis, include_amount=True)
+    close, _, _, _, _, high, amount, counts = extension.price_arrays(
+        weeks, axis, include_low=True, include_amount=True, include_coverage=True
+    )
+    market26 = None
     lines = {}
     if len(weeks) > line_industry.PRIOR:
         try:
             index = line_industry.benchmark(view.root, weeks)
+            if index[-27] > 0 and isfinite(index[-1]):
+                market26 = float(index[-1] / index[-27] - 1)
             lines = next(
                 line_industry.project(pools, close, index, start=len(weeks) - 1)
             )
@@ -380,7 +385,16 @@ def _calculate(view, weeks, values):
             # The L2 price benchmark is optional for local turnover comparisons.
             lines = {}
     tape, groups, symbols = project(pools, axis, close, amount, [len(w) for w in weeks])
-    scan = inspect(tape, len(weeks) - 1)
+    t = len(weeks) - 1
+    scan = inspect(tape, t)
+    # Freeze the three former leaders before looking at any new entrants.
+    order = np.argsort(np.asarray(axis["symbol"].to_list()))
+    complete = counts[:, order] == tape.sessions[:, None]
+    strict = np.where(complete, tape.close, np.nan)
+    fresh = supply_signals.stages(
+        strict, np.where(complete, high[:, order], np.nan), tape.tags >= 0
+    )["fresh"]
+    recent = [inspect(tape, i)["rows"] for i in range(t - 3, t)] + [scan["rows"]]
     ids = scan.pop("rows")
     codes = _codes(view.root, view.day.replace("-", ""))
     sector_symbols = {}
@@ -392,6 +406,42 @@ def _calculate(view, weeks, values):
     for idx, raw in ids.items():
         name = groups[idx]
         why, counter, upcoming = _text(raw)
+        history_rows = []
+        for i, section in enumerate(recent):
+            r = section.get(idx)
+            history_rows.append(
+                dict(
+                    day=str(weeks[t - 3 + i][-1][0]),
+                    stage=r["stage"] if r else None,
+                    width=r["width"] if r else None,
+                    up=r["up"] if r else None,
+                    valid=r["valid"] if r else None,
+                )
+            )
+        split = (
+            supply_signals.roles(strict, tape.tags, fresh, symbols, t, idx)
+            if t >= 24
+            else None
+        )
+        gain = lines.get(name, {}).get("gain26")
+        narrowed = raw["width"] <= raw["old_width"] - 0.15 + 1e-12
+        fading = (
+            raw["peak"] < raw["old_peak"] or raw["broken"] >= 2 or raw["relative"] <= 0
+        )
+        high_risk = (
+            None
+            if gain is None or market26 is None
+            else bool(gain >= 0.25 and gain > market26 and narrowed and fading)
+        )
+        relay = (
+            None
+            if not split or not split["known"]
+            else bool(
+                split["new"]["yes"] >= 2
+                and raw["width"] - raw["old_width"] >= 0.15 - 1e-12
+                and raw["relative"] > 1e-12
+            )
+        )
         chosen = []
         for j in raw.pop("samples"):
             symbol = symbols[j]
@@ -400,6 +450,12 @@ def _calculate(view, weeks, values):
         rows.append(
             dict(
                 raw,
+                roles=split,
+                weeks=history_rows,
+                narrow=bool(narrowed),
+                high_risk=high_risk,
+                relay=relay,
+                gain26=gain,
                 name=name,
                 code=codes.get(name),
                 line=_line_status(lines.get(name, {})),

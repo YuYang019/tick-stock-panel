@@ -7,13 +7,23 @@ from fastapi import Depends, HTTPException, Query
 
 from . import advice
 
-Topic = Literal["feedback", "rotation", "paths", "similar", "batch", "reports", "watch"]
+Topic = Literal[
+    "feedback",
+    "rotation",
+    "paths",
+    "similar",
+    "batch",
+    "reports",
+    "watch",
+    "radar",
+    "response",
+]
 
 
 def project(view, topic, source_id, symbol=None, origin=None, industry=None):
     if source_id != view.source:
         raise HTTPException(409, "行情版本发生变化，请重新扫描")
-    needs_stock = topic in ("paths", "similar", "reports")
+    needs_stock = topic in ("paths", "similar", "reports", "response")
     if needs_stock != bool(symbol) or (topic != "batch" and (origin or industry)):
         raise HTTPException(422, "请核对股票和原始批次")
     if needs_stock and symbol not in view.stocks:
@@ -26,6 +36,10 @@ def project(view, topic, source_id, symbol=None, origin=None, industry=None):
         from . import guide_watch
 
         data = guide_watch.read(view)
+    elif topic in ("radar", "response"):
+        from . import supply
+
+        data = supply.read(view, symbol)
     elif topic == "paths":
         from . import guide_paths
 

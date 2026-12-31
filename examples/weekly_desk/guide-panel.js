@@ -94,7 +94,7 @@ function dgPanel(node,options){
         changed()
         if(tab==='rotation')dgRotation(dest,d,page.rotation??={},s,ui)
         if(tab==='feedback')dest.innerHTML=dgFeedback(d,s,ui)
-        if(tab==='watch')dgWatch(dest,d,page.watch??={},s,ui)
+        if(tab==='watch')sqWatch(dest,d,page.watch??={},s,ui,opts,refresh)
         if(tab==='entry')dest.innerHTML=dgEntry(d,s,ui)
         if(tab==='hold'){
           dest.innerHTML=dgHold(d,s,ui)
@@ -107,6 +107,17 @@ function dgPanel(node,options){
               if(alive())industry.innerHTML=dgIndustryLine(r,group)
             }).catch(()=>{if(alive())industry.innerHTML=dgIndustryLine(null,group)})
           }
+        }
+        if(tab==='entry'||tab==='hold'){
+          const box=node.ownerDocument.createElement('div')
+          box.dataset.sqResponse=k
+          const above=el('.dg-hero')||el('.dg-rule')
+          if(above)above.after(box)
+          else dest.append(box)
+          box.innerHTML='<small>正在比较近四周的量价变化…</small>'
+          service.read('response',{symbol:k},refresh).then(r=>{
+            if(alive())box.innerHTML=sqResponse(r,ui,tab)
+          }).catch(e=>{if(alive())box.innerHTML=dgBlank(dgError(e))+dgLink('data-dg-retry','重试')})
         }
         if(tab==='similar')dgSimilar(dest,d)
         if(tab==='batch')dgBatch(dest,d,page.batch??={},(origin,industry)=>{

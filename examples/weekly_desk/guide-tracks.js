@@ -190,7 +190,7 @@ function dgThesis(dest,opts){
   }
   const out=dest.querySelector('[data-dg-reports]')
   if(!s.stocks[k]){out.innerHTML='<p>原记录保留，当周资料不足。</p>';return}
-  const query=()=>service.read('reports',{symbol:k},true).then(d=>{if(alive())out.innerHTML=dgFinancial(d)}).catch(()=>{
+  const query=()=>service.read('reports',{symbol:k},true).then(d=>{if(alive())out.innerHTML=dgFinancial(d)+sqReaction(d.reaction)}).catch(()=>{
     if(!alive())return
     out.innerHTML='<p>本地经营资料暂不可用。<button type="button" class="link">重试</button></p>'
     out.querySelector('button').onclick=query
@@ -228,6 +228,13 @@ function dgTracked(ui,s,service){
     if(sector?.caution)reason.push('行业热后收窄')
     const saved=ui.cwNote?.(k,s.day)
     items.set(k,{title:saved?.reason||'还没有明确的经营判断',check:saved?.invalidation||'核实主营、订单和利润归属',origin:saved?.day||'',tag:saved?'本周记录':'待核实',reasons:reason})
+  }
+  const risks=service.peek('radar')?.risks
+  for(const [k,x]of items){
+    const z=risks?.[k]
+    if(z&&(z.status==='broken'||z.status==='open'&&z.repeat))x.reasons.unshift(sqAlert(z))
+    const group=service.peek('rotation')?.rows?.find(y=>y.name===s.stocks[k]?.l2_name)
+    if(group?.high_risk&&!group.caution)x.reasons.push('前期强势行业收窄')
   }
   for(const [k,h] of positions){
     const flag=dgPositionFlag(h,s.stocks[k])
