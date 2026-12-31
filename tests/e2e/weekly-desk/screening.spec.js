@@ -17,6 +17,11 @@ test('六个研究目的只改变阅读范围，回踩与线下分开，清除�
     await expect(app.locator('[data-a="scPick:'+key+'"]')).toHaveAttribute('aria-pressed','true')
   }
   await choose('ready')
+  await app.locator('.sc-filter [data-a="dg:watch"]').click()
+  await expect(app.locator('[data-dg-stocklist]')).toContainText('首次突破')
+  await click('close')
+  await expect(group).toHaveCount(6)
+  await expect(app.locator('[data-a="scPick:ready"]')).toHaveAttribute('aria-pressed','true')
   await expect(app.locator('[data-sc-note]')).toContainText('暂停')
   await expect(pickedStock).toHaveCount(0)
   await click('rdClearFilters')

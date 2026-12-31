@@ -32,6 +32,7 @@ function mountDesk(el,ctx){
   }
   if(viewer)Object.assign(ui,{fcBars:26,fcSymbol:'',fcRead:new Set(),obsPref:wmMode(),midScope:'pick',midKind:'',midPage:0,midSort:'',midDir:-1,midSearch:'',pane:0})
   if(typeof drStore==='function')ui.library=drStore(doc.defaultView)
+  if(viewer&&typeof dgBook==='function')ui.dgBook=dgBook(doc.defaultView)
   let researchDirty=false
   if(workbench)ui.rounds=wdWatchState()
   function saveRounds(next){
@@ -58,7 +59,7 @@ function mountDesk(el,ctx){
         (doc.activeElement===doc.body||target.contains(doc.activeElement)))main.focus({preventScroll:true})
     })
   },true)
-  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${typeof mrStyle==='string'?mrStyle:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}${typeof lcStyle==='string'?lcStyle:''}${typeof pdStyle==='string'?pdStyle:''}${typeof wfStyle==='string'?wfStyle:''}</style><div class="wd5">
+  root.innerHTML=`<style>${deskStyle}${phaseStyles()}${typeof wdShortStyle==='string'?wdShortStyle:''}${typeof wdPortfolioCss==='function'?wdPortfolioCss():''}${typeof wdValidationCss==='string'?wdValidationCss:''}${workbench?wdWorkbenchCss+wdLifeCss:''}${ui.library?drCss:''}${typeof mrStyle==='string'?mrStyle:''}${viewer?vwCss:''}${typeof fcCss==='string'?fcCss:''}${typeof cwCss==='string'?cwCss:''}${typeof wdCycleCSS==='string'?wdCycleCSS:''}${typeof wdLineBoardStyle==='string'?wdLineBoardStyle:''}${typeof wdLineStyle==='string'?wdLineStyle:''}${typeof lcStyle==='string'?lcStyle:''}${typeof pdStyle==='string'?pdStyle:''}${typeof wfStyle==='string'?wfStyle:''}${typeof dgStyle==='string'?dgStyle+dgWatchStyle:''}</style><div class="wd5">
     <header class="head"><div class="inside">
      <h1 class="brand">周线观察台</h1>
      <nav class="nav" aria-label="周线工作区">${nav.map((n,i)=>btn('v:'+i,n,idIcons[i],'')).join('')}</nav>
@@ -162,6 +163,9 @@ function mountDesk(el,ctx){
   }
   function guide(){
     drawer('周线观察台',`<div class="hint">先看持仓和大盘，再看本周变化与推荐。研究提示不会自动下单。</div>
+     <h3 class="gap">每周先判断，再看股票</h3>
+     <p>「突破反馈」查近期信号隔周表现，「行业迁移」看扩散和热后收窄。点「等回调」固定一批股票，区分回落和真正比起点便宜。点击图旁「参与与持有」可查四种路径、持有反证及相似行情。复核结论不改变原交易条件。</p>
+     <p>最新周可在「逻辑跟踪」复核个股与主线。手写判断只保存在本浏览器，点击个股的「投资逻辑」可更新或删除版本。没有档案也能查看量价证据。</p>
      <h3 class="gap">看推荐和风险</h3>
      <p class="mt">在「投资工作台」点大盘，查看开仓和加仓条件。点「本周变化」，先查持仓风险和关注股，再展开市场个股。已看状态在本机按周保留，随时可撤销。新变化会重新提示。</p>
      <p class="mt">宽屏点股票切换右图，再点一次或按回车打开诊断。上下键换股，Esc 返回。窄屏点股票直接看图。优先十只按推荐顺序展示，点「分类筛选」查来源、偏好和原始名单。</p>
@@ -843,6 +847,20 @@ function mountDesk(el,ctx){
     const [a,v]=action.split(':')
     let y=0
     const sectorY=$('.wp-sectors')?.scrollTop
+    if(a==='dg'&&ui.dg&&data?.priority&&!ui.replay){
+      const symbol=action.split(':')[2]
+      const tab=v==='original'?'batch':v
+      const initial={tab,k:symbol}
+      if(symbol&&(!swingCode(symbol)||!data.stocks[symbol]||!Object.hasOwn(dgTabs,tab)))return
+      if(!symbol&&!Object.hasOwn(dgMenu,tab))return
+      if(v==='original'&&ui.lineView)initial.batch={origin:ui.lineNow?data.day:ui.lineDay,industry:ui.lineGroup,pick:ui.fcSymbol}
+      const parent=$('#sheet-content')
+      const pulse=parent?.querySelector('[data-pulse]')&&pdPosition(parent)
+      const node=drawer(symbol?'个股复核':'本周研判','')
+      if(pulse)node.pdParent=pulse
+      releaseSheet=dgPanel(node,{ctx,s:data,ui,initial,open:k=>diagnose(k),changed:()=>dgRefresh(body,ui,data)})
+      return
+    }
     if(a==='wfInfo'&&data?.shortlist){
       const plan=wfPlan(ui,data)
       if(!plan)return toast('当前使用原名单')
@@ -1545,7 +1563,7 @@ function mountDesk(el,ctx){
     return request('plans',asOf+params).catch(()=>null)
   }
   async function recalculate(){
-    const waves=data?.waves
+    const waves=data?.waves,calendar=data?.drCalendar,priorSource=data?.source_id
     // No new price or industry scan for a preference change. Hide previous
     // suggestions until the server has confirmed the new windows and source.
     const token=generation
@@ -1559,6 +1577,7 @@ function mountDesk(el,ctx){
     observations=reply
     data=researchData()
     if(waves)data.waves=waves
+    if(data?.source_id===priorSource&&calendar)data.drCalendar=calendar
     render()
   }
   function readLines(token,refresh=false){
@@ -1609,6 +1628,7 @@ function mountDesk(el,ctx){
     const tracked=ui.lineView&&ui.view===0&&!symbol&&!resume&&!ui.replay?
       {lineView:true,lineGroup:ui.lineGroup,lineDay:ui.lineDay,lineNow:ui.lineNow,fcSymbol:ui.fcSymbol,fcBars:ui.fcBars}:null
     lineData={}
+    ui.dg=null
     ui.rdCodes=[]
     ui.fcMid=null
     ui.fcRead?.clear()
@@ -1644,12 +1664,17 @@ function mountDesk(el,ctx){
       if(!snap.swing.source_id||board.source_id!==snap.swing.source_id||board.day!==snap.day)
         throw Error('行情已更新，请重新扫描')
       data=researchData()
+      if(viewer&&data.priority&&typeof dgSession==='function'){
+        const live=()=>!disposed&&token===generation&&data?.source_id===snap.swing.source_id&&data.day===snap.day
+        ui.dg=dgSession(ctx,data,asOf,live)
+      }
       readLines(token)
       if(ui.cw&&currentWeek())ui.fcRead=new Set(ui.cw.week(data.day).read)
-      if(ui.library?.state.records.length&&currentWeek()&&data.priority){
+      if(currentWeek()&&data.priority&&(ui.library?.state.records.length||ui.dgBook?.latest(data.day).length)){
         request('research-calendar',asOf).then(r=>{
           if(disposed||token!==generation||!data||r.meta?.day!==data.day||r.meta?.source_id!==data.source_id)return
           data.drCalendar=r
+          if(ui.dg)dgRefresh(body,ui,data)
           const node=body.querySelector('[data-dr-notices]')
           if(node)node.innerHTML=drNotices(ui.library,data)
         }).catch(()=>{if(token===generation&&data)data.drCalendar={coverage:{reports:'missing'}}})
@@ -1687,6 +1712,7 @@ function mountDesk(el,ctx){
           }else if(!$('.sheet')&&(ui.view===1&&ui.mode===7&&ui.shortView!=='all'&&root.activeElement?.id!=='ws-query'||ui.view===2&&ui.sub===1))render(box.scrollTop)
         })
       }
+      if(ui.dg)dgWarm(ui.dg,()=>dgRefresh(body,ui,data))
       if(currentWeek()&&ctx.api.watchlistGroups){
         longTerm.refresh().then(()=>{if(token===generation)syncFollow()},()=>{})
       }

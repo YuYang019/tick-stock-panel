@@ -217,6 +217,7 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
       '<b>查看行业共振</b><small>周涨幅比较资料不足</small>'}
     </button>`}
    </div>
+   ${typeof dgBrief==='function'?dgBrief(ui,s):''}
    <small class="fc-status" data-fc-status>${status}</small>
    <div data-fc-inbox>${panel}</div>
    ${holdingsView?'<div class="fc-hold">'+holdingsView+'</div>':''}${active?industries():''}
@@ -315,7 +316,7 @@ function fcDetail(ui,s,k,item){
        ${row?.focus?.name?btn('pdOpen:'+pdLink(s.lines.pulse,row.focus.index,row.focus.part,k),esc(row.focus.name),'next','link'):''}
        <small>${pos}</small>${extra}</div>${tag(esc(action),color)}</div>
     <div class="row wrap fc-level"><b>${item||row?.focus?.name?'周收复核':'下周关注'}　${esc(level)}</b>
-      <div class="flex">${[26,52].map(n=>`<button class="ch${ui.fcBars===n?' on':''}" data-a="fcBars:${n}" aria-pressed="${ui.fcBars===n}">${n} 根</button>`).join('')}</div>
+      <div class="flex">${ui.dg?dgQuick(k,!!(ui.canFollow&&ui.heldKeys?.includes(k))):''}${[26,52].map(n=>`<button class="ch${ui.fcBars===n?' on':''}" data-a="fcBars:${n}" aria-pressed="${ui.fcBars===n}">${n} 根</button>`).join('')}</div>
     </div>
     <div class="fc-caution">${[...new Set([insight,ui.accountBlock,risk].filter(Boolean))].map(esc).join(' · ')}</div>
   </div>`

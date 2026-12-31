@@ -41,7 +41,7 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
     vwSignal(item)+wdPosition(x,true)+'<div data-shift-for="'+k+'">'+wdShiftDetail(s,k)+'</div>'+
     wdWaveDetail(ui,s,k,true)+notes+evidence,'data-vw-evidence')
   const diagnosis='<div class="vw-diagnosis" data-vw-diagnosis="'+k+'">'+
-    '<div data-vw-anchors>'+vwAnchors(view)+'</div>'+(typeof pdStockNote==='function'?pdStockNote(ui,s,k):'')+
+    '<div data-vw-anchors>'+vwAnchors(view)+'</div>'+(ui.dg?dgStockTools(s,k):'')+(typeof pdStockNote==='function'?pdStockNote(ui,s,k):'')+
     (typeof leaderTrail==='function'?'<div data-leader-trail="'+esc(k)+'">'+leaderTrail(ui,s,k)+'</div>':'')+
     '<div data-vw-signals>'+vwFacts(view)+'</div>'+
     '<div data-vw-record>'+vwRecord(vwCarry(ui,s,k))+'</div>'+
@@ -65,7 +65,7 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
       '<div class="pad">'+(ui.watches.has(k)?link('v:2','查看买卖与仓位建议'):'加入星标后，在我的投资查看仓位建议。')+'</div>','data-vw-weeks')+
     vwFold('日线形态与提示',momentum?'含持续走强记录':'近 240 日',
       momentum+'<div class="pt-detail" data-pt-detail></div>','data-vw-patterns'+(momentum&&item?' open':''))
-  const panes=[['诊断',diagnosis],['趋势质量',quality],['历史节点',history],['投资逻辑',drCard(ui,s,k,true)+concepts]]
+  const panes=[['诊断',diagnosis],['趋势质量',quality],['历史节点',history],['投资逻辑',(ui.dg?'<div class="dg-tools">'+btn('dg:thesis:'+k,'跟踪判断与经营变化','history','link')+'</div>':'')+drCard(ui,s,k,true)+concepts]]
   const active=ui.pane||0
   const stats=[['周收 '+s.day.slice(5),num(r.close)],['周中涨幅',recent?ret(recent.close/r.close-1,2):'—'],
     [recent?'五日量比':'周量比',num(recent?recent.ratio5:r.vol)+'×'],['十周线',num(r.m10)],['二十周线',num(x.ma20)]]

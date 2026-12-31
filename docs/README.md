@@ -7,6 +7,7 @@
 | 想确认什么 | 阅读顺序 |
 | --- | --- |
 | 系统负责什么，哪些工作交给外部 | [产品原则与数据边界](./product/principles.md) → [外部研究接入](./research/weekly-agent.md) |
+| 如何复核本周市场、参与方式与持有风险 | [5.41 本周研判和操作案例](./research/weekly-guide-541.md) · [参与与持有试验](./research/weekly-entry-hold-541.md) |
 | 如何把一个方向交给外部研究 | [主线深研与复核](./research/weekly-mainline-research-540.md) · [MCP 客户端权限](../mcp-server/README.md) |
 | 下一步做什么，哪些仍在验证 | [演进计划](./product/stock-roadmap.md) → [主线研究与反例](./research/stock-p0-mainline.md) → [逐周行业对照](./research/stock-p0-weeks.csv) |
 | 怎样接手项目和核对旧决定 | [新会话与技能自检](./product/agent-workflow.md) · [领域词表](./product/glossary.md) · [决策记录](./product/decision-records/README.md) |

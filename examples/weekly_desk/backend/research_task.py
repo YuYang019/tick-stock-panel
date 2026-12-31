@@ -411,6 +411,17 @@ def build(view, symbol, mode="auto", compare="", *, study=None):
 
 def calendar(root, day):
     """Expose dates only to the internal UI. No external lookup or personal watchlist."""
+    try:
+        from app.services.financial_versions import report_day
+    except ImportError:
+        # Compatibility with hosts predating the shared disclosure selector.
+        def report_day(column):
+            text = pl.col(column).cast(pl.String)
+            return pl.coalesce(
+                text.str.slice(0, 10).str.to_date("%Y-%m-%d", strict=False),
+                text.str.to_date("%Y%m%d", strict=False),
+            )
+
     cutoff = date.fromisoformat(day)
     found = {}
     coverage = {}
@@ -424,8 +435,8 @@ def calendar(root, day):
                 pl.scan_parquet(path)
                 .select(
                     "symbol",
-                    pl.col("announce_date").cast(pl.Date, strict=False),
-                    pl.col("period_end").cast(pl.Date, strict=False),
+                    report_day("announce_date").alias("announce_date"),
+                    report_day("period_end").alias("period_end"),
                 )
                 .filter(
                     (pl.col("announce_date") < cutoff)

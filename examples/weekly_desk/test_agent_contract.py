@@ -67,6 +67,7 @@ def test_weekly_desk_public_contract(monkeypatch, tmp_path):
         "recent-picks",
         "market-cycle",
         "mainline-tracking",
+        "guide",
     ):
         path = f"/api/extensions/{extension.EXTENSION_ID}/{endpoint}"
         assert path not in public and path not in app.openapi()["paths"]

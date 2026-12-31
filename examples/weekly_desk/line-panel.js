@@ -67,7 +67,7 @@ function ltDetails(ui,s,k){
     <div class="row wrap"><div class="flex wrap"><h2>${esc(r.name||k)}</h2><small>${k.slice(0,6)} · ${esc(ui.lineGroup)}</small>${tag(status.text,status.tone)}</div>
       <div class="flex"><b class="fc-price">${num(r.close)}</b>${ret(ratio(r.close,r.prev_close),2)}<small>周收</small></div></div>
     <div class="row wrap lt-note"><span class="${alert||s.lines.facts[k]?.over?'amber':''}">${esc(ltReason(ui,s,k))}</span>
-      <div class="flex">${[26,52].map(n=>`<button class="ch${ui.fcBars===n?' on':''}" data-a="fcBars:${n}" aria-pressed="${ui.fcBars===n}">${n} 根</button>`).join('')}</div>
+      <div class="flex">${ui.dg?dgQuick(k,!!(ui.canFollow&&ui.heldKeys?.includes(k))):''}${[26,52].map(n=>`<button class="ch${ui.fcBars===n?' on':''}" data-a="fcBars:${n}" aria-pressed="${ui.fcBars===n}">${n} 根</button>`).join('')}</div>
     </div></div>`
   const detail=`${ltStrip(ui,s,k)}<div class="row wrap lt-strip">
     <span><b>下周看</b>　${next}</span>${btn('lineWhy:'+k,'看依据','help','link')}</div>
@@ -109,7 +109,7 @@ function ltTable(ui,s){
   return `<section data-line-panel>
     <div class="row wrap lt-banner"><div class="flex wrap">${btn('lineArchiveList',esc(ui.lineGroup||'选择方向'),'grid','link')}
     <span data-lc-summary class="${cycle?.caution?'amber':''}">${ui.lineGroup?summary:'按行业查看跟踪记录'}</span></div>
-    <div class="flex wrap">${origin?`<select class="select" aria-label="跟踪起始周" data-line-day>${opts}</select>`:''}${cycle?btn('lineCycle','周期依据','cycle','link'):''}${btn('lineBasis','行业依据','help','link')}</div></div>
+    <div class="flex wrap">${origin?`<select class="select" aria-label="跟踪起始周" data-line-day>${opts}</select>`:''}${ui.dg&&origin?btn('dg:original','等回调','history','link'):''}${cycle?btn('lineCycle','周期依据','cycle','link'):''}${btn('lineBasis','行业依据','help','link')}</div></div>
     ${ui.lineNotice?'<div class="pad sm amber">'+esc(ui.lineNotice)+'</div>':''}
     ${unknown?'<div class="pad sm amber">本周排序资料不足，未确认新的突破名单。</div>':''}
     <div class="fc-split" data-fc-split data-line-list>

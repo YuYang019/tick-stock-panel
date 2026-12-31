@@ -15,7 +15,7 @@ import polars as pl
 from . import attribution, daily_watch, evidence, scores, research_task, journey
 from . import advice, changes, extension, history, quality, review, swing
 
-VERSION = "5.40.0"
+VERSION = "5.41.0"
 Page = Annotated[int, Query(ge=1, le=1000000)]
 Size = Annotated[int, Query(ge=1, le=50)]
 Search = Annotated[str, Query(max_length=64)]
@@ -798,10 +798,9 @@ def register(parent, context):
         """按请求中的已核对账户试算，未复权价格估值。无账户访问、下单或持久化。"""
         return size_portfolio(v, account)
 
-    from . import priority_snapshot, review_decision, validation
+    from . import guide, priority_snapshot, research_archive, review_decision, validation
 
-    from . import research_archive
-
+    guide.register(internal, view)
     research_archive.register(internal, api, view, context)
     priority_snapshot.register(internal, view, context)
     review_decision.register(internal, view, context)

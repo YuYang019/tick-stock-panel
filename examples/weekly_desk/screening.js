@@ -204,8 +204,8 @@ function scFilters(ui){
   const active=ui.purpose||''
   const options=(choices,selected,action)=>Object.entries(choices).map(([key,label])=>
     '<button type="button" data-a="'+action+':'+key+'" aria-pressed="'+(key===selected)+'">'+label+'</button>').join('')
-  return '<div class="sc-filter"><div class="sc-line"><span>全市场筛选</span><div class="sc-buttons" role="group" aria-label="全市场按目的筛选">'+
-    options(scPurposes,active,'scPick')+'</div></div>'+
+  return '<div class="sc-filter"><div class="row wrap"><div class="sc-line"><span>全市场筛选</span><div class="sc-buttons" role="group" aria-label="全市场按目的筛选">'+
+    options(scPurposes,active,'scPick')+'</div></div>'+(ui.dg?weeklyUI.btn('dg:watch','参与观察','next','link'):'')+'</div>'+
     (scKinds[active]?'<div class="sc-buttons sc-options" role="group" aria-label="筛选范围">'+options(scKinds[active],ui.scKind||'','scKind')+'</div>':'')+'</div>'
 }
 function scNotes(ui,s,meta){

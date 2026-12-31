@@ -106,7 +106,7 @@ function pdPanel(ui,s){
   const stamp=p.follow?p.follow+' 盘后':'仅完整周'
   const wrap=content=>`<section data-pulse>
     <div class="row wrap pd-date"><small>${esc(p.day)} 周收 · ${p.saved?'当周留存':'行情重建'} · ${esc(stamp)} · ${esc(pdScopeStatus(p))}</small>
-      <div class="flex wrap">${typeof mrOpen==='function'?btn('mrArchive','主线档案','book','link'):''}${btn('pdArchive','原批轨迹','history','link')}${btn('prefs','研究偏好','filter','link')}</div></div>
+      <div class="flex wrap">${ui.dg?btn('dg:rotation','行业迁移','turn','link'):''}${typeof mrOpen==='function'?btn('mrArchive','主线档案','book','link'):''}${btn('pdArchive','原批轨迹','history','link')}${btn('prefs','研究偏好','filter','link')}</div></div>
     <div class="pd-layout">${pdRail(ui,s,state)}<section class="panel pd-content" tabindex="-1">${content}</section></div></section>`
   if(!g)return wrap(`<p class="empty">${unavailable?'原方向或分支已变化，请重新选择。':'请从列表中选择方向。'}</p>`+
     btn('pdSection:front','返回重点方向','back','link'))
