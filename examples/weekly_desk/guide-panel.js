@@ -14,7 +14,7 @@ function dgPanel(node,options){
   }
   function change(tab){
     if(tab===page.tab)return
-    if(!Object.hasOwn(dgMenu,tab)&&!Object.hasOwn(dgTabs,tab))return
+    if(!Object.hasOwn(dgMenu,tab)&&!(page.k&&Object.hasOwn(dgTabs,tab)))return
     if(page.k&&Object.hasOwn(dgMenu,tab))return enter({tab})
     page.tab=tab
     show()
@@ -55,7 +55,9 @@ function dgPanel(node,options){
     frame()
     const dest=el('[data-dg-body]')
     try{
-      if(tab==='thesis'||tab==='queue'){
+      if(tab==='watch'){
+        if(!await sqWatch(dest,page.watch??={},s,ui,opts,refresh))return
+      }else if(tab==='thesis'||tab==='queue'){
         if(tab==='queue')dgQueue(dest,opts)
         else dgThesis(dest,opts)
         if(ui.canFollow){
@@ -82,11 +84,8 @@ function dgPanel(node,options){
         }
       }else{
         const q=k?{symbol:k}:{}
-        if(tab==='batch'){
-          if(page.batch?.origin)q.origin=page.batch.origin
-          if(page.batch?.industry)q.industry=page.batch.industry
-        }
-        dest.innerHTML=dgBlank(dgLoading[topic])
+        const rule=k?dgPathHead(ui,s,k):''
+        dest.innerHTML=rule+dgBlank(dgLoading[topic])
         dest.setAttribute('aria-busy','true')
         const d=await service.read(topic,q,refresh)
         if(!alive())return
@@ -94,12 +93,10 @@ function dgPanel(node,options){
         changed()
         if(tab==='rotation')dgRotation(dest,d,page.rotation??={},s,ui)
         if(tab==='feedback')dest.innerHTML=dgFeedback(d,s,ui)
-        if(tab==='watch')sqWatch(dest,d,page.watch??={},s,ui,opts,refresh)
         if(tab==='entry')dest.innerHTML=dgEntry(d,s,ui)
         if(tab==='hold'){
           dest.innerHTML=dgHold(d,s,ui)
-          const risk=el('[data-dg-stress]'),industry=el('[data-dg-industry-now]')
-          if(risk)dgRiskWidget(risk,s,ui,k)
+          const industry=el('[data-dg-industry-now]')
           if(industry){
             const group=s.stocks[k]?.l2_name
             industry.innerHTML='<p>正在核对二级行业…</p>'
@@ -119,20 +116,12 @@ function dgPanel(node,options){
             if(alive())box.innerHTML=sqResponse(r,ui,tab)
           }).catch(e=>{if(alive())box.innerHTML=dgBlank(dgError(e))+dgLink('data-dg-retry','重试')})
         }
-        if(tab==='similar')dgSimilar(dest,d)
-        if(tab==='batch')dgBatch(dest,d,page.batch??={},(origin,industry)=>{
-          if(!alive())return
-          page.batch={origin,industry,method:page.batch.method,depth:page.batch.depth}
-          show()
-        })
       }
-      if(alive()&&ui.canFollow&&s.day>='2026-12-25')dest.insertAdjacentHTML('beforeend',dgEvidence(tab))
       if(restore&&page.scroll!=null)sheet.scrollTop=page.scroll
     }catch(err){
       if(!alive())return
       dest.removeAttribute('aria-busy')
-      dest.innerHTML=dgBlank(dgError(err))+`<div class="dg-foot"><button type="button" class="btn" data-dg-retry>重新核对</button>
-        ${tab==='batch'?dgLink('data-dg-reset','回到默认批次'):''}</div>`
+      dest.innerHTML=(k&&exists(k)?dgPathHead(ui,s,k):'')+dgBlank(dgError(err))+`<div class="dg-foot"><button type="button" class="btn" data-dg-retry>重新核对</button></div>`
     }
   }
   node.onclick=e=>{
@@ -140,16 +129,12 @@ function dgPanel(node,options){
     if(!b||b.disabled||!node.contains(b))return
     const d=b.dataset
     if(d.dgTab)return change(d.dgTab)
-    if(d.dgOpen&&exists(d.dgOpen)){
-      const held=ui.canFollow&&[...(ui.recapHeld||[]),...(ui.summary?.held||[])].some(h=>h.symbol===d.dgOpen)
-      return enter({tab:held?'hold':'entry',k:d.dgOpen})
-    }
+    if(d.dgOpen&&exists(d.dgOpen))return enter({tab:'hold',k:d.dgOpen})
     if(d.dgNote&&swingCode(d.dgNote))return enter({tab:'thesis',k:d.dgNote})
     if(d.dgIndustry)return enter({tab:'rotation',rotation:{name:d.dgIndustry}})
     if(d.dgChart!=null&&exists(page.k))return open(page.k)
     if(d.dgBack!=null&&stack.length){page=stack.pop();return show(false,true)}
     if(d.dgRetry!=null)return show(true)
-    if(d.dgReset!=null){page.batch={};return show(true)}
   }
   show()
   return ()=>{dead=true;stamp++;node.onclick=null;ui.dgRefreshPanel=null}

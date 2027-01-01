@@ -39,6 +39,7 @@ test('首页详情只挂一张主图，切周期及回放严格截止，退出�
   await expect(row).toHaveClass(/wp-read/)
   await expect.poll(() => row.evaluate((el) => el.getRootNode().host.scrollTop)).toBeCloseTo(top, 0)
   await desk.tab(3)
+  await app.locator('.wr-extra > summary').click()
   await click('wpReplay')
   await app.locator('#wp-search').fill('600000')
   await click('wpReplay:600000.SH')

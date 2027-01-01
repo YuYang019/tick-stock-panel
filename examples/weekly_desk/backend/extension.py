@@ -50,7 +50,7 @@ def register_scheduled_jobs(context):
         context.register_interval(
             "research.weekly-desk.validation",
             15,
-            partial(validation.run, Path(context.data_dir)),
+            partial(validation.record_forward, Path(context.data_dir)),
         )
         context.register_interval(
             "research.weekly-desk.waves", 15, partial(waves.run, Path(context.data_dir))

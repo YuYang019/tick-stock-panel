@@ -5,6 +5,9 @@ const pdStyle=`
 .pd-date{margin:12px 0;gap:7px}.pd-date>small{text-wrap:balance}.pd-date>div,.pd-content .row>div{gap:12px}
 .pd-layout{display:grid;grid-template-columns:minmax(218px,25%) minmax(0,1fr);gap:17px;align-items:start}
 .pd-rail,.pd-content{min-width:0}
+.pd-rail .pd-phase{width:100%;padding:5px 8px;font-size:12px;margin-bottom:9px;min-height:32px}
+.pd-left button b{overflow-wrap:anywhere;min-width:0}
+.pd-left button>span{flex-wrap:wrap}
 .pd-toggle.link{display:none}
 .pd-filters{display:flex;flex-wrap:wrap;gap:5px;margin-block:8px}
 .pd-filters button{flex:1 1 auto;background:var(--lift);color:var(--mut);font-size:12px;line-height:1.5;
@@ -74,6 +77,7 @@ const pdStyle=`
 .pd-rail:not(.pd-open)>:not(.pd-toggle,.pd-total),.pd-total b,.pd-total small{display:none}
 .pd-open .pd-toggle svg{transform:rotate(180deg)}
 .pd-total{order:1;margin:0;padding:0;border:0}.pd-rail>:not(.pd-toggle,.pd-total){order:2;flex:1 0 100%;margin:0}
+.pd-rail:not(.pd-open) .pd-phase{display:none}
 .pd-left{grid-template-columns:repeat(2,minmax(0,1fr));max-height:210px}
 .pd-left button{padding:7px;font-size:12px}.pd-left button>span{gap:5px;flex-wrap:wrap}.pd-date small{font-size:12px}
 .pd-left small,.pd-row .pd-mini{display:none}.pd-content{padding:0;border:0}

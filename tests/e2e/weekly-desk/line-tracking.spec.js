@@ -215,7 +215,7 @@ test('细分主线固定样本、同屏复核、主图返回和公开导出边�
   await port.uncheck()
   await app.locator('.wp-prefs button[type=submit]').click()
   await page.reload({waitUntil:'domcontentloaded'})
-  await expect(app.locator('.wp-reason').first()).toBeVisible({timeout:60000})
+  await expect(app.locator('.fc-overview').first()).toBeVisible({timeout:60000})
   await click('fcOptions')
   await click('prefs')
   await expect(port).not.toBeChecked()

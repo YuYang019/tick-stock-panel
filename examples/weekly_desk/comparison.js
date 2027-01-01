@@ -3,7 +3,7 @@
 const crMethods={S10:'后五优先持续领先',S1:'纯综合分',S2:'纯 13 周 RPS'}
 const crOpenings={open:'次开未见价格阻断',pending:'待下个交易日',unknown:'次开资料待补',suspension:'次开停牌',limit_up:'次开涨停',delist:'已退市',missing:'次开缺价',no_limits:'限价待补',price_error:'开盘价异常'}
 function crLens(state){
-  return '<div class="flex wrap cr-lens">'+[['base','看涨跌'],['compare','对比名单'],['path','参与经过']].map(([key,label])=>
+  return '<div class="flex wrap cr-lens">'+[['base','看涨跌'],['path','参与经过']].map(([key,label])=>
     '<button class="ch '+(state.lens===key?'on':'')+'" data-cr-lens="'+key+'" aria-pressed="'+(state.lens===key)+'">'+label+'</button>'
   ).join('')+'</div>'
 }
@@ -44,50 +44,6 @@ function crBudget(v,method,size){
   const original=crCount(v,before),current=crCount(v,after)
   const added=after.filter(k=>!before.includes(k)),cut=before.filter(k=>!after.includes(k))
   return {n,original,current,before,after,added,cut,win:current.win-original.win,loss:current.loss-original.loss}
-}
-function crChoices(state,v,recovery){
-  const compare=state.method||'S10',size=state.budget||3
-  const toggle=(field,key,label,on)=>'<button class="ch '+(on?'on':'')+'" data-cr-'+field+'="'+key+'" aria-pressed="'+on+'">'+label+'</button>'
-  const opts=Object.entries(crMethods).map(([key,label])=>toggle('method',key,label,key===compare)).join('')
-  const filters='<div class="row wrap cr-controls"><div class="flex wrap">'+opts+'</div><div class="flex wrap">'+
-    toggle('budget',3,'新面孔 · 最多三只',size===3)+toggle('budget',10,'完整十只',size===10)+'</div></div>'
-  const sample=v.comparison
-  if(!sample)return filters
-  const result=crBudget(v,compare,size)
-  const source=compare!=='S10'?'历史对照':sample.source==='observed'?'当周留存':
-    sample.history_complete===false?'仅按连续 '+sample.covered+' 周归档回建，更早排重可能影响结果，不计入前瞻':'历史重建'
-  if(!result){
-    const action=recovery==='working'?'正在按当周行情核对…':recovery==='failed'?'资料仍不足，可先看完整十只。':
-      '<button class="link" data-cr-rebuild>补齐早期周榜</button>'
-    return filters+'<div class="cr-note">缺少连续的同版名单，无法确定当时的换位。'+action+'</div>'
-  }
-  if(!result.n)return filters+'<div class="fc-quiet">至少一组本周没有新名字。请切换“完整十只”查看，不额外补位。</div>'
-  const {n,added,cut,before,after,original,current}=result
-  const change=x=>x===0?'持平':(x>0?'多 ':'少 ')+Math.abs(x)+' 只'
-  const cell=(label,value)=>'<span><small>'+label+'</small><b>'+value+'</b></span>'
-  const verdict=(label,counts)=>'<span>'+label+'　先涨 '+counts.win+' · 先跌 '+counts.loss+' · 未触及 '+counts.neither+' · 缺价 '+counts.missing+'</span>'
-  const common=before.filter(k=>after.includes(k))
-  const codes=[...added,...cut,...(state.common||!added.length?common:[])]
-  const table=codes.map(k=>{
-    const a=v.rows[k]
-    const inBoth=before.includes(k)&&after.includes(k)
-    const status=inBoth?'共同保留':added.includes(k)?'换入':'挤出'
-    const location=added.includes(k)?sample.boards.S0.includes(k):sample.boards[compare].includes(k)
-    const title=crVerdict(a)
-    const date=a.verdict==='win'?a.hit:a.verdict==='loss'?a.dip:null
-    return '<button class="cr-pool-line cr-swap '+(state.key===k?'active':'')+'" data-cr-detail="'+k+'">'+
-      '<span><b>'+esc(a.name||k)+'</b><small>'+k.slice(0,6)+' · 综合 #'+a.rank+'</small></span>'+
-      '<span>'+status+'<small>'+(inBoth?'两边都看':location?'也在另一组十只内':'在另一组十只外')+'</small></span>'+
-      '<span>'+title+'<small>'+(date||'')+'</small></span>'+weeklyUI.ret(a.gain,2)+'</button>'
-  }).join('')
-  return filters+'<div class="fc-facts cr-facts">'+cell('每组比较',n+' 只')+cell('换入 / 挤出',added.length+' / '+cut.length)+
-    cell('先涨五成',change(result.win))+cell('先跌两成',change(result.loss))+'</div>'+
-    '<div class="cr-note cr-numbers">'+verdict('公开十只',original)+verdict(crMethods[compare],current)+'</div>'+
-    '<div class="cr-note"><small>'+source+' · '+(size===3?'各自排除前四周已展示的股票，再按较少方对齐。':'按双方原顺序对齐。')+
-    '按起点后 '+v.weeks+' 周收盘先后计数，缺价不算命中。点股票查经过。</small></div>'+
-    '<div class="cr-pool-line cr-swap cr-head"><span>股票 / 综合榜</span><span>对照变化</span><span>先达到</span><span>期末</span></div>'+table+
-    (common.length&&added.length?'<div class="cr-note"><button class="link" data-cr-common aria-expanded="'+!!state.common+'">'+
-      (state.common?'收起':'查看')+'共同保留的 '+common.length+' 只</button></div>':'')
 }
 function crCondition(v,r){
   if(!v.participation)return '缺少当期条件记录'

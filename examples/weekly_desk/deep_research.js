@@ -552,32 +552,11 @@ function drArchive(node,ctx,ui,s,k,changed){
 function drMarketReview(node,info){
   const rows=info.weeks.filter(r=>r.events.length>0).reverse()
   node.innerHTML='<summary>逐周看入榜与限制</summary><div class="life-reasons">'+rows.map(r=>{
-    const reason=r.events.includes('eligible')?'趋势达标，另看资金条件':lifeBarrier(r,null)
+    const reason=r.events.includes('eligible')?'趋势达标，另看资金条件':lifeBarrier(r)
     const source=r.archived?(r.rank?'综合 #'+r.rank:'综合榜外')+' · '+(r.events.includes('short')?'优先十只':'未进优先十只'):'该周无排名归档'
     return `<button data-a="lifeAt:${r.day}"><b>${r.day}　${reason}</b><small>${source}</small></button>`
   }).join('')+'</div><small>按公开默认条件重建，不代表实际浏览或个人买卖。</small>'
 }
-function drLab(node,ctx,s,ui){
-  node.innerHTML=`<form class="flex wrap"><input class="field" name="code" placeholder="股票名称或代码" required><button class="btn primary">复核模拟组合</button></form>
-    <p class="sm mt">研究用途。按固定排序、初始 100 万元、两只或三只持仓复盘。名额占用只描述这条路径，与个人账户无关。</p><div data-sim-trace></div>`
-  let serial=0
-  node.querySelector('form').onsubmit=async e=>{
-    e.preventDefault()
-    const ticket=++serial,dest=node.querySelector('[data-sim-trace]')
-    const [symbol,...rest]=wdSymbolIndex(s.stocks).match(e.target.elements.code.value)
-    if(!symbol||rest.length){dest.textContent='请填写完整股票名称或代码';return}
-    dest.textContent='正在核对历史资格和账本…'
-    try{
-      const info=await lifeRead(s,symbol,ctx)
-      if(ticket!==serial||!node.isConnected)return
-      dest.innerHTML='<h3 class="gap">'+esc(s.stocks[symbol].name)+'</h3>'+lifeReasons()
-      const part=dest.querySelector('[data-life-trace]')
-      part.open=true;lifeTrace(part,ctx,s,symbol,info)
-    }catch{if(ticket===serial)dest.textContent='该日期的历史资料不完整'}
-  }
-}
-
-
 function drReview(store,s,fills){
   const {btn,tag}=weeklyUI
   const symbols=new Set(store.state.records.filter(r=>r.task.day<=s.day).flatMap(r=>r.task.symbols))

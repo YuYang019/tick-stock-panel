@@ -170,3 +170,27 @@ def test_attempt_history_keeps_failed_run_without_private_state_and_idle_polls(s
     assert len(entries) == 4
     assert all(v["state"] == "failed" and v["error"] for v in entries[:2])
     assert all("trades" not in x and "cash" not in x for x in entries)
+
+
+def test_close_only_extends_prospective_observations(tmp_path, monkeypatch):
+    # Opening the simple desk must not require years of paper-account history.
+    calls = []
+    monkeypatch.setattr(
+        v, "_begin", lambda root, kind, limit, now: calls.append((kind, limit))
+    )
+    jobs = {}
+    context = SimpleNamespace(
+        data_dir=tmp_path,
+        register_interval=lambda name, minutes, action: jobs.update({name: action}),
+    )
+    from examples.weekly_desk.backend import priority_snapshot, daily_watch
+
+    for module in (v, priority_snapshot, daily_watch):
+        monkeypatch.setattr(module, "scheduled", False)
+    extension.register_scheduled_jobs(context)
+    close = jobs["research.weekly-desk.validation"]
+    close(now=datetime(2026, 12, 25, 15, 30))
+    close(now=datetime(2026, 12, 26, 18, 0))
+    assert not calls
+    close(now=datetime(2026, 12, 25, 16, 20))
+    assert calls == [("forward", date(2026, 12, 25))]

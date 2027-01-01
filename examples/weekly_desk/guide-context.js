@@ -1,7 +1,7 @@
 // One session per weekly load. No holdings, notes or user choices enter public data.
-const dgMenu={feedback:'突破反馈',rotation:'行业迁移',watch:'参与观察',batch:'等回调',queue:'逻辑跟踪'}
-const dgTabs={entry:'参与路径',hold:'持有复核',similar:'相似行情',thesis:'投资逻辑'}
-const dgLoading={watch:'按同一周收核对全市场四种参与路径…',feedback:'核对已走完下一周的突破…',rotation:'正在比较前后两个四周的行业成交与走势…',batch:'核对起点当周名单和后续收盘…',similar:'按当时的股票池匹配，只看已走完 13 周的样本。首次计算稍久。',paths:'核对个股、同行和原始突破周…'}
+const dgMenu={feedback:'突破反馈',rotation:'行业迁移',watch:'参与观察',queue:'逻辑跟踪'}
+const dgTabs={hold:'当前判断',entry:'趋势演变',thesis:'投资逻辑'}
+const dgLoading={watch:'按同一周收核对全市场四种参与路径…',feedback:'核对已走完下一周的突破…',rotation:'正在比较前后两个四周的行业成交与走势…',paths:'核对个股、同行和原始突破周…'}
 function dgSession(ctx,s,asOf,active){
   const cache=new Map(),pending=new Map()
   const key=(topic,q={})=>topic+'?'+new URLSearchParams(q)
@@ -16,14 +16,6 @@ function dgSession(ctx,s,asOf,active){
       const x=res?.guide,m=res?.meta
       if(!active()||res?.topic!==topic||m?.day!==s.day||m?.source_id!==s.source_id||m.as_of!==asOf||
           x?.day!==s.day||x?.source_id!==s.source_id||(q.symbol&&x.symbol!==q.symbol))throw Error('行情版本不一致')
-      if(topic==='batch'&&(!Array.isArray(x.days)||!x.days.length||x.days[0]!==x.origin||x.days.at(-1)!==x.through||
-          (q.origin&&x.origin>q.origin)||(q.industry&&x.industry!==q.industry)||!Array.isArray(x.members)||
-          x.through>s.day||x.days.some((d,i)=>!drDate(d)||(i&&d<=x.days[i-1]))||
-          x.members.some(v=>!swingCode(v.symbol)||v.values?.length!==x.days.length)))throw Error('行情版本不一致')
-      if(topic==='similar'&&x.ready&&(!Array.isArray(x.cases)||x.cases.some(v=>
-          v.end>s.day||v.day>=v.end||v.symbol===q.symbol||v.path?.length!==x.horizon+1||
-          v.path[0].day!==v.day||v.path.at(-1).day!==v.end||v.path.some((p,i)=>
-            !drDate(p.day)||(i&&p.day<=v.path[i-1].day)||!Number.isFinite(p.gain)))))throw Error('行情版本不一致')
       if(['radar','response'].includes(topic)&&x.ready&&(
         x.tracked.some(t=>!drDate(t.day)||t.day>s.day||!swingCode(t.symbol)||q.symbol&&q.symbol!==t.symbol||
           t.confirmed&&(!drDate(t.confirmed)||t.confirmed<=t.day||t.confirmed>s.day))||
@@ -65,42 +57,29 @@ function dgMeter(n,tone=''){
   return `<span aria-hidden="true" class="dg-meter ${tone}"><i style="width:${Math.min(100,Math.max(0,n*100))}%"></i></span>`
 }
 function dgQuick(k,held){
-  const {btn}=weeklyUI
-  return btn('dg:'+(held?'hold':'entry')+':'+k,held?'持有复核':'参与与持有','', 'link dg-jump')
+  return weeklyUI.btn('dg:hold:'+k,held?'复核持仓':'当前判断','','link dg-jump')
 }
-function dgStockTools(s,k){
-  return `<div class="dg-tools">${['entry','hold','similar'].map(t=>weeklyUI.btn('dg:'+t+':'+k,dgTabs[t],'','link')).join('')}</div>`
-}
-function dgSummary(ui,s){
-  const f=ui.dg?.peek('feedback'),r=ui.dg?.peek('rotation')
-  const inc=(r?.rows||[]).filter(x=>x.stage==='扩散'&&!x.caution)
-  const alert=(r?.rows||[]).filter(x=>x.caution)
-  const out={
-    feedback:f?.ready&&f.recent?.n?`${f.recent.up}/${f.recent.n} 次续涨`:f?'样本待补':'突破后能守住吗',
-    rotation:r?.covered?`${inc.length} 个扩散 · ${alert.length} 个需复核`:r?'资料待补':'升温与退潮',
-    watch:'本周形态',batch:'原批对照',queue:'复核清单'}
-  if(ui.canFollow&&ui.dgBook){
-    const {items,due}=dgTracked(ui,s,ui.dg)
-    if(items.size)out.queue=due?due+' 只需复核':items.size+' 只在跟踪'
-  }
-  return out
+// Only the personal review count belongs in the daily navigation.
+function dgQueueHint(ui,s){
+  if(!ui.dgBook)return ''
+  const {items,due}=dgTracked(ui,s,ui.dg)
+  return due?due+' 只需复核':items.size?items.size+' 只在跟踪':''
 }
 function dgBrief(ui,s){
-  if(!ui.dg)return ''
-  const hints=dgSummary(ui,s)
-  return `<div class="dg-brief" data-dg-brief>${Object.entries(dgMenu).filter(([k])=>k!=='watch'&&(ui.canFollow||k!=='queue')).map(([k,text])=>
-    `<button type="button" data-a="dg:${k}"><b>${text}</b><span data-dg-quick="${k}">${esc(hints[k])}</span>${weeklyUI.ic('next',13)}</button>`).join('')}</div>`
+  if(!ui.dg||!ui.canFollow)return ''
+  return `<button class="link wd-queue-link" data-dg-brief data-a="dg:queue">逻辑跟踪<small data-dg-quick="queue">${esc(dgQueueHint(ui,s))}</small></button>`
 }
 function dgRefresh(body,ui,s){
   ui.dgRefreshPanel?.()
-  if(!ui.dg||!s||!body.querySelector('[data-dg-brief]'))return
-  const hints=dgSummary(ui,s)
-  for(const el of body.querySelectorAll('[data-dg-quick]'))el.textContent=hints[el.dataset.dgQuick]
+  ui.dgRefreshStock?.()
+  if(!ui.dg||!ui.canFollow||!s||!body.querySelector('[data-dg-brief]'))return
+  const text=dgQueueHint(ui,s)
+  for(const el of body.querySelectorAll('[data-dg-quick="queue"]'))el.textContent=text
 }
 function dgWarm(service,update){
-  // Non-blocking, bounded and independent. Historical analogs stay on demand.
+  // Non-blocking, bounded and independent. The market feedback comparison is only needed on request.
   ;(async()=>{
-    for(const field of ['feedback','rotation','radar']){
+    for(const field of ['radar','rotation']){
       if(!service.active())return
       try{await service.read(field)}catch{/* A manual retry remains available. */}
       if(service.active())update()

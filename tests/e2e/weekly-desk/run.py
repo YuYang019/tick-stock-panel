@@ -82,6 +82,13 @@ async def run(root, args):
                 != preview["manifest"]["version"]
             ):
                 raise RuntimeError("Installed version mismatch")
+            # Exercise the installed close callback before browsing. On a fresh
+            # Friday the scheduler can otherwise race the first /priority read:
+            # its nonblocking lock either defers the close or seals a new task
+            # version in the middle of a mainline research round trip.
+            job = app.state.scheduler.get_job("extension:research.weekly-desk.priority")
+            if not job or await asyncio.to_thread(job.func) != friday.isoformat():
+                raise RuntimeError("Isolated host did not publish the weekly close")
             process = await asyncio.create_subprocess_exec(
                 "node",
                 "node_modules/@playwright/test/cli.js",

@@ -87,7 +87,7 @@ function mountRiskReview(el,ctx,{symbol,name,buyDate,weekDay,asOf,peakDrop=.2}) 
         ${point('首次加速',hot?.day,hot?(prior?'开启回撤观察':'在首次连续破位后'):'未确认加速')}
         ${point('先于连续破位的回撤提醒',hit?g.trigger:null,'按日收盘回撤 '+Math.round(peakDrop*100)+'%')}
         </div>
-        ${g?`<small>假设继续持有，首次加速以来最高日收 ${money(g.peak)}（${esc(g.high)}），最新 ${money(h.price)}，距高点 ${g.drawdown==null?'—':pct(g.drawdown)}。</small>`:''}
+        ${g?`<small>首次加速以来最高日收 ${money(g.peak)}（${esc(g.high)}），最新 ${money(h.price)}，距高点 ${g.drawdown==null?'—':pct(g.drawdown)}。</small>`:''}
         ${setup?`<p><span class="tag soft">破位后收复 · 观察</span>　${esc(setup.day)} 首次满足。仅记录公开形态，仍需复核此前的破位。</p>`:''}`
     }
     input.onchange=render

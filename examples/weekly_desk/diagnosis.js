@@ -77,7 +77,7 @@ function wdLongPanel(node,{s,ui,api,store,search,open,change,refresh,scroll}){
   const {num,ic}=weeklyUI
   const sheet=node.closest('.sheet')
   const field=sel=>node.querySelector(sel)
-  node.innerHTML=`<p class="sm">保存在系统自选「${wdLongGroup}」。移出只取消这个分组，保留原自选与备注。长期观察不参与仓位试算。</p>
+  node.innerHTML=`<p class="sm">保存在系统自选「${wdLongGroup}」。移出只取消这个分组，保留原自选与备注。星标只在本页保留。</p>
     <details class="dx-import mt"><summary>批量导入</summary>
       <p class="sm mt">粘贴代码或完整名称，用空格、逗号或换行分隔。也可以选择 CSV / TXT 文件。</p>
       <textarea rows="3" aria-label="批量导入股票" placeholder="603236，300308，贵州茅台"></textarea>
@@ -222,7 +222,7 @@ function wdDiagnosis(ui,s,k){
   else if(state!=='up'&&!trial)entry='暂不开新仓，也不给已有持仓加仓。'
   else if(ui.accountBlock)entry=ui.accountBlock
   else if(held)entry=held.action+' · '+held.reason
-  else if(position)entry='已登记持仓。加仓条件可在「算仓位」中查看。'
+  else if(position)entry='已登记持仓，先复核退出条件。'
   else if(trial&&ui.heldKeys?.length)entry='已有持仓，不能使用空仓试仓名额。'
   else if(trial&&!(r.reversal_rank&&r.reclaim))entry='只观察，当前只允许空仓复核放量收复。'
   else if(!available(checkLine)||!trial&&!available(level)||!available(r.m30)||!available(r.plan_adv20)||!Number.isFinite(r.r13))entry='均线、涨幅或成交额不足，暂不确认。'

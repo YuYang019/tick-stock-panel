@@ -108,7 +108,31 @@ main.vw-active .foot{display:none}
  background:color-mix(in srgb,var(--action) 82%,black);
  border-color:transparent
 }
-.vw-reader .vw-pane{scroll-padding-block:6px}
+.vw-reader .vw-pane{scroll-padding-block:6px;container:dg / inline-size}
+.vw-reader [data-sq-response]>small{display:block;padding:10px var(--inset);color:var(--dim)}
+.dg-current .dg-next{margin:5px 0 0;padding:0;background:none}
+.dg-current .dg-rule{padding:0;margin:3px 0}
+.dg-current .dg-rule b{font-size:13px;font-weight:500}
+.vw-reader .vw-warning>details>summary>b{color:var(--amber);font-weight:600}
+.vw-reader [data-vw-range]>summary{flex-wrap:wrap;gap:2px 5px}
+.vw-reader [data-vw-range] .sq-range{margin:0;padding:4px 0;border:0}
+.vw-reader [data-vw-range] .sq-timeline{font-size:12px}
+.vw-reader [data-vw-range] .sq-timeline small{font-size:11px}
+.vw-reader [data-vw-range] .sq-timeline b{font-weight:550;font-variant-numeric:tabular-nums}
+.vw-reader [data-vw-range] .sq-range summary{cursor:pointer;color:var(--blue)}
+.vw-reader [data-vw-quality]>.vw-content{padding:0;background:var(--bg)}
+.vw-reader [data-vw-quality] .vw-block{padding-inline:var(--inset)}
+.vw-reader .dg-page{font-size:13px;padding:12px var(--inset);line-height:1.6;border-bottom:var(--sep)}
+.vw-reader .dg-page .dg-foot{gap:6px 10px;margin:8px 0;padding:0}
+.vw-reader .dg-page .dg-foot:first-child{margin-top:0}
+.vw-reader .dg-page .dg-heading{margin-top:11px}
+.vw-reader .dg-page h3{font-size:14px}
+.vw-reader .dg-grid3{grid-template-columns:1.08fr .82fr 1.1fr}
+.vw-reader .dg-page .dg-note,.vw-reader .dg-page .dg-plan{margin-top:1px}
+.vw-reader .dg-page .dg-keyline{font-variant-numeric:tabular-nums}
+.vw-reader .vw-paths:empty,.vw-reader .vw-thesis:empty{display:none}
+.vw-reader .vw-paths .dg-empty,.vw-reader .vw-thesis .dg-empty{padding:5px 0;text-align:left;font-size:12px}
+.vw-reader .vw-paths details{margin-bottom:0;padding-bottom:0}
 .vw-reader button:focus-visible,.vw-disclosure>summary:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .vw-right h2{font-size:14px}
 .vw-reader .wq-detail,.vw-reader .vw-logic{padding:0;border:0;font-size:13px;line-height:inherit}
@@ -172,7 +196,7 @@ main.vw-active .foot{display:none}
 .vw-grades b{font-size:17px}
 .vw-reader .wq-detail .kv,.vw-reader .wq-detail [data-burst]{margin:0}
 .vw-reader .wq-detail .vw-block{padding-block:12px}
-.vw-reader [data-vw-pane="1"] .vw-disclosure>summary,.vw-reader [data-vw-pane="2"] .vw-disclosure>summary{min-height:41px;padding-block:8px}
+.vw-reader [data-vw-quality] .vw-disclosure>summary,.vw-reader [data-vw-pane="2"] .vw-disclosure>summary{min-height:41px;padding-block:8px}
 .vw-grades .row:last-child b{color:var(--blue)}
 .vw-reader .vw-block .kv{font-size:13px;line-height:1.65;padding-block:4px}
 .vw-gains{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
@@ -248,7 +272,7 @@ button.vw-step:hover span{text-decoration:underline}
  .vw-shell>.vw-center{height:705px;flex:none}
  .vw-shell>.vw-right{min-height:0;overflow:visible}
  .vw-summary{max-height:none}
- .vw-mobile-stock{display:block;margin-bottom:4px;font-size:14px}
+ .vw-mobile-stock{display:block;margin-bottom:4px;font-size:14px;padding-left:32px}
  .vw-reader{--inset:14px}
  .vw-reader .vw-pane{scroll-margin-top:104px}
  .vw-heading .link{min-height:30px}

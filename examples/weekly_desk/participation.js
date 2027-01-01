@@ -29,7 +29,7 @@ function pcSwitch(ui,s){
   const label=!v.known?'趋势待核对':v.paused?'趋势开仓暂停':
     v.unknown?'趋势待补 '+v.unknown+' 只':'趋势候选 '+v.total+' 只'
   const title=!v.known?'等待同周市场和股票池数据':v.paused?'查看暂停原因':
-    '按默认模拟条件核对'+(v.outside==null?'':'，其中 '+v.outside+' 只在公开十只外')
+    '按默认趋势条件核对'+(v.outside==null?'':'，其中 '+v.outside+' 只在公开十只外')
   return '<button class="ch pc-switch" data-a="pcEnter" title="'+title+'">'+label+' ›</button>'
 }
 function pcNavigate(ui,action,value){
@@ -50,7 +50,7 @@ function pcPanel(ui,s){
   const v=pcView(ui,s),{btn}=weeklyUI
   const back=btn('pcLeave','返回周线精选','back','link')
   const header='<div class="row wrap pc-title"><div class="flex wrap">'+back+'<b>趋势候选</b></div>'+
-    '<small>'+esc(s.day)+' · '+btn('pcExplain','默认模拟条件','help','link')+'</small></div>'
+    '<small>'+esc(s.day)+' · '+btn('pcExplain','默认趋势条件','help','link')+'</small></div>'
   let text
   if(!v.known)text='同周行情或趋势资料不足。请检查指数、周收和股票池。'
   else if(v.paused){
@@ -110,7 +110,7 @@ function pcReadiness(ui,s,k){
   if(check){
     if(check.action==='待核对')return pending(check.reason)
     if(!['买入','试仓'].includes(check.action))return blocked(check.reason)
-    return ['条件符合','本次试算受'+(check.cap||'账户额度')+'限制，开盘仍需核对','blue']
+    return ['条件符合','受'+(check.cap||'账户额度')+'限制，开盘仍需核对','blue']
   }
   return ['条件符合',!ui.canFollow?'当周行情达标，未核对个人账户':policy.trial?'仅空仓可试仓，资金和成交待核对':
     '个股条件已满足，仍需核对资金、名额及成交限制','blue']
@@ -130,7 +130,7 @@ function pcExplanation(ui,s){
   return '<div class="fc-explain"><p><b>'+esc(s.day)+'　'+count+'</b></p>'+
     '<h3>从原趋势突破池开始</h3><p>强市中，周收高于三十周线、守住十周线，近 13 周涨幅不超过 50%，排除加速后转弱。按持续强度和市值顺序排列，保留综合榜外的股票。</p>'+
     '<h3>为什么还有开仓限制？</h3><p>十只内外按公开推荐核对。图旁判断另看交易设置，当前涨幅上限 '+pct(ui.rules.maxGain,0,false)+'，趋势强度窗口 '+ui.rules.trendWeeks+' 周。现金、名额、持仓风险和实际成交仍须另行核实。</p>'+
-    '<small>仅用于复核，不改推荐、星标或试算次序。</small></div>'
+    '<small>仅用于复核，不改变原推荐和星标顺序。</small></div>'
 }
 
 // Replacing a long list several times should not start ten miniatures,

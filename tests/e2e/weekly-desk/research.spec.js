@@ -34,7 +34,7 @@ test('研究任务、无来源拦截、跨浏览器回传、复核与删除', as
   expect(result.findings.map((v) => v.symbol)).toEqual(['600001.SH', '600000.SH'])
   await page.evaluate(() => localStorage.removeItem('weekly-desk.research.v1'))
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(app.locator('.wp-reason').first()).toBeVisible({ timeout: 60000 })
+  await expect(app.locator('.fc-overview').first()).toBeVisible({ timeout: 60000 })
   await expect(app.locator('.dr-notice')).toHaveCount(0)
   await tab(3)
   await expect(app.locator('#wp-history')).not.toContainText('我的判断有变化吗')

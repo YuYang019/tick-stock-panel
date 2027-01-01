@@ -402,12 +402,18 @@ def _begin(root, kind, limit, now, *, background=False, force=False):
     return dict(job=job, kind=kind, limit=str(limit))
 
 
-def run(root, now=None):
+def record_forward(root, now=None):
     now = now or _now()
     # Forward starts on a live closing session only. Never backdate it to
     # installation with an older frozen data set.
     if now.hour >= 16 and now.weekday() < 5:
         _begin(root, "forward", now.date(), now)
+
+
+def run(root, now=None):
+    """Preserve the explicit research entry point, independent of scheduling."""
+    now = now or _now()
+    record_forward(root, now)
     _begin(root, "historical", _today(now), now)
 
 

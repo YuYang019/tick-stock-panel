@@ -81,7 +81,7 @@ function wdWatchGrid(ui,s){
   const pg=ui.followPage=Math.min(ui.followPage||0,Math.max(0,Math.ceil(rows.length/20)-1))
   ui.followRows=rows
   return (ui.sub===1&&ui.cw?cwWatchBanner(ui,s):'')+`<section class="panel wb-list">
-  <div class="row cap wrap"><div class="flex wrap"><h2>我的关注</h2>${tag(rows.length+' 只','blue')}<small>${s.day} 周收 · 仅星标参与试算</small></div>
+  <div class="row cap wrap"><div class="flex wrap"><h2>我的关注</h2>${tag(rows.length+' 只','blue')}<small>${s.day} 周收 · 本页星标优先</small></div>
   <div class="flex wrap">${select('followScope',{all:'全部关注',stars:'本页星标',long:'长期观察',old:'清仓跟踪'},ui.followScope)}
   ${select('followOrder',{source:'默认顺序',score:'综合研究分 ↓',rps:'相对强度 ↓',r13:'13 周涨幅 ↓',vol:'周量比 ↓'},order)}
   ${ui.canFollow?btn('rounds','清仓跟踪与自动观察','history','link')+btn('longList','管理长期观察','book','link'):''}</div></div>
@@ -289,73 +289,13 @@ function wdOpportunity(ui,s){
       ranks:{},score:ev?.scores.general||{parts:Array(5).fill(null),coverage:0}}
   })
 }
-function wdReviewSummary(node,ctx,s,cut){
-  let active=true
-  node.innerHTML='<div class="panel pad">正在读取已平仓的模拟对照…</div>'
-  const params='validation?kind=historical&slots=2'+(cut?'&as_of='+cut:'')
-  const {btn,tag,pct,num,ret}=weeklyUI
-  const empty=()=>{node.innerHTML=`<section class="panel pad"><h2>先复核实际交易</h2><p class="sm mt">可导入个人成交流水查看首仓、加仓和减仓贡献。本周暂无已完成的模拟对照。</p><div class="flex wrap mt">${btn('wpLedger:1','计算交易归因','wallet')+btn('wpLedger:0','查看往期名单','history')}</div></section>`}
-  ctx.api.extensionRequest('research.weekly-desk',params,{quiet:true,timeoutMs:120000}).then(report=>{
-    if(!active||!node.isConnected)return
-    const all=report.comparison
-    if(!all?.length||report.head.day>s.day)return empty()
-    const recent=all.filter(a=>a.signal.slice(0,4)>=String(+s.day.slice(0,4)-1))
-    const rows=recent.length?recent:all.slice(0,20)
-    const diff=r=>Math.abs(r.ret-r.base)<0.00005?0:r.ret-r.base
-    const up=rows.filter(r=>diff(r)>0).length,down=rows.filter(r=>diff(r)<0).length
-    node.innerHTML=`<section class="panel pad"><div class="row wrap"><div class="flex wrap"><h2>减仓保护了多少，又错过了多少？</h2>${tag('历史模拟 · 两只持仓','amber')}</div>${btn('wpLedger:1','复核我的成交','wallet','link')}</div>
-    <p class="sm mt">${recent.length?'上年初至 '+report.head.day:'最近共同平仓'} · 同股、同信号且三组均已平仓的 ${rows.length} 笔。比较持有期净收益率，投入金额可能不同。不是个人业绩。</p>
-    <div class="wb-counts">${[[up,'保护后更好'],[down,'保护后更差'],[rows.length-up-down,'结果相同']].map(([n,t])=>`<span>${t}<b>${n} 笔</b></span>`).join('')}<span>下一步<b>复核卖早与回补</b></span></div></section>
-    <div class="wb-review gap"><section class="panel"><div class="wb-trade wb-head"><span>股票 / 信号</span><span>原持有</span><span>提前减仓</span><span>相差百分点</span></div>
-    ${rows.map((r,i)=>`<button class="wb-trade" data-trade="${i}"><span><b>${esc(r.name||r.symbol)}</b><small>${esc(r.signal)}</small></span><span>${pct(r.base,2)}</span><span>${pct(r.ret,2)}</span><b class="${diff(r)>0?'red':diff(r)<0?'green':''}">${num(diff(r)*100)}</b></button>`).join('')}</section>
-    <section class="panel pad" data-story></section></div>`
-    function show(i){
-      const r=rows[i]
-      node.querySelectorAll('[data-trade]').forEach(b=>b.classList.toggle('active',+b.dataset.trade===i))
-      node.querySelector('[data-story]').innerHTML=`<h2>${esc(r.name||r.symbol)} · ${diff(r)>0?'减仓有帮助':diff(r)<0?'提前保护有代价':'结果相同'}</h2>
-       <div class="wb-proof gap"><span>原持有<b>${ret(r.base,2)}</b></span><span>周线保护<b>${ret(r.weekly,2)}</b></span><span>日周联动<b>${ret(r.ret,2)}</b></span></div>
-       <p class="mt">${esc(r.signal)} 信号确认 → ${esc(r.buy)} 买入</p>
-       <p class="mt">${r.half?esc(r.half_signal)+' '+esc(wdVReasons[r.half_reason]||'出现风险')+'，'+esc(r.half_day)+' 减半。':'持有期间未提前减仓。'}</p>
-       <p class="mt">${esc(r.exit)} 退出 · 净收益差 ${num(diff(r)*100)} 个百分点</p>
-       <div class="flex wrap gap">${s.stocks[r.symbol]?btn('reviewSignal:'+r.symbol+':'+r.signal,'从信号日回放','history'):tag('当周不在可用股票池')+''}${btn('wpValidation','完整验证依据','next','link')}</div>
-       <p class="sm gap">保护动作会同时减少重亏和部分大赢家。减仓保留底仓，重新突破要复核剩余仓位、涨幅和名额。原退出与加仓规则保持独立。</p>`
-    }
-    node.onclick=e=>{const b=e.target.closest('[data-trade]');if(b)show(+b.dataset.trade)}
-    show(0)
-  }).catch(()=>{if(active&&node.isConnected)empty()})
-  return ()=>{active=false;node.onclick=null}
-}
-
 function wdQuickOptions(ui,s){
   const pick=(field,title,options)=>`<select class="select" data-wb="${field}" aria-label="${title}">${Object.entries(options).map(([id,n])=>`<option value="${id}" ${ui[field]===id?'selected':''}>${n}</option>`).join('')}</select>`
   const options={'':'全部结构',shift:'股性转强 · 跟踪三周',changes:'只看本周变化',pastLeaders:'曾进前百或趋势榜',hundred:'原榜前百',leaders:'强度领先',strong:'超级强势',reset:'整理再突破',second:'二波候选',pub:'首波跟踪',old:'曾持有'}
-  return scFilters(ui)+`<div class="row wrap wb-filter"><div class="flex wrap">${pick('waveFilter','机会条件',options)}
-  ${rdSort(ui)}${['hot','risk','ready'].includes(ui.purpose)?'':rdCapButton(ui)}
+  return `<div class="row wrap wb-filter"><div class="flex wrap ws-actions">${rdSort(ui)}
+  ${pick('waveFilter','机会条件',options)}${['hot','risk','ready'].includes(ui.purpose)?'':rdCapButton(ui)}
   ${ui.shortView==='picks'?lifeRotation(ui,s):''}</div>
   <small>${s.waveError?'结构跟踪不可用，请重新扫描':!s.waves?'正在核对再突破与整理数据…':ui.waveFilter==='shift'?'含本周转强及此后三周。默认先看守住平台且距十周线不足三成的股票，组内按原榜排序。':ui.waveFilter==='changes'?'只看本周发生变化的股票。':''}</small></div>`
-}
-
-const wdLabVariants=[['base','原双路线'],['sold','旧仓 52 周'],['reset','整理再突破'],['both','两项合并']]
-function wdLabHeader(report,state,sub){
-  const variants=wdLabVariants
-  const scenarios=[...report.accounts,...report.experiments].filter(a=>a.group===state.group)
-  const stress=[['fees','双倍费用'],['thin','买入容量 0.1%'],['equal','总目标 40%']]
-  const tests=scenarios.map(a=>'<tr><td class="left">'+variants.find(v=>v[0]===a.variant)[1]+'</td>'+stress.map(([key])=>{
-    const v=a.stress?.[key]
-    return '<td>'+(v?weeklyUI.pct(v.cagr,2)+' / '+weeklyUI.pct(v.dd,2):'未测')+'</td>'
-  }).join('')+'</tr>').join('')
-  const rows=variants.map(([key,label])=>{
-    const s=scenarios.find(r=>r.variant===key)
-    return s?`<tr><td class="left">${label}</td><td>${weeklyUI.pct(s.cagr,2)}</td><td>${weeklyUI.pct(s.dd,2)}</td><td>${s.closed}</td><td>${weeklyUI.num(s.fees,0)}</td><td>${s.entries??'—'}</td><td>${weeklyUI.num(s.direct_pnl,0)}</td></tr>`:''
-  })
-  return `<section class="panel pad mb"><div class="row wrap"><h2>二波与强势整理 · ${state.slots} 只持仓</h2>${sub('variant',variants,state.variant||'base')}</div>
-  <p class="sm mt">当前按「${wdValidationGroups[state.group]}」退出。切换入场方式后，净值、回撤与模拟流水同步变化。固定入场对照独立于入口。</p>
-  ${weeklyUI.table(['入场试验','年化','最大回撤','平仓','费用（元）','再入或整理成交','直接盈亏（元）'],rows.join(''))}
-  <details class="mt"><summary>压力测试 · 年化 / 最大回撤</summary>
-  ${weeklyUI.table(['入场试验',...stress.map(t=>t[1])],tests)}
-  <small>独立重算全部费用翻倍、买入容量降至近二十日日均成交额 0.1%、常规首仓按 40% 平分。直接盈亏包含未平仓估值，不能解释名额替代收益。</small></details>
-  <small>只在各自模拟账户使用已成交的旧仓。前四周守住十周线、周收跨度不超过 20%、至少一次缩量回落，才研究超涨例外。结论不写入交易规则。</small>
-  ${report.kind==='historical'&&report.head.day>='2026-12-11'?'<details class="mt"><summary>历史压力测试与反证</summary><p class="sm mt">2018 至 2026-12-11 既有研究，固定原退出。剔除智光电气、五粮液、鼎泰高科、石大胜华后，合并入口两只持仓年化从 17.81% 降至 6.56%，同期基准 8.19%。相邻五名轮换 100 次，两只和三只持仓收益与回撤同时改善 34 次、31 次。没有据此启用真实优先权。</p></details>':''}</section>`
 }
 
 function wdLegacyPicks(ui,s){

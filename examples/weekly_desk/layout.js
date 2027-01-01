@@ -75,11 +75,11 @@ const weeklyUI = (() => {
     kv = (t, v) => '<div class="kv"><span>' + t + '</span><b>' + v + '</b></div>',
     bar = (x, color = 'var(--teal)') =>
       '<div class="bar"><i style="background:' + color + ';width:' + Math.min(100, x * 100) + '%"></i></div>'
-  const nav = ['投资工作台', '机会发现', '我的投资', '投资复盘'],
+  const nav = ['投资工作台', '机会发现', '我的投资'],
     routes = ['全部候选', '趋势突破', '放量收复', '背离与轮动', '行业共振', '启动预警', '趋势质量'],
     inks = ['', 'teal', 'blue', 'purple', 'amber', 'purple'],
     marketNames = swingStates,
-    idIcons = ['grid', 'discover', 'wallet', 'history']
+    idIcons = ['grid', 'discover', 'wallet']
   const block = (a, b = '', cl = '') => '<div class="row cap ' + cl + '"><h2>' + a + '</h2>' + b + '</div>'
   function tabs(titles, active, action, nums = []) {
     return (

@@ -193,7 +193,7 @@ function swingHistory(r,key){
 // An account-free check. Keep ineligible stocks visible in the public evidence.
 function swingReview(model,row){
   const state=model.market.state
-  if(state==='transition'&&row.reversal_rank)return '只跟踪空仓模拟，单只目标 10%，不自动开仓。'
+  if(state==='transition'&&row.reversal_rank)return '仅空仓时复核试仓条件。'
   if(state!=='up')return '暂不开新仓，不加仓。'
   if(!row.trend_rank)return '未触发本周趋势条件，保留观察。'
   if(!Number.isFinite(row.stock.r13)||!(row.adv20>0))return '涨幅或成交额资料不足，暂不开新仓。'
@@ -217,7 +217,7 @@ function swingDetail(model,row){
     <p>${esc(model.day)}　${ranks}</p>
     <p><b>入选依据</b>　${esc(row.focus_reason||row.reason||'未提供原因')}。${row.trend_rank&&Number.isInteger(row.strong_weeks)?'近 13 周里有 '+row.strong_weeks+' 周的 13 周涨幅排进市场前 20%。':''}
       ${Number.isFinite(phase?.h4)?'周收相对前四周盘中高点 '+pct(swingGap(s.close,phase.h4))+'。':''}</p>
-    <p>模拟复核 · ${swingReview(model,row)}${row.adv20>0?' 成交额约束为近 20 日日均额的 1%，上限 '+money(row.adv20/1e6)+' 万元。':''}</p>
+    <p>条件复核 · ${swingReview(model,row)}${row.adv20>0?' 成交额约束为近 20 日日均额的 1%，上限 '+money(row.adv20/1e6)+' 万元。':''}</p>
     ${swingHistory(row,'trend')}${swingHistory(row,'reversal')}
     ${row.lead_rank?'<small>本周背离与轮动交集前十，首次入选周未知。</small>':''}
     ${s.twice||s.danger?'<b class="tag risk">已有转弱信号，请复核</b>':''}

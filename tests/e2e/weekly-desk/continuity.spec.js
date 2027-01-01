@@ -101,7 +101,7 @@ test('自动归档、跨周复核、静默撤销与已读重载，公开跟踪�
 test('同批行业对照不换成分，导出仅带公开证据',async({desk,page})=>{
   const {app,click,capture}=desk
   await ready(app)
-  await click('mainlines')
+  await click('lineBoard')
   await click('mainOrder:weekly')
   const label=await app.locator('.ml-line[aria-pressed=true] b').innerText()
   const search=app.locator('[data-main-search] input')
@@ -239,10 +239,13 @@ test('远期起点缺榜仍可查价，按当时数据重建公开名单，不�
     await expect(scan.locator('button.cr-pool-line')).toHaveCount(1)
     await capture('waiting-for-history')
   }finally{resume()}
-  await expect(app.locator('.cr-facts')).toBeVisible({timeout:145000})
-  await expect(scan.locator('[data-cr-scope=missed]')).toBeVisible()
+  await expect(scan.locator('[data-cr-scope=missed]')).toBeVisible({timeout:145000})
+  await expect(app.locator('.cr-facts')).toHaveCount(0)
   await expect(scan.locator('input')).toHaveValue('600001')
   await expect(app.locator('.cr-last')).toContainText('已按入选周的行情重建')
+  await app.locator('.fc-review-nav [data-a=reviewHome]').click()
+  await expect(app.locator('[data-cr-weeks="26"]')).toHaveAttribute('aria-pressed','true')
+  await expect(app.locator('.cr-facts')).toBeVisible({timeout:60000})
   await app.locator('[data-cr-pool=local]').click()
   await expect(app.locator('.cr-last')).toContainText('本机没有当周首页记录')
 })

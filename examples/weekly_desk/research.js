@@ -472,7 +472,7 @@ function weeklyScreens(ui, s) {
     )
   }
   function find() {
-    if(scoring)return scoring.find()+'<div class="flex wrap gap">'+routes.map((t,i)=>btn('rt:'+i,t,'','ch')).join('')+'</div>'
+    if(scoring)return scoring.find()+(ui.rounds?'':'<div class="flex wrap gap">'+routes.map((t,i)=>btn('rt:'+i,t,'','ch')).join('')+'</div>')
     const filters = warning
       ? [['fresh', '四周内新出现']]
       : [...(mode === 3 ? [] : [['fresh', '首次出现']]), ['risk', '有风险']]

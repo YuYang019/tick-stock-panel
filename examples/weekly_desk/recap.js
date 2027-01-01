@@ -283,12 +283,12 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
     paused?'暂不开新仓、不加仓，继续跟踪推荐。':'按来源展示，保留原榜名次。顺序不代表买入优先级。'
   const compact=ui.rounds&&s.priority&&typeof fcOverview==='function'
   const overview=compact?fcOverview(ui,s,held,account,latest,spark,positions,industries):
-    hero+(latest&&ui.summary&&typeof wdPortfolioHome==='function'?wdPortfolioHome(ui,s):s.insights?wdExposure(account,ui.rules):'')+
+    hero+(latest&&ui.summary&&typeof wdPortfolioHome==='function'?wdPortfolioHome(ui,s):'')+
       '<div class="recap-pair">'+positions()+industries()+'</div>'
   return `<div class="recap${compact?' fc-home':''}">${overview}
     ${!ui.rounds&&s.priority&&typeof wdShortHome==='function'?wdShortHome(ui,s):''}
     <section class="panel wm-card"><div class="row recap-top"><div class="flex"><h2>本周观察</h2>${btn('recapHelp','','help','quiet','筛选说明')}</div>
-      ${compact&&typeof ltHomeNav==='function'?ltHomeNav(ui,s):''}
+      ${compact&&(!interactive||ui.lineView)&&typeof ltHomeNav==='function'?ltHomeNav(ui,s):''}
       ${interactive&&!ui.lineView?wmControls(ui,s):''}
       ${interactive&&!mid&&typeof wmTrackLink==='function'?wmTrackLink(ui,s):''}
       ${ui.lineView?'':wdMidweek(ui,s,latest)}
@@ -301,11 +301,14 @@ function wdRecap(ui,s,{spark,star,mini},account,latest){
       <div class="recap-row recap-label"><span>标的 / 行业</span><span>近 26 周</span><span class="end">${ui.tape?.tracking?.day>s.day?'日收 / 日涨跌':'周收 / 涨跌'}</span><span>入选原因</span><span>关键信号 / 概念</span><span>下周看什么</span></div>
       ${list.map(observation).join('')||'<div class="empty">'+(!s.quality&&['near','quality'].includes(tab)?'质量资料暂不可用。':'暂无其他符合条件的标的。')+'</div>'}
       `}
-      <div class="row recap-foot"><span>${ten?ui.pcMode?'采用默认模拟条件和原趋势顺序，不改变公开十只与个人试算。':'优先研究只影响阅读顺序。':info}</span><div class="flex">${ten?link('short:picks','查看全部重点机会'):s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>`}
+      <div class="row recap-foot"><span>${ten?ui.pcMode?'按默认趋势条件排列，保留原推荐顺序。':'优先研究只影响阅读顺序。':info}</span><div class="flex">${ten?link('short:picks','查看全部重点机会'):s.priority?link('board:'+({focus:'first',start:'trend'}[tab]||tab),'去机会发现看同类榜单'):more[tab]}</div></div>`}
       <div class="pt-board" data-pt-board></div>
     </section>
-    ${s.insights?wdEvidenceStrip(ui,s,account):''}
-    <div class="flex wrap recap-tools">${compact&&typeof ltBoardTile==='function'?btn('mainlines','细分行业周榜','grid','link'):''}${compact?btn('lifeChanges','全市场变化','','link')+(ui.canFollow?btn('rounds','自动观察设置','history','link'):'')+btn('fcPanel:industries','行业入围家数','','link'):''}${btn('lookup','查标的','search')}${btn('fcStars','星标 '+ui.watches.size,'star')}${link('market','市场依据')}${link('mov','往期变化')}</div></div>`
+    ${compact?'<details class="wd-aux"><summary>更多查看与设置</summary>':''}
+    <div class="flex wrap recap-tools">
+      ${compact?btn('lifeChanges','全市场变化','','link')+(ui.canFollow?btn('rounds','自动观察设置','history','link'):'')+btn('fcPanel:industries','行业入围家数','','link'):''}
+      ${btn('lookup','查标的','search')}${compact?'':btn('fcStars','星标 '+ui.watches.size,'star')+link('market','市场依据')}${link('mov','往期变化')}
+    </div>${compact?'</details>':''}</div>`
 }
 
 function wdRecapHelp(){

@@ -10,9 +10,11 @@ function vwReading(ui,s,k){
   const cycle={id:'cycle',weeks:rules.cycleWeeks,price:s.planReady?r.plan_cycle:rules.cycleWeeks===24?r.m24:null}
   const exit=h&&typeof h.cycle==='boolean'&&Number.isSafeInteger(h.weeks)?{id:h.cycle?'cycle':'trend',weeks:h.weeks,price:h.line}:null
   const live=ui.live?wdTracking(ui.tape,s,k):null
+  const supply=ui.dg?.peek?.('response',{symbol:k})
+  const dispute=supply?.ready&&supply.day===s.day&&supply.symbol===k?supply.dispute:null
   const route=r.trend_rank?'趋势突破 #'+r.trend_rank:r.reversal_rank?'周期收复 #'+r.reversal_rank:
     weeklyAlert(s,r)?'启动预警':r.lead?'背离与轮动':'未入突破或收复榜'
-  return {k,r,x,q,trend,cycle,exit,h,route,live,policy,state:s.market.state,day:s.day,
+  return {k,r,x,q,trend,cycle,exit,h,route,live,dispute,policy,state:s.market.state,day:s.day,
     locked:!!(ui.canFollow&&ui.accountBlock),over:rdLimit(ui,r),cap:rules.maxGain,
     decision:ui.canFollow?wdConclusion(ui,s,k):pcReadiness(ui,s,k),item:ui.moveGroup?.get(k)}
 }
@@ -114,6 +116,12 @@ function vwLevelsTable(view,row,record,status=''){
   if(vwValid(r.close))add(h4,'周线突破',r.close>h4?'周收已突破':'周收未突破')
   if(vwValid(r.close)&&r.close<=r.m30)add(r.m30,'三十周线','周收需高于此线')
   if(d)add(d.price,'日线前高',d.base<d.price?'日收未收复':'日收已收复')
+  const z=view.dispute
+  if(z&&['open','broken','relief'].includes(z.status)){
+    const from=z.day.slice(5)+' 首次分歧'
+    add(z.high,'分歧上沿',from)
+    add(z.low,'分歧下沿',from)
+  }
   if(record&&!record.revised)add(record.level,record.custom?'个人提醒':'原观察位',record.day.slice(5)+' · '+record.status)
   for(const line of [trend,cycle]){
     const mine=exit?.id===line.id
@@ -218,7 +226,7 @@ function vwHolding(ui,s,v){
   if(h)return vwFold('持仓依据',v.exit?vwLineName(v.exit):'待核对',
     (v.exit?line(h.cycle?'周期仓':'趋势仓',v.exit):'<p>退出周期待核对。</p>')+
     (h.action?'<p>'+esc(h.action+' · '+h.reason)+'</p>':'')+daily)
-  return vwFold('如果已经持有','查看退出线',line('趋势仓',trend)+line('周期仓',cycle)+
+  return vwFold('退出条件','按持仓类型查看',line('趋势仓',trend)+line('周期仓',cycle)+
     '<p>按仓位类型和完整周收盘复核。此处仅列参考线。</p>')+daily
 }
 function vwRecent(r,prevDay){

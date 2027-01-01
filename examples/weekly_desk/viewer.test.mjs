@@ -165,3 +165,22 @@ test('价位表打开时日线晚到，补齐当周信息而不替换焦点或�
   assert.doesNotMatch(sheet.textContent,/正在核对|undefined|NaN/)
   dom.window.close()
 })
+
+test('价位表沿用首次分歧价位，过期、串股或跨周不再展示',()=>{
+  const {ui,s,read}=fixture()
+  const origin={status:'open',day:'2026-05-08',low:8.45,high:12.28}
+  const html=(symbol=k,through=day,dispute=origin)=>{
+    ui.dg={peek:(topic,q)=>{
+      assert.equal(topic,'response')
+      assert.equal(q.symbol,k)
+      return {symbol,day:through,ready:true,dispute}
+    }}
+    return vwLevelsTable(read())
+  }
+  assert.match(html(),/12\.28.*分歧上沿.*05-08 首次分歧.*8\.45.*分歧下沿/s)
+  assert.match(html(k,day,{...origin,status:'broken'}),/分歧下沿/)
+  for(const text of [html('600003.SH'),html(k,'2026-05-15'),html(k,day,{...origin,status:'expired'}),html(k,day,{...origin,status:'cancel'})]){
+    assert.doesNotMatch(text,/分歧上沿|分歧下沿/)
+  }
+  assert.equal(s.stocks[k].close,10)
+})

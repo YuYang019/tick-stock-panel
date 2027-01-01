@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 
 const source=(await Promise.all(['swing','layout','rules','priority','reading','study','focus'].map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
-const {policy,explain,order,select,read,scoreSummary,trial,fcBuckets,rdPriorRows,rdPrior}=Function('esc',source+';return {policy:wdMarketPolicy,explain:fcMarketExplanation,order:rdRows,select:rdChooseOrder,read:fcReadKey,scoreSummary:rdStudySummary,trial:wdRuleDefaults.trial,fcBuckets,rdPriorRows,rdPrior}')(x=>x??'')
+const {policy,explain,order,select,read,trial,fcBuckets,rdPriorRows,rdPrior}=Function('esc',source+';return {policy:wdMarketPolicy,explain:fcMarketExplanation,order:rdRows,select:rdChooseOrder,read:fcReadKey,trial:wdRuleDefaults.trial,fcBuckets,rdPriorRows,rdPrior}')(x=>x??'')
 test('市场说明区分开新仓和给已有持仓加仓，并尊重试仓开关',()=>{
   for(const state of ['dry','side','down','missing']){
     const p=policy(state,{blockDry:true})
@@ -41,15 +41,6 @@ test('同一天同一事件读过后，新一周或不同事件仍是未读',()=
   assert.notEqual(first,read('2026-11-27','watch','600100.SH','失守'))
   assert.notEqual(first,read('2026-12-04','watch','600100.SH','收复'))
   assert.notEqual(first,read('2026-11-27','held','600100.SH','收复'))
-})
-test('评分回测的主要说明跟随选择的到期期限',()=>{
-  for(const n of [4,13,26]){
-    const html=scoreSummary(n)
-    assert.match(html,new RegExp(n+' 周后'))
-    assert.doesNotMatch(html,/undefined|NaN/)
-    if(n!==13)assert.doesNotMatch(html,/13 周主检验/)
-  }
-  assert.match(scoreSummary(13),/6.60/);assert.match(scoreSummary(13),/1.91/)
 })
 test('持仓、我的关注和行业优先。扩展市场和只看未读不影响原始风险',()=>{
   const events=['held','watch','industry','market','market'].map((group,i)=>({group,read:i%2===0}))

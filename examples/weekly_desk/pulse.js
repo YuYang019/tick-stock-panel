@@ -37,9 +37,39 @@ function pdFeed(ui,s){
   take(weak[0])
   return [...primary.map(a=>({...a,front:true})),...list.filter(a=>!primary.includes(a))]
 }
+// Reading groups only. Original phases, stock order and home membership stay intact.
+const pdPhaseLabels={rising:'开始转强',wide:'持续扩散',fading:'高位分化',weak:'退潮反弹'}
+function pdReadingPhase(g,follow){
+  if(g.stage==='待补')return ''
+  if(g.weak)return g.stage==='反弹'?'weak':''
+  const total=g.stats?.total||g.keys?.length
+  function width(n,d){
+    return Number.isInteger(n)&&Number.isInteger(d)&&d>0&&n>=0&&n<=d&&
+      total>0&&d>=total*.8?n/d:null
+  }
+  const widths=(g.trail||[]).map(([,n,d])=>width(n,d))
+  const now=follow?width(g.stats?.live,g.stats?.priced):widths.at(-1)
+  const prev=follow?widths.at(-1):widths.at(-2)
+  if(!Number.isFinite(now))return ''
+  if(g.stage==='扩散'&&now>.5&&prev>.5)return 'wide'
+  const peak=Math.max(0,...widths.filter(Number.isFinite))
+  if(g.stage==='分化'&&g.gain>0&&peak>=2/3&&peak-now>=.15-1e-12)return 'fading'
+  if(prev!=null&&now>=prev&&(g.first_in_4w===true||
+     g.gain>0&&now>.5&&widths[0]!=null&&now-widths[0]>=.15-1e-12))return 'rising'
+  return ''
+}
+function pdPhaseGroups(rows,follow){
+  const groups={wide:[],rising:[],fading:[],weak:[]}
+  for(const item of rows){
+    const phase=pdReadingPhase(item.g,follow)
+    if(phase)groups[phase].push(item)
+  }
+  return groups
+}
 function pdSection(ui,s,mode){
   if(mode==='history')return pdDirections(ui,s).filter(a=>a.history)
   const all=pdFeed(ui,s)
+  if(Object.hasOwn(pdPhaseLabels,mode))return pdPhaseGroups(all,!!s.lines?.pulse?.follow)[mode]
   if(mode==='first')return all.filter(({g})=>!g.weak&&g.kind==='三级行业'&&g.first_in_4w===true)
     .sort((a,b)=>b.g.gain-a.g.gain||pdScopeKey(a.g).localeCompare(pdScopeKey(b.g),'zh'))
   if(mode==='all'){

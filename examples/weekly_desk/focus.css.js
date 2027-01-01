@@ -56,7 +56,7 @@ const fcCss=`
 .pc-tools .select{font-size:12px;min-width:0;padding:4px 6px}
 .pc-title .link{font-size:12px}
 .fc-overview{margin-bottom:12px;overflow:hidden}
-.fc-strip{display:grid;grid-template-columns:minmax(0,1.18fr) repeat(3,minmax(0,1fr))}
+.fc-strip{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.15fr) minmax(0,1fr)}
 .fc-strip>*{min-width:0}
 .fc-strip>*+*{border-left:var(--sep)}
 .fc-strip .fc-tile{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:5px;

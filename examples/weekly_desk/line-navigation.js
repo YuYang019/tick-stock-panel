@@ -40,7 +40,7 @@ function ltWhy(ui,s,k){
     <h3 class="gap">价格领先</h3><p class="mt">${esc(ltKindText(f))}。</p>
     <p class="sm mt">沿用「寻找龙头」。近 13 周至少 8 周在市场前两成，同时近 13 周涨幅进入一级行业前 10%。同行扩散按本周细分同行、扣除本股核对。</p>
     <h3 class="gap">涨幅与开仓条件</h3>
-    <p class="sm mt">13 周涨幅 ${pct(f.gain13,2)}，${over}默认 50% 上限。${s.market.state==='up'?'中证全指处于强市。':'原市场未开放趋势新增。'}个人试算仍按交易规则另行核对。</p>
+    <p class="sm mt">13 周涨幅 ${pct(f.gain13,2)}，${over}默认 50% 上限。${s.market.state==='up'?'中证全指处于强市。':'原市场未开放趋势新增。'}个人限制以交易规则为准。</p>
     <div class="flex wrap gap">${btn('fcScore:'+k,'综合分依据','','link')}${btn('market','大盘与开仓条件','','link')}</div>`
 }
 function ltOriginSwitch(s,ui){
@@ -65,6 +65,16 @@ function ltShowBoard(drawer,s,ui,locate=false){
 function ltAction(action,opts){
   const {ui,s,go,drawer,close,load,render,box,body,toast}=opts
   const [id,arg,k]=action.split(':')
+  if(id==='lineLeaders'){
+    const p=s.lines?.pulse
+    const primary=p&&pdFeed(ui,s).find(x=>x.front&&pdLeads(ui,s,x.g).length)
+    if(!primary)return ltShowBoard(drawer,s,ui)
+    pdResetState(ui,s.day)
+    pdSelect(ui,p,primary)
+    ui.pdTab='leaders'
+    ui.pdAll=true
+    return ltShowBoard(drawer,s,ui)
+  }
   if(id==='lineBoard'||id==='lineBasis')return ltShowBoard(drawer,s,ui,id==='lineBasis')
   if(id==='lineLeave'){
     Object.assign(ui,ui.lineBack||{fcSymbol:''},{lineView:false,lineBack:null})

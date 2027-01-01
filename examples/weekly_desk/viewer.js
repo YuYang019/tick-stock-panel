@@ -1,4 +1,5 @@
-// All four panes share a single native chart and a frozen source order.
+// Keep the same order, native chart and quality expansion while stepping through a list.
+const vwQualityLists=new WeakSet()
 function vwSignal(item){
   if(!item)return ''
   return '<section class="vw-grade"><b>周中异动</b>　'+esc(item.slot||item.kind)+' · '+(item.steady?'连续两日守住':'待确认')+'</section>'
@@ -31,7 +32,7 @@ function vwValuation(s,k){
 }
 
 function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
-  const {btn,tag,ret,ratio,num,link,kv}=weeklyUI
+  const {btn,tag,ret,ratio,num,kv}=weeklyUI
   const r=s.stocks[k],x=s.insights.rows[k],item=ui.moveGroup?.get(k)
   const recent=wdTracking(ui.tape,s,k),d=ui.live&&recent
   const rail=ui.source.length>1
@@ -40,15 +41,6 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
   const evidencePanel=vwFold('入榜与量价依据',esc(view.route),
     vwSignal(item)+wdPosition(x,true)+'<div data-shift-for="'+k+'">'+wdShiftDetail(s,k)+'</div>'+
     wdWaveDetail(ui,s,k,true)+notes+evidence,'data-vw-evidence')
-  const diagnosis='<div class="vw-diagnosis" data-vw-diagnosis="'+k+'">'+
-    '<div data-vw-anchors>'+vwAnchors(view)+'</div>'+(ui.dg?dgStockTools(s,k):'')+(typeof pdStockNote==='function'?pdStockNote(ui,s,k):'')+
-    (typeof leaderTrail==='function'?'<div data-leader-trail="'+esc(k)+'">'+leaderTrail(ui,s,k)+'</div>':'')+
-    '<div data-vw-signals>'+vwFacts(view)+'</div>'+
-    '<div data-vw-record>'+vwRecord(vwCarry(ui,s,k))+'</div>'+
-    vwHolding(ui,s,view)+(ui.lineView&&s.lines?ltStrip(ui,s,k):'')+'<div data-rank-for="'+k+'">'+wdRankStory(s,k)+'</div>'+
-    (ui.replay||typeof lcStock!=='function'?'':'<div data-lc-stock="'+k+'">'+lcStock(s,k)+'</div>')+
-    '<button class="vw-recent" data-a="vwHistory"><b>近期变化</b><span data-vw-recent>正在核对…</span>'+weeklyUI.ic('next',14)+'</button>'+
-    '<div class="jr-facts" data-vw-repair></div><div data-dx-note></div></div>'
   const basics=kv('周量比',num(r.vol)+' 倍')+kv('距十周线',ret(ratio(r.close,r.m10)))+
     kv('距前四周高点',ret(ratio(r.close,x.h4)))+
     (weeklyAlert(s,r)?kv(s.settings.alert_weeks+' 周涨幅',ret(r.alert_return))+
@@ -58,15 +50,33 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
     vwFold('相对强度曲线','个股 / 中证全指','<div data-vw-rs></div>','data-vw-relative')+
     vwFold('日、周、月走势',esc(x.weekly.stage),basics+wdEvidenceDetail(ui,s,k,true),'data-vw-periods')+
     evidencePanel
+  const qualityPanel=vwFold('趋势质量','走势、同行与量价依据',quality,
+    'data-vw-quality'+(vwQualityLists.has(ui.source)?' open':''))
+  const diagnosis='<div class="vw-diagnosis" data-vw-diagnosis="'+k+'">'+
+    '<div data-vw-anchors>'+vwAnchors(view)+'</div>'+
+    '<div data-vw-signals>'+vwFacts(view)+'</div>'+
+    (ui.dg?'<div data-sq-response="'+k+'"><small>正在核对量价…</small></div>':'')+
+    '<div data-rank-for="'+k+'">'+wdRankStory(s,k)+'</div>'+
+    qualityPanel+
+    '<div data-vw-record>'+vwRecord(vwCarry(ui,s,k))+'</div>'+
+    (typeof pdStockNote==='function'?pdStockNote(ui,s,k):'')+
+    (typeof leaderTrail==='function'?'<div data-leader-trail="'+esc(k)+'">'+leaderTrail(ui,s,k)+'</div>':'')+
+    vwHolding(ui,s,view)+(ui.lineView&&s.lines?ltStrip(ui,s,k):'')+
+    (ui.replay||typeof lcStock!=='function'?'':'<div data-lc-stock="'+k+'">'+lcStock(s,k)+'</div>')+
+    '<button class="vw-recent" data-a="vwHistory"><b>近期变化</b><span data-vw-recent>正在核对…</span>'+weeklyUI.ic('next',14)+'</button>'+
+    '<div class="jr-facts" data-vw-repair></div><div data-dx-note></div></div>'
   const momentum=typeof wmProof==='function'?wmProof(ui,s,k):''
-  const history='<div data-journey-facts><p class="pad sm">正在核对近期走势…</p></div>'+
+  const history=(ui.dg?'<div class="dg-page vw-paths" data-vw-paths></div>':'')+
+    '<div data-journey-facts><p class="pad sm">正在核对近期走势…</p></div>'+
     vwFold('周线关键节点','入榜与历周名次','<section data-life class="life-box"></section>'+
-      btn('past:'+k,'看历周突破记录','history','link pad')+
-      '<div class="pad">'+(ui.watches.has(k)?link('v:2','查看买卖与仓位建议'):'加入星标后，在我的投资查看仓位建议。')+'</div>','data-vw-weeks')+
+      btn('past:'+k,'看历周突破记录','history','link pad'),'data-vw-weeks')+
     vwFold('日线形态与提示',momentum?'含持续走强记录':'近 240 日',
       momentum+'<div class="pt-detail" data-pt-detail></div>','data-vw-patterns'+(momentum&&item?' open':''))
-  const panes=[['诊断',diagnosis],['趋势质量',quality],['历史节点',history],['投资逻辑',(ui.dg?'<div class="dg-tools">'+btn('dg:thesis:'+k,'跟踪判断与经营变化','history','link')+'</div>':'')+drCard(ui,s,k,true)+concepts]]
-  const active=ui.pane||0
+  const card=drCard(ui.canFollow?ui:{...ui,activeRounds:null,library:{history:()=>[]}},s,k,true)
+  const thesis=(ui.dg?'<div class="dg-page vw-thesis" data-vw-thesis></div>':'')+card+concepts
+  // Pane 1 was a standalone quality page. Old internal links reopen Current.
+  const panes=[[0,'当前判断',diagnosis],[2,'趋势演变',history],[3,'投资逻辑',thesis]]
+  const active=panes.some(([id])=>id===ui.pane)?ui.pane:0
   const stats=[['周收 '+s.day.slice(5),num(r.close)],['周中涨幅',recent?ret(recent.close/r.close-1,2):'—'],
     [recent?'五日量比':'周量比',num(recent?recent.ratio5:r.vol)+'×'],['十周线',num(r.m10)],['二十周线',num(x.ma20)]]
   return `<section class="vw" data-pane="${active}">
@@ -74,7 +84,7 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
     <div class="flex"><button class="btn vw-back" data-a="back" title="返回${esc(ui.origin)}">← <span class="clip">返回${esc(ui.origin)}</span></button>
     ${rail?btn('vwRail',ui.hideRail?'展开名单':'收起名单','list','link vw-fold'):''}</div>
     <div class="flex">${rail?btn('switch:-1','','prev','btn square','上一只')+'<small>'+(ui.source.indexOf(k)+1)+' / '+ui.source.length+'</small>'+btn('switch:1','','next','btn square','下一只'):''}
-    ${ui.canPreview?btn('quote','完整行情','stock','btn'):''}${btn('edit:'+k,'记录判断','edit','btn')}</div>
+    ${ui.canPreview?btn('quote','完整行情','stock','btn'):''}${btn('edit:'+k,'记录本周选择','edit','btn')}</div>
    </div>
    <div class="vw-shell ${!rail||ui.hideRail?'vw-wide':''}">
     ${vwRail(ui,s)}
@@ -94,13 +104,13 @@ function vwDetail(ui,s,k,{tags,concepts,notes,evidence}){
     </section>
     <aside class="panel vw-right vw-reader">
       ${vwSummary(view)}
-      <div class="vw-tabs">${panes.map(([title],i)=>`<button data-a="vwPane:${i}" aria-pressed="${i===active}">${title}</button>`).join('')}</div>
+      <div class="vw-tabs">${panes.map(([i,title])=>`<button data-a="vwPane:${i}" aria-pressed="${i===active}">${title}</button>`).join('')}</div>
       <div class="vw-actions">
         <div class="row">${ui.canFollow?'<button class="link" data-follow data-a="follow:'+k+'">加入长期观察</button>':''}
-        ${btn('contrast','对比持仓','list','link')+btn('archive:'+k,'研究档案','book','link')}</div>
+        ${btn('contrast','对比研究','list','link')+btn('archive:'+k,'研究档案','book','link')}</div>
         <div class="flex">${btn('watch:'+k,ui.watches.has(k)?'取消星标':'加入星标','star','btn')+btn('export','整理研究问题','agent','btn primary')}</div>
       </div>
-      ${panes.map(([title,markup],i)=>`<section class="vw-pane" aria-label="${title}" data-vw-pane="${i}" ${i===active?'':'hidden'}>${markup}</section>`).join('')}
+      ${panes.map(([i,title,markup])=>`<section class="vw-pane" aria-label="${title}" data-vw-pane="${i}" ${i===active?'':'hidden'}>${markup}</section>`).join('')}
     </aside>
    </div>
   </section>`
@@ -125,4 +135,75 @@ function vwFit(box,root,host){
   observer?.observe(root.querySelector('header'))
   observer?.observe(root.querySelector('.vw-top'))
   return ()=>{clearFolds();release?.();observer?.disconnect();win.removeEventListener('resize',fit)}
+}
+
+// Routing the chart's range link back into the reading column avoids a second stock dialog.
+function vwJump(body,tab,go){
+  const id=tab==='entry'?2:tab==='thesis'?3:0
+  go('vwPane:'+id)
+  const reader=body.querySelector('.vw-reader')
+  const section=reader.querySelector('[data-vw-pane="'+id+'"]')
+  const range=tab==='hold'&&section.querySelector('[data-vw-range]')
+  const target=range?range.querySelector('summary'):reader.querySelector('[data-a="vwPane:'+id+'"]')
+  if(range)range.open=true
+  else section.scrollTop=0
+  target.focus({preventScroll:true})
+  target.scrollIntoView({block:'nearest'})
+}
+
+function vwInspect(root,ctx,ui,s,changed){
+  const panel=root.querySelector('.vw-reader')
+  if(!panel)return
+  const quality=panel.querySelector('[data-vw-quality]')
+  if(quality&&Array.isArray(ui.source)){
+    const list=ui.source
+    quality.ontoggle=()=>quality.open?vwQualityLists.add(list):vwQualityLists.delete(list)
+  }
+  const service=ui.dg,k=ui.stock
+  if(!service)return
+  const response=panel.querySelector('[data-sq-response]')
+  const paths=panel.querySelector('[data-vw-paths]')
+  const thesis=panel.querySelector('[data-vw-thesis]')
+  let disposed=false
+  const alive=()=>!disposed&&panel.isConnected&&ui.stock===k&&service.active()
+  const opts={ui,s,k,ctx,service,changed,alive,inline:true}
+  function fill(el,topic,render,refresh=false){
+    if(!el||el.dataset.requested&&!refresh)return
+    el.dataset.requested=topic
+    el.setAttribute('aria-busy','true')
+    el.innerHTML='<small>正在核对'+(topic==='paths'?'突破和回踩':'量价变化')+'…</small>'
+    service.read(topic,{symbol:k},refresh).then(d=>{
+      if(!alive())return
+      el.removeAttribute('aria-busy')
+      el.innerHTML=render(d)
+      if(topic==='response'){
+        const page=panel.querySelector('[data-vw-diagnosis]')
+        if(page&&page.dataset.vwDiagnosis===k)vwRefreshTable(page,ui,s)
+      }
+    }).catch(e=>{
+      if(!alive())return
+      el.removeAttribute('aria-busy')
+      el.innerHTML='<div class="sm pad">'+esc(dgError(e))+' <button type="button" class="link">重试</button></div>'
+      el.querySelector('button').onclick=()=>fill(el,topic,render,true)
+    })
+  }
+  const update=()=>{
+    if(!alive())return
+    if(ui.pane===2)fill(paths,'paths',d=>dgEntry(d,s,ui,true))
+    else if(ui.pane===3&&thesis&&!thesis.hasChildNodes()){
+      dgThesis(thesis,opts)
+      if(ui.canFollow)dgSaved(thesis.querySelector('[data-dg-saved]'),opts)
+    }
+  }
+  const recheck=()=>thesis?.querySelector('[data-dg-personal]')?.dgRecheck?.()
+  panel.vwChanged=update
+  ui.dgRefreshStock=recheck
+  // The chart shares this week's single request with the frozen range and price table.
+  fill(response,'response',d=>sqResponse(d,ui,'inline'))
+  update()
+  return ()=>{
+    disposed=true
+    panel.vwChanged=null
+    if(ui.dgRefreshStock===recheck)ui.dgRefreshStock=null
+  }
 }

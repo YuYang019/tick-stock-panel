@@ -135,13 +135,16 @@ function dgPrivateEvidence(ui,s,k){
 }
 function dgThesis(dest,opts){
   const {ui,s,k,alive,service,changed}=opts
-  const book=ui.dgBook,local=ui.canFollow
-  dest.innerHTML=`<div data-dg-personal></div>
-    ${dgSection('经营有没有兑现？','按可见公告日核对')}
-    <div data-dg-reports><p>正在核对本地财报…</p></div>
-    ${local?dgPrivateEvidence(ui,s,k)+'<div data-dg-saved></div>':''}
-    <div class="dg-foot">${s.stocks[k]?dgLink('data-a="refreshStudy:'+k+'"','交给外部研究',weeklyUI.ic('next',14)):''}
+  const book=ui.dgBook,local=ui.canFollow,inline=opts.inline
+  const reports=dgSection('经营有没有兑现？','按可见公告日核对')+
+    '<div data-dg-reports><p>正在核对本地财报…</p></div>'
+  const saved=local?'<div data-dg-saved></div>':''
+  const tools=inline?'':`<div class="dg-foot">${s.stocks[k]?dgLink('data-a="refreshStudy:'+k+'"','交给外部研究',weeklyUI.ic('next',14)):''}
     ${local?dgLink('data-dg-tab="queue"','全部逻辑跟踪'):''}</div>`
+  // The stock page already has the research card and archive actions. Only
+  // add the separately dated personal checkpoint and operating evidence.
+  dest.innerHTML='<div data-dg-personal></div>'+reports+
+    (local&&!inline?dgPrivateEvidence(ui,s,k):'')+saved+tools
   const here=dest.querySelector('[data-dg-personal]')
   if(!local){here.innerHTML=dgBlank('历史周只展示当时可核对的资料。当前个人判断和持仓已隔离。')}
   else{
@@ -153,14 +156,14 @@ function dgThesis(dest,opts){
       const canSave=!!s.stocks[k]
       here.innerHTML=(notice?`<p class="dg-next" role="status">${esc(notice)}</p>`:'')+
         (one?dgPrivateRow(one,'我的判断 · '+one.day,dgReview(one,{...s,dgRotation:service.peek('rotation')})):
-         dgHero('先把能验证的事写下来',v?.thesis||question||'新增订单能否变成实际利润和现金？','每次打开会核对价格、行业与可用披露日。是否改变经营判断，由你决定。'))+
+         inline?'':dgHero('先把能验证的事写下来',v?.thesis||question||'新增订单能否变成实际利润和现金？','每次打开会核对价格、行业与可用披露日。是否改变经营判断，由你决定。'))+
         (book.blocked?'<p class="amber">浏览器存储不可用或记录已损坏。原内容保留。</p>':
-        (canSave?`<div class="dg-foot"><button type="button" class="btn primary" data-dg-edit>${one?'更新判断':'记下判断'}</button>
+        (canSave?`<div class="dg-foot"><button type="button" class="btn primary" data-dg-edit>${one?'更新判断':'记录投资逻辑'}</button>
           <small>每次确认保留一个版本</small></div>`:''))+
         (rows.length>1?`<details><summary>更早的判断 · ${rows.length-1} 版</summary>${rows.slice(1).map(x=>dgPrivateRow(x,x.day)).join('')}</details>`:'')
       here.onclick=e=>{
         const b=e.target.closest('button')
-        if(!b)return
+        if(!b||!alive())return
         if(b.dataset.dgRemove){
           if(!here.ownerDocument.defaultView.confirm('确认删除这一版？其他版本仍保留。如果删除最新版，将显示上一版。'))return
           try{book.remove(b.dataset.dgRemove);changed();draw('已删除所选版本。')}catch(err){draw(err.message)}
@@ -200,6 +203,7 @@ function dgThesis(dest,opts){
 
 function dgTracked(ui,s,service){
   const items=new Map(),book=ui.dgBook
+  if(!ui.canFollow)return {items,held:new Set(),ordered:[],due:0}
   for(const v of book.latest(s.day)){
     const reasons=dgReview(v,{...s,dgRotation:service.peek('rotation')})
     items.set(v.symbol,{title:v.why,check:v.check||v.fail,origin:v.day,tag:'我的判断 · '+v.state,reasons,name:v.name})
@@ -219,7 +223,7 @@ function dgTracked(ui,s,service){
   const positions=new Map([...(ui.summary?.held||[]),...(ui.recapHeld||[])].map(h=>[h.symbol,h]))
   for(const k of ui.heldKeys||[])if(!positions.has(k))positions.set(k,{symbol:k,pending:true})
   const held=new Set(positions.keys())
-  const seen=new Set([...held,...(ui.observed||[])])
+  const seen=new Set([...held,...(ui.observed||[]),...(ui.canFollow&&ui.watches||[])])
   for(const k of seen){
     if(items.has(k)||(!s.stocks[k]&&!held.has(k)))continue
     const r=s.stocks[k]||{},reason=[]
@@ -265,7 +269,7 @@ function dgQueue(dest,opts){
       <p class="dg-point">${esc(item.title)}</p><p>下次查　${esc(item.check)}</p>
       <div class="dg-flex dg-stocklinks">
        ${dgLink('data-dg-note="'+k+'"','复核判断')}
-       ${s.stocks[k]&&s.insights?.rows?.[k]?dgLink('data-dg-open="'+k+'"',held.has(k)?'看持有依据':'看参与路径'):''}</div></article>`
+       ${s.stocks[k]&&s.insights?.rows?.[k]?dgLink('data-dg-open="'+k+'"',held.has(k)?'看持仓风险':'看当前判断'):''}</div></article>`
   }
   dest.innerHTML=dgHero('哪些事情值得重新核实？',
     items.size?`${due} 只需要复核，共跟踪 ${items.size} 只`:'先写下什么会让你改变判断',

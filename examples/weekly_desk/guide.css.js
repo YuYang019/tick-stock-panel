@@ -1,10 +1,4 @@
 const dgStyle=`
-.dg-brief{display:flex;align-items:center;gap:0;border-top:var(--sep);padding:0 5px;flex-wrap:wrap}
-.dg-brief button{display:flex;flex:1 1 auto;justify-content:center;align-items:center;gap:7px;color:var(--mut);font-size:12px;line-height:1.6;min-height:37px;padding:5px 9px}
-.dg-brief button b{font-weight:550;color:var(--blue);font-size:13px}
-.dg-brief button+button{position:relative}
-.dg-brief button+button:before{position:absolute;content:'';left:0;height:14px;border-left:var(--sep)}
-.dg-brief button:hover{background:var(--tint)}
 .dg-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px var(--inset,12px);border-bottom:var(--sep);justify-content:space-between}
 .dg-tools .link,.fc-head .dg-jump,.lt-head .dg-jump{font-size:13px;display:inline-flex;align-items:center;gap:6px}
 .fc-head .dg-jump,.lt-head .dg-jump{font-weight:550;min-height:26px;margin-right:4px}
@@ -133,14 +127,8 @@ const dgStyle=`
 .dg-scrub time{color:var(--blue);font-weight:600;font-size:14px;min-width:85px}
 .dg-scrub input{accent-color:var(--action);flex:1;min-width:0;width:100%;cursor:pointer}
 @container (max-width:930px){
- .dg-brief button{flex-basis:25%;gap:4px;font-size:11px;padding:6px 3px}
- .dg-brief button b{font-size:12px}
 }
 @container (max-width:750px){
- .dg-brief button{flex-basis:50%;justify-content:flex-start;padding:6px 9px;min-height:30px;white-space:normal}
- .dg-brief button:nth-child(odd):before{display:none}
- .dg-brief button span{font-size:11px}
- .dg-brief button svg{display:none}
 }
 @container dg (max-width:590px){
  .dg-page{font-size:13px;padding-right:9px}

@@ -21,53 +21,12 @@ function wdExportEvidence(s,k){
     counter:v.counter??[s.stocks[k].close<s.stocks[k].m10?'十周线失守':null,...v.signals.filter(t=>['failure','dowrisk','blade','lowerhigh','stall','climax','high'].includes(t)).map(t=>x.labels[t])].filter(Boolean),
     review_next:v.review_next??'核实支撑、压力与量价，检查行业地位和业绩的支持、反证及披露时间。'}
 }
-function wdExposure(plan,rules){
-  if(!plan?.exposure)return ''
-  const {pct,btn}=weeklyUI
-  const top=plan.exposure.sectors[0]
-  return '<div class="wp-exposure"><b>组合风险</b><span>可用现金 '+Math.round(plan.cash).toLocaleString('zh-CN')+' 元</span><span>'+
-    (top?'最大行业 '+esc(top.name)+' '+pct(top.weight,1,false):'当前空仓')+'</span><span>同步跌 10%　<b class="amber">−'+Math.round(plan.exposure.shock).toLocaleString('zh-CN')+' 元</b></span><span>占净值 '+pct(plan.exposure.shock/plan.assets,2,false)+'</span>'+
-    (plan.held?btn('v:2','看持仓与保护','next','link'):'总仓上限 '+pct(rules.totalCap,0,false))+'</div>'
-}
-function wdTradeRisk(i,plan,s){
-  const {num,pct,table}=weeklyUI
-  const x=s.insights?.rows[i.symbol],p=i.pressure
-  const guard=x?.signals.filter(t=>['climax','stall','high','weekhigh','blade','failure','upthrust','dowrisk','wk'].includes(t))||[]
-  const reasons=guard.map(id=>esc(s.insights.labels[id])).join('、')
-  return '<section class="wp-protection">'+(guard.length?'<div class="hint amber">'+(i.action==='退出'?'周线退出优先':'留意利润回吐')+' · '+reasons+'。研究提醒不自动减仓。</div>':'')+
-    '<div class="row wrap mt"><b>仓位和可能损失</b><span class="sm">'+(plan.pressure.enabled?'压力限仓已启用':'仅作压力对照')+'</span></div>'+
-    '<p class="sm mt">压力上限可新增 '+p.shares.toLocaleString('zh-CN')+' 股 · 参考操作后压力损失 '+num(p.after_loss)+' 元</p>'+
-    '<details class="mt"><summary>减仓后还剩多少？</summary><p class="sm mt">'+i.weeks+' 周线折合原价 '+num(p.raw_line)+' 元，再跌 '+pct(plan.pressure.gap,2,false)+' 至 '+num(p.stress_price)+' 元。风险预算 '+num(p.budget)+' 元，原仓压力 '+num(p.existing_loss)+' 元。股数仍受全部账户门槛限制，跳空或停牌可能使损失更大。</p>'+
-    (i.scenarios?table(['情景','卖出股数','剩余仓位','再跌 10% 损失','模拟现金'],i.scenarios.map(z=>'<tr><td class="left">'+esc(z.label)+'</td>'+(z.available?'<td>'+z.sell+'</td><td>'+pct(z.weight,1,false)+'</td><td>'+num(z.loss,0)+'</td><td>'+num(z.after_cash,0)+'</td>':'<td colspan="4">可卖数或交易单位不足</td>')+'</tr>').join(''))+
-    '<small>'+(i.sellable==null?'可卖数量未知，仅作等价情景。':'已核对可卖 '+i.sellable+' 股。')+'按周收估算，卖出前不释放现金、名额。</small>':'')+'</details></section>'
-}
 function wdLines(x){
   const n=weeklyUI.num,d=x.daily
   if(d.lower!=null)return '分歧区 '+n(d.lower)+' – '+n(d.upper)+' 元'
   if(d.lost)return '失守参考 '+n(d.level)+' 元'
   if(d.level)return '原突破位 '+n(d.level)+' 元'
   return '前四周压力 '+n(x.h4)+' 元'
-}
-function wdEvidenceStrip(ui,s,account){
-  const {btn,tag,pct,num}=weeklyUI
-  const b=s.insights.breadth,day=b.days.at(-1),wk=b.weeks.at(-1)
-  const held=(account?.held||ui.summary?.held||[]).map(i=>i.symbol)
-  const ranked=s.priority.lists.first
-  const candidates=wdRankSort(ranked.filter(k=>!wdOmit(ui.preferences,k,s.stocks[k])),k=>s.insights.rows[k].scores.general.total)
-  const keys=[...new Set([...held,...ui.watches,...candidates])].filter(k=>s.insights.rows[k]).slice(0,3)
-  const status=ui.tape
-  const active=status?.events?.filter(e=>e.confirmed_on===status.day)||[]
-  const notices=active.filter(t=>held.includes(t.symbol)||ui.watches.has(t.symbol))
-  const selected=new Set(notices.map(e=>e.symbol))
-  return '<section class="panel pad"><div class="row wrap"><div class="flex wrap"><h2>本周判断依据</h2><small>全市场急跌放量低点　日线 '+day.count+' / '+day.total+'　周线 '+wk.count+' / '+wk.total+'　站上十周线 '+pct(s.summary.above,1,false)+'</small></div><div class="flex wrap">'+
-    btn('wpStudy','研究依据','book','link')+btn('rt:7','本周先看','next','link')+'</div></div>'+
-    '<div class="grid g3 mt">'+keys.map(k=>{
-      const r=s.stocks[k],x=s.insights.rows[k],d=x.daily
-      const [action,why,color]=wdConclusion(ui,s,k)
-      const note=x.signals.includes('leader')?'行业前 '+pct(x.peer,1,false)+' · 强势 '+x.power+'/13 周':x.signals.includes('high')?'新高放量后回落':wdLines(x)
-      return '<button class="wp-reason" data-a="stk:'+k+'"><span class="row"><b>'+esc(r.name)+'</b>'+tag(action,color)+'</span><strong>'+esc(s.day.slice(5))+' 日线 '+esc(d.stage)+'　·　周线 '+esc(x.weekly.stage)+'</strong>'+wdDailyText(ui.tape,s,k)+'<span>'+esc(note)+'</span><small>'+esc(why)+(why?.includes('周收 ')?'':' · 周收 '+num(r.close)+' / 十周线 '+num(r.m10))+'</small></button>'
-    }).join('')+'</div>'+
-    (status?'<div class="row wrap wp-feed"><span>价格跟踪 '+esc(status.tracking?.day||'待更新')+(status.tracking?.stale?'（滞后）':'')+'　·　全市场预警 '+esc(status.day||'尚未生成')+'　'+(status.scheduled?'自动检查':'手动更新')+'　'+(status.stale||status.error?'<b class="amber">数据待更新</b>':'当日 '+active.length+' 条')+'　其中命中持仓或星标 '+selected.size+' 只</span>'+btn('wpTape','查看预警与状态','next','link')+'</div>':'')+'</section>'
 }
 function wdTape(ui,s){
   const t=ui.tape||{},seen=new Set(),{btn}=weeklyUI
@@ -105,25 +64,8 @@ function wdEvidenceDetail(ui,s,k,scoreInDiagnosis=false){
     (logs||'<small>本周没有新确认的日线结构。</small>')+
     ['h2','l2'].map((id,i)=>anchor[id+'_t']?kv(i?'前谷':'前峰',num(anchor[id])+' · '+esc(anchor[id+'_t'][0])+' 发生 / '+esc(anchor[id+'_t'][1])+' 确认'):'').join('')+
     (anchor.line?kv('冻结突破位',num(anchor.line)):'')+(anchor.locked?kv('原区间上沿',num(anchor.locked)):'')+
-    '<div class="flex wrap mt">'+btn('wpStudy','查看历史依据与反证','','link')+'</div></div>'
+    '</div>'
 }
-function wdStudies(){
-  return '<p class="sm">2018 年至 2026-12-11 历史研究，非当时可见收益，不改变原始排名。新窗口和评分权重未经收益验证。</p>'+
-    [['研究排序与提前发现','同样十个名额，前五加独立预警在 7,220 段半年翻倍行情中提前覆盖 767 段，原前十为 679 段。发现后尚余五成空间的有 340 / 217 段。单次命中率由 6.68% 变为 6.57%。同背景匹配后优势区间跨零。研究分不代表上涨概率。'],
-    ['突破与回踩','等次周收高才买，原 221 个大赢家中漏掉 155 个，四周内等缩量回踩漏掉 202 个。开盘高于原价周收 3% 时注意重算成本，仅作复核。'],
-    ['追加与自然增重','1,027 次盈利再突破追加，274 次为正贡献。上涨带来的权重变化不等于主动追加，不自动开通追加。'],
-    ['利润保护的代价','5,503 笔同入场回放，基线、周线保护、日周联动亏超两成分别 446、356、298 笔，盈利至少五成分别 221、202、186 笔。详见往期追踪的策略验证。'],
-    ['结构与相对强度','峰谷、离开区间后回试、回撤深度与推升力度分别解释。原趋势池 9,222 个后来曾涨 30% 的股票周中，仅 374 个同周出现区间回试，不能据此过滤。'],
-    ['主升与分歧','日收越过此前 10 日高，若同时越过 20 日高则优先取后者。近五日至少三根上涨阳线或末两根连续上攻，平均阳线更长。周线独立用两周和四周压力、三周实体。两根未创新高或反向大阴线标分歧，不推断派发。'],
-    ['急跌放量低点','中心日前十日跌 8%，创新低、量比 1.5 以上，确认日收复中心日最高。5,353 笔的 20 日均值 +8.75%，日期等权 +1.08%，独立试错组合均为负。只有局部低点不提示反转。'],
-    ['放量新高与利润保护','5,503 笔固定入场，放量新高日顶减半后，亏损至少 20% 的比例由 8.11% 降到 6.67%，盈利至少 50% 由 4.02% 降到 3.73%。断头铡刀和放量日顶只提高复核优先级。'],
-    ['强势回踩与追加','十周线 3% 内回踩，次周开盘持有 13 周均值 +2.40%，首次破线退出 +0.19%。事件收益不等于账户净收益。保留强市与盈利追加条件。']
-    ].map(([a,b])=>'<h3 class="gap">'+a+'</h3><p class="mt">'+b+'</p>').join('')
-}
-
-
-// Price observations are independent of the P0-dependent event stream.
-// Never attach them to a historical view, a revised Friday, or a public export.
 function wdTracking(tape,s,k){
   const data=tape?.tracking,quote=data?.rows?.[k]
   if(!quote||!swingValidDay(data.day)||data.day<=s.day||data.days?.at(-1)!==data.day)return null

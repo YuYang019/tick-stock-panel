@@ -103,6 +103,7 @@ function mrExact(obj,fields){
 function mrPreview(r,t){
   const fixed=['task_id','as_of','through','lane','scope_id']
   mrExact(r,[...fixed,'schema','sources','earnings','status','missing','review_on','companies',...Object.keys(mrFields)])
+  if(r.task_id!==t.task_id&&fixed.slice(1).every(k=>r[k]===t[k]))throw Error('任务版本已变化，请返回主线重新核对当周名单和跟踪记录，再使用最新模板。')
   if(r.schema!=='weekly.mainline.finding.v1'||fixed.some(k=>r[k]!==t[k]))throw Error('任务、方向、分工或截止时间不符。请打开原任务核对。')
   if(!Array.isArray(r.sources)||r.sources.length>15)throw Error('最多列 15 份原文。')
   const sources=r.sources.map(s=>{mrExact(s,['title','url','published_at']);return drSource(s,t.cutoff)})

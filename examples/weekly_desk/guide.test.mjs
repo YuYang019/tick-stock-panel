@@ -3,9 +3,9 @@ import test from 'node:test'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 const {JSDOM}=createRequire(new URL('../../frontend/package.json',import.meta.url))('jsdom')
-const names=['weekly_desk','swing','layout','deep_research','alerts','pulse','reading','participation','priority','viewer-read','supply','supply-details','guide-context','guide-batch','guide-market','guide-stock','guide-watch','guide-tracks','guide-panel']
+const names=['weekly_desk','swing','layout','deep_research','alerts','pulse','reading','participation','priority','viewer-read','viewer','supply','supply-details','guide-context','guide-market','guide-stock','guide-watch','guide-tracks','guide-panel']
 const src=(await Promise.all(names.map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
-const api=Function(src.replace('export default weeklyDeskPack','')+';return {sqList,sqResponse,sqChanges,sqIndustry,dgSession,dgWait,dgPlay,dgBook,dgReview,dgPanel,dgSectorSets,dgBrief,dgCaseBody,dgImpact,dgRefresh,dgWatch,dgHold,dgQueue,dgTracked}')()
+const api=Function(src.replace('export default weeklyDeskPack','')+';return {vwInspect,vwJump,sqList,sqResponse,sqChanges,sqIndustry,dgSession,dgBook,dgReview,dgPanel,dgSectorSets,dgBrief,dgTabs,dgRefresh,dgWatch,dgHold,dgQueue,dgTracked}')()
 const k='300001.SZ',other='000002.SZ',day='2026-12-25',asOf=day,source='m1'
 const s={day,source_id:source,stocks:{[k]:{name:'甲',close:100,m10:96,l2_name:'示例',l3_name:'测试'},[other]:{name:'乙',close:20,m10:19}}}
 function dom(){return new JSDOM('<div class="sheet"><div id="target"></div></div>',{url:'https://example.test'})}
@@ -24,31 +24,6 @@ test('同周同键只请求一次，错期、错股、源变化不渲染，失�
   assert.equal(calls,4)
   ok=false
   await assert.rejects(service.read('paths',{symbol:k}))
-})
-test('等便宜和等高点回撤两个基准，日期截断和无报价不算未触发',()=>{
-  const a=[100,120,110,108,118,90]
-  assert.equal(api.dgWait(a,2,'peak',10).first,null)
-  assert.equal(api.dgWait(a,3,'peak',10).first,3)
-  assert.equal(api.dgWait(a,3,'base',10).first,null)
-  assert.equal(api.dgWait(a,5,'base',10).first,5)
-  assert.equal(api.dgWait([100,null,80],2,'peak',10).known,false)
-  assert.equal(api.dgWait([100,89,null],2,'base',10).first,1)
-})
-test('回放不泄漏后续价格，窄屏原名可点，切换模式保留日期',()=>{
-  const doc=dom().window.document
-  const dest=doc.querySelector('#target')
-  const d={day,origin:'2026-12-18',origin_type:'rebuilt',through:day,industry:'示例',periods:1,
-    days:['2026-12-18','2026-12-21','2026-12-22',day],week_ends:['2026-12-18',day],
-    members:[{name:'<script>',symbol:k,values:[100,200,175,488]},{name:'乙',symbol:other,values:[100,null,88,78]}]}
-  api.dgPlay(dest,d,{i:0,method:'base',depth:10})
-  assert(!dest.querySelector('script'))
-  assert(!dest.innerHTML.includes('488'))
-  dest.querySelector('[data-dg-step="1"]').click()
-  dest.querySelector('[data-dg-step="1"]').click()
-  dest.querySelector('[data-dg-method=peak]').click()
-  assert.equal(dest.querySelector('input[type=range]').value,'2')
-  assert(dest.textContent.includes('75.0%'))
-  assert(!dest.innerHTML.includes('488'))
 })
 test('本机逻辑只凭手动证据改变状态，保存修订、撤销、损坏保护、跨周',()=>{
   const win=dom().window,book=api.dgBook(win)
@@ -83,32 +58,6 @@ test('行业拥挤仍可上升，热后收窄、整体升温、份额增加等�
   assert.equal(sets.all.length,3)
   assert.equal(sets.fading[0].name,'退')
 })
-test('同股仍需复核每个历史日期，原批和相似案例拒绝越界与串期',async()=>{
-  const a='2026-11-06',b='2026-11-13'
-  let body
-  const service=api.dgSession(ctx(async()=>body),s,asOf,()=>true)
-  const batch={origin:a,days:[a,b],through:b,members:[{symbol:k,values:[100,150]}]}
-  body=reply('batch',batch)
-  await assert.rejects(service.read('batch',{origin:'2026-10-01'}))
-  body=reply('batch',{...batch,days:[a,a,b]})
-  await assert.rejects(service.read('batch',{origin:a}))
-  body=reply('batch',batch)
-  await service.read('batch',{origin:a})
-  const path=[{day:a,gain:0},{day:b,gain:.2517},{day,gain:.838}]
-  const shape={name:'股票甲',symbol:other,day:a,end:day,path}
-  const response=cases=>reply('similar',{symbol:k,ready:true,horizon:2,cases})
-  body=response([{...shape,end:'2027-01-01'}])
-  await assert.rejects(service.read('similar',{symbol:k}))
-  body=response([{...shape,path:path.slice(1)}])
-  await assert.rejects(service.read('similar',{symbol:k}))
-  body=response([{...shape,path:[path[0],path[0],path[2]]}])
-  await assert.rejects(service.read('similar',{symbol:k}))
-  body=response([shape])
-  const data=await service.read('similar',{symbol:k})
-  const early=api.dgCaseBody(data,1)
-  assert(early.includes(b)&&!early.includes(day)&&!early.includes('83.8%'))
-  assert(api.dgCaseBody(data,2).includes('83.8%'))
-})
 test('切换周收后拒绝迟到的结果，失效页面不可读取缓存',async()=>{
   let finish,active=true
   const response=new Promise(resolve=>{finish=resolve})
@@ -119,13 +68,6 @@ test('切换周收后拒绝迟到的结果，失效页面不可读取缓存',asy
   await assert.rejects(old)
   assert.equal(service.peek('paths',{symbol:k}),undefined)
   await assert.rejects(service.read('paths',{symbol:k}))
-})
-test('减仓试算同时给出少亏和少赚，输入超出范围时无结论',()=>{
-  for(const w of [0,.1,.2,.8,1])for(const m of [.1,.2,.3])for(const remain of [0,1/3,.5,2/3,1]){
-    const impact=api.dgImpact(w,m,remain)
-    assert(Math.abs(impact.retained+impact.difference-w*m)<1e-12)
-  }
-  for(const invalid of [-.2,null,NaN,Infinity,1.2])assert.equal(api.dgImpact(invalid,.2,.5),null)
 })
 test('同周的跨标签编辑冲突不覆盖，过期不能倒填，历史页不显示个人提醒',()=>{
   const win=dom().window,one=api.dgBook(win),two=api.dgBook(win)
@@ -251,4 +193,117 @@ test('不能向历史周注入后续确认、分歧行情或未来披露',async(
   await wrong('response',{tracked:[{symbol:k,day,confirmed:'2027-01-08'}]})
   await wrong('response',{dispute:{timeline:[{day:'2027-01-08'}]}})
   await wrong('reports',{reaction:{published:day,rows:[]}})
+})
+
+test('快速复核只保留三个判断入口，已有持仓退出优先于量价与历史形态',()=>{
+  assert.deepEqual(Object.values(api.dgTabs),['当前判断','趋势演变','投资逻辑'])
+  const current={...s,market:{state:'up'},insights:{rows:{[k]:{signals:[]}}}}
+  const ui={canFollow:true,recapHeld:[{symbol:k,cycle:false,weeks:10,line:102,action:'退出',reason:'已低于十周线'}],rules:{exitWeeks:10,cycleWeeks:24,maxGain:.5}}
+  const markup=api.dgHold({symbol:k,day,ready:true,close:100,peers:{},drawdown:-.1,hold:{
+    stage:'守线',support:[],risks:[],summary:'假设有支撑',next:'看日线',core:'试算',tactical:'假设'}
+  },current,ui)
+  assert.match(markup,/退出/)
+  assert.doesNotMatch(markup,/试算|核心仓|机动仓|相似|假设有支撑|看日线/)
+})
+test('个股详情同周切换标签按需核对原位与公告，旧股票的响应不会渲染到新股',async()=>{
+  const win=dom().window, node=win.document.querySelector('#target')
+  node.innerHTML=`<section class="vw-reader">
+    <div data-vw-diagnosis="${k}"><div data-sq-response="${k}"></div></div>
+    <div data-vw-paths></div><div data-vw-thesis></div>
+  </section>`
+  const calls=[]
+  let resolveResponse
+  const service={active:()=>true,peek:()=>null,read:async (topic,q)=>{
+    calls.push(topic)
+    assert.equal(q.symbol,k)
+    if(topic==='response')return new Promise(done=>resolveResponse=done)
+    if(topic==='paths')return {ready:false,reason:'周收资料不足'}
+    if(topic==='reports')return {ready:false,missing:['无原始公告']}
+    throw Error(topic)
+  }}
+  const ui={stock:k,pane:0,canFollow:false,dg:service}
+  const stop=api.vwInspect(node,ctx(async()=>{}),ui,s,()=>{})
+  const panel=node.querySelector('.vw-reader')
+  const tick=()=>new Promise(done=>setImmediate(done))
+  await tick()
+  assert.deepEqual(calls,['response'])
+  ui.pane=2;panel.vwChanged();await tick()
+  assert.match(node.querySelector('[data-vw-paths]').textContent,/周收资料不足/)
+  ui.pane=3;panel.vwChanged();await tick()
+  assert.match(node.querySelector('[data-vw-thesis]').textContent,/无原始公告/)
+  assert.equal(node.querySelector('[data-dg-edit]'),null)
+  ui.pane=2;panel.vwChanged();await tick()
+  assert.deepEqual(calls,['response','paths','reports'])
+  ui.stock=other
+  resolveResponse({ready:false,reason:'过期数据'})
+  await tick()
+  assert(!node.textContent.includes('过期数据'))
+  stop()
+  assert(!ui.dgRefreshStock)
+  win.close()
+})
+test('首次分歧固定高低点，缺样本不推断方向，模板转义观察内容',()=>{
+  const z={status:'open',day:'2026-12-18',age:1,high:123,low:97,repeat:true,
+    timeline:[{day:'2026-12-18',close:112,failed:true},{day,close:100,failed:true}]}
+  const r={ready:true,tracked:[],dispute:z,gain:.33,response:{dual:null,impact:null,up:2,down:4,won_up:1,won_down:1}}
+  const current=api.sqResponse(r,{rules:{maxGain:.5}},'hold')
+  assert.match(current,/97[.]00.*123[.]00/)
+  assert.match(current,/再冲未稳/)
+  assert.doesNotMatch(current,/跌破下沿.*跌破下沿|上涨更容易|涨跌都强<\/span>|undefined|NaN/)
+})
+
+test('点原图上的分歧标记直达本股依据，不打开第二层复核页',()=>{
+  const win=dom().window,root=win.document.querySelector('#target'),actions=[]
+  win.HTMLElement.prototype.scrollIntoView=function(){}
+  root.innerHTML=`<div class="vw-reader"><button data-a="vwPane:0">当前判断</button>
+    <section data-vw-pane="0"><details data-vw-range><summary>原分歧</summary>固定参考</details></section>
+    <button data-a="vwPane:2">趋势演变</button><section data-vw-pane="2"></section>
+    <button data-a="vwPane:3">投资逻辑</button><section data-vw-pane="3"></section></div>`
+  for(const tab of ['entry','thesis','hold'])api.vwJump(root,tab,x=>actions.push(x))
+  assert.deepEqual(actions,['vwPane:2','vwPane:3','vwPane:0'])
+  assert(root.querySelector('[data-vw-range]').open)
+  assert.equal(win.document.activeElement,root.querySelector('[data-vw-range] summary'))
+  win.close()
+})
+test('个股证据请求失败可以重试，原位重读且卸载后不污染下一只',async()=>{
+  const win=dom().window,main=win.document.querySelector('#target')
+  main.innerHTML=`<section class="vw-reader">
+    <div data-vw-diagnosis="${k}"><div data-sq-response="${k}"></div></div>
+    <div data-vw-paths></div><div data-vw-thesis></div>
+  </section>`
+  const tick=()=>new Promise(done=>setImmediate(done))
+  const calls=[]
+  let finish
+  const svc={active:()=>true,peek:()=>null,read:async (topic,q,refresh)=>{
+    calls.push([topic,q.symbol,!!refresh])
+    if(!refresh)throw Error('暂不可用')
+    return new Promise(resolve=>finish=resolve)
+  }}
+  const ui={stock:k,pane:0,dg:svc,canFollow:false}
+  const dispose=api.vwInspect(main,ctx(async()=>{}),ui,s,()=>{})
+  await tick()
+  assert.match(main.textContent,/重试/)
+  main.querySelector('button').click()
+  await tick()
+  assert.deepEqual(calls,[['response',k,false],['response',k,true]])
+  dispose()
+  finish({ready:false,reason:'不能看到我'})
+  await tick()
+  assert(!main.textContent.includes('不能看到我'))
+  win.close()
+})
+
+test('只加星的失守标的进入关注提醒，不改公开名单或历史页',()=>{
+  const x={ready:true,day,risks:{[k]:{day:'2026-12-18',status:'broken',low:90,high:113}},tracked:[]}
+  const ui={canFollow:true,dgBook:api.dgBook(dom().window),watches:new Set([k]),dg:{peek:name=>name==='radar'?x:null}}
+  const snap={...s,insights:{rows:{[k]:{}}}}
+  const seen=[]
+  const changes=()=>api.sqChanges(ui,snap,[],new Set(),(group,code)=>seen.push([group,code]))
+  changes()
+  assert.deepEqual(seen,[['watch',k]])
+  assert.equal(api.dgTracked(ui,snap,ui.dg).due,1)
+  ui.canFollow=false
+  changes()
+  assert.equal(seen.length,1)
+  assert.equal(api.dgTracked(ui,snap,ui.dg).due,0)
 })

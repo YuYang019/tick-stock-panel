@@ -37,7 +37,7 @@ test('行业资料在诊断页先返回，随后同周排名补到已展开的�
   }
 })
 
-test('诊断首屏、价位来源与四个标签共用已选行情，折叠和返回不丢位置',async({desk,page})=>{
+test('诊断首屏、价位来源与三个标签共用已选行情，折叠和返回不丢位置',async({desk,page})=>{
   const {app,click,capture,day}=desk
   const field=app.locator('#dx-input')
   await field.fill('600098')
@@ -46,6 +46,12 @@ test('诊断首屏、价位来源与四个标签共用已选行情，折叠和�
   await nativeChart(page)
   await expect(panel.locator('[data-vw-diagnosis]')).toHaveAttribute('data-vw-diagnosis','600098.SH')
   await expect(panel.locator('.vw-summary time')).toHaveText(day)
+  await expect(panel.locator('.vw-tabs button')).toHaveText(['当前判断','趋势演变','投资逻辑'])
+  await expect(panel.locator('[data-vw-quality]')).not.toHaveAttribute('open','')
+  await expect(panel.locator('[data-dg-stress]')).toHaveCount(0)
+  await expect(panel.locator('[data-a^="dg:similar"]')).toHaveCount(0)
+  await expect(panel).not.toContainText(/相似行情|试算|核心仓|机动仓/)
+  await expect(panel.locator('[data-sq-response]')).not.toContainText('正在核对')
   await expect(panel.locator('[data-vw-recent]')).not.toContainText(/核对中|正在核对|走势待核对/)
   const grade=panel.locator('[data-rank-story]')
   await expect(panel.locator('[data-research-score]')).toHaveCount(1)
@@ -109,13 +115,21 @@ test('诊断首屏、价位来源与四个标签共用已选行情，折叠和�
   await capture('details-diagnosis',panel)
   await click('vwPane:3')
   await expect(panel.locator('.vw-logic')).toContainText('还需要外部核实')
+  await expect(panel.locator('[data-dg-edit]')).toBeVisible()
+  await panel.locator('[data-dg-edit]').click()
+  await panel.locator('[data-dg-field=why]').fill('切换标签不丢草稿')
+  await click('vwPane:2')
+  await expect(panel.locator('[data-vw-paths]')).toContainText(/首次突破|历史周线不足|资料|价格/)
+  await click('vwPane:3')
+  await expect(panel.locator('[data-dg-field=why]')).toHaveValue('切换标签不丢草稿')
+  await panel.locator('[data-dg-cancel]').click()
   await click('vwPane:0')
   for(const [width,height] of [[1280,720],[1440,900],[768,880],[390,890],[320,770]]){
     await page.setViewportSize({width,height})
     await fit(app)
     if(width<800)await expect(panel.locator('.vw-mobile-stock')).toBeVisible()
     await expect(grade.locator('summary')).toBeVisible()
-    await expect(pane.getByText('如果已经持有',{exact:true})).toBeVisible()
+    await expect(pane.getByText('退出条件',{exact:true})).toBeVisible()
     const shape=await panel.evaluate(n=>{
       const p=n.querySelector('[data-vw-pane="0"]')
       const keys=[...p.querySelectorAll('.vw-watch,.vw-evidence')]

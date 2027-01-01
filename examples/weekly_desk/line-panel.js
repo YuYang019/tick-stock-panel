@@ -21,7 +21,7 @@ function ltHomeNav(ui,s){
   const n=ui.lineView?ltList(ui,s).total:0
   return `<div class="lt-nav flex wrap" data-lt-nav>
     ${ui.lineView?btn('lineLeave','返回原名单','back','link'):''}
-    <button data-a="lineOpen" aria-pressed="${!!ui.lineView}" class="ch">主线跟踪${n?' · '+n+' 只':''}</button>
+    ${ui.lineView?`<button data-a="lineOpen" aria-pressed="true" class="ch">跟踪原批${n?' · '+n+' 只':''}</button>`:btn('lineLeaders','主线龙头','','ch')}
     ${ui.lineView?btn('lineBoard','全部方向','grid','link'):''}</div>`
 }
 function ltKindText(f){
@@ -73,7 +73,7 @@ function ltDetails(ui,s,k){
     <span><b>下周看</b>　${next}</span>${btn('lineWhy:'+k,'看依据','help','link')}</div>
     <div class="fc-actions row wrap"><div class="flex wrap">
     ${ui.canFollow?btn('shortFollow:'+k,ui.observed?.has(k)?'已长期观察':'长期观察','book','btn'):''}
-    ${btn('watch:'+k,ui.watches.has(k)?'已星标':'星标试算','star',ui.watches.has(k)?'btn on':'btn')}
+    ${btn('watch:'+k,ui.watches.has(k)?'已星标':'重点关注','star',ui.watches.has(k)?'btn on':'btn')}
     ${btn('fcScore:'+k,'综合分','help','link')}</div>${btn('stk:'+k,'完整诊断','stock','btn primary')}</div>`
   return {caption,detail}
 }
@@ -109,7 +109,7 @@ function ltTable(ui,s){
   return `<section data-line-panel>
     <div class="row wrap lt-banner"><div class="flex wrap">${btn('lineArchiveList',esc(ui.lineGroup||'选择方向'),'grid','link')}
     <span data-lc-summary class="${cycle?.caution?'amber':''}">${ui.lineGroup?summary:'按行业查看跟踪记录'}</span></div>
-    <div class="flex wrap">${origin?`<select class="select" aria-label="跟踪起始周" data-line-day>${opts}</select>`:''}${ui.dg&&origin?btn('dg:original','等回调','history','link'):''}${cycle?btn('lineCycle','周期依据','cycle','link'):''}${btn('lineBasis','行业依据','help','link')}</div></div>
+    <div class="flex wrap">${origin?`<select class="select" aria-label="跟踪起始周" data-line-day>${opts}</select>`:''}${cycle?btn('lineCycle','周期依据','cycle','link'):''}${btn('lineBasis','行业依据','help','link')}</div></div>
     ${ui.lineNotice?'<div class="pad sm amber">'+esc(ui.lineNotice)+'</div>':''}
     ${unknown?'<div class="pad sm amber">本周排序资料不足，未确认新的突破名单。</div>':''}
     <div class="fc-split" data-fc-split data-line-list>

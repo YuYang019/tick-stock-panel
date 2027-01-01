@@ -30,7 +30,7 @@ test('转强节点按当日回放，回到详情保留原图与原有诊断', as
   await fit(app)
   await click('endReplay')
   await nativeChart(page)
-  await click('vwPane:1')
+  await app.locator('[data-vw-quality] > summary').click()
   await app.locator('[data-vw-peer-list] > summary').click()
   await expect(app.locator('[data-vw-peer-list]')).toContainText('同行对比')
   await app.locator('[data-a^="jrPeer:"]').first().click()

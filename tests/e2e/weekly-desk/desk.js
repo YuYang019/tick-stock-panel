@@ -24,7 +24,10 @@ const test = base.extend({
         .locator('[data-a="' + action + '"]')
         .first()
         .click()
-    const tab = (i) => click('v:' + i)
+    const tab = async (i) => {
+      if(i===3 && !await app.locator('[data-a="v:3"]').count())await click('v:2')
+      await click('v:'+i)
+    }
     const capture = async (name, target = page) => {
       await page.evaluate(() => document.fonts.ready)
       await page.mouse.move(1, 1)
@@ -33,7 +36,7 @@ const test = base.extend({
       await info.attach(name, { path, contentType: 'image/png' })
     }
     await page.goto('/weekly-desk', { waitUntil: 'domcontentloaded' })
-    await expect(app.locator('.wp-reason').first()).toBeVisible({ timeout: 60000 })
+    await expect(app.locator('.fc-overview').first()).toBeVisible({ timeout: 60000 })
     await expect(app.locator('#week')).toHaveValue(day)
     expect((await verify.json()).lots).toEqual([])
     try {

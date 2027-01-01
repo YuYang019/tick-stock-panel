@@ -19,29 +19,36 @@ function sqJourney(z){
     <div class="sq-timeline">${steps.join('')}</div>
     <p>${note[z.status]}</p><details><summary>为什么固定这两个价位？</summary><p>最高价较此前 26 周最低周收上涨至少五成，盘中越过此前四周高点，周收却未站稳。记录当周高低点，后续四周不重画。含本周的四周内至少两次冲高未稳才提醒反复。量价无法证明谁在卖出。</p></details></section>`
 }
-function sqResponse(x,ui,tab){
-  if(!x.ready)return dgBlank(x.reason)
-  const v=x.response,p=x.previous,t=x.tracked.at(-1),a=x.retention
+function sqResponse(x,ui,mode){
+  const inline=mode==='inline'
+  if(!x.ready)return inline?'<small>'+esc(x.reason||'量价资料待补')+'</small>':dgBlank(x.reason)
+  const v=x.response,p=x.previous,t=x.tracked.at(-1),a=x.retention,z=x.dispute
   const high=rdLimit(ui,{r13:x.gain})===true
-  const focus=x.first?'本周首次突破':x.pre?'接近前高，尚未突破':high?'涨幅超限 · '+(sqStages[x.phase]||'形态待核'):'走势与同行'
-  const repair=z=>z?.drops?z.repaired+' / '+z.drops+' 次':'样本不足'
-  const prior=p?sqStrength(p)+' → '+sqStrength(v):sqStrength(v)
-  const note=t?`<p>${t.day} · ${sqSources[t.source]}　${sqOutcomes[t.status]}${t.confirmed?'（'+t.confirmed+'）':''}</p>`:''
-  const compare=a?`<p>从 ${a.day} 首破起，${a.retained<0?'周收已低于起点':a.retained===0?'周收回到起点':'仍保留期间最高涨幅的 '+dgSign(a.retained)}。当前相对起点 ${weeklyUI.ret(a.gain,1)}。</p>`:''
-  return `${tab==='hold'?sqJourney(x.dispute):''}
-    <section class="sq-summary">
-      <div class="dg-flex dg-spaced"><b>${tab==='hold'?'回落后能修复吗？':focus}</b>
-        <small>${tab==='hold'?'跌后三天内收回 · '+repair(x.repair):'此前 13 周高点 '+(x.barrier?weeklyUI.num(x.barrier)+' 元':'待补')}</small></div>
-      ${tab==='hold'?compare:note}
-      <div class="dg-flex sq-labels">${dgPill(sqStrength(v))}${dgPill(sqImpact(v),v.thin?'warn':'')}
-        ${tab==='entry'&&high?dgPill('涨幅超限 · 只观察','warn'):''}</div>
-      <details><summary>看量价变化与依据</summary>
-        <p>四周前至今　${prior}。${p?sqImpact(p)+' → '+sqImpact(v)+'。':''}</p>
-        <p>近 20 个交易日，同行上涨时跑赢 ${v.won_up} / ${v.up} 天，下跌时跑赢 ${v.won_down} / ${v.down} 天。用上一周的二级行业，剔除自身，至少十家。两类各满五天，且都过半才算涨跌都强。</p>
-        <p>日均成交额不低于前 20 日，且每单位成交额对应的涨幅中位数大于跌幅，才写上行更容易。缩量且上下波动都变得更容易，单独提示。涨跌样本各需五天。</p>
-        <p>前后两个 20 日，跌后三个交易日内收回原价　${repair(x.prior_repair)} → ${repair(x.repair)}。只看已满三天的下跌。${tab==='hold'?'保留涨幅按近 13 周最近一次首破后的最高周收计算。':''}</p>
-        ${tab==='hold'?note:compare}
-      </details>
+  const focus=x.first?'本周首次突破':x.pre?'接近前高，尚未突破':high?'超限观察 · '+(sqStages[x.phase]||'形态待核'):'近 20 日量价'
+  const repair=r=>r?.drops?r.repaired+' / '+r.drops+' 次':'样本不足'
+  const note=t?`<p>${esc(t.day)} · ${esc(sqSources[t.source])}　${esc(sqOutcomes[t.status])}${t.confirmed?'（'+esc(t.confirmed)+'）':''}</p>`:''
+  const compare=a?`<p>从 ${esc(a.day)} 首破起，${a.retained<0?'周收已低于起点':a.retained===0?'周收回到起点':'仍保留期间最高涨幅的 '+dgSign(a.retained)}。较起点 ${weeklyUI.ret(a.gain,1)}。</p>`:''
+  const labels=[v.dual==null?'':sqStrength(v),v.impact==null?'':sqImpact(v)].filter(Boolean)
+  const summary=labels.join(' · ')||(x.repair?.drops?'三天内修复 '+repair(x.repair):'样本不足')
+  const proof=`${p?'<p>四周前至今　'+sqStrength(p)+' → '+sqStrength(v)+'，'+sqImpact(p)+' → '+sqImpact(v)+'。</p>':''}
+    <p>最近 20 个交易日，同行上涨时跑赢 ${v.won_up} / ${v.up} 天，下跌时跑赢 ${v.won_down} / ${v.down} 天。同行按上周二级行业取中位数，剔除自身后至少十家。</p>
+    <p>跌后三天内收回原价　${repair(x.prior_repair)} → ${repair(x.repair)}。比较前后两个 20 日，只看已满三个交易日的下跌。</p>
+    <p>涨跌各满五天且都过半才算涨跌都强。日均成交额不低于前 20 日，单位成交额对应的涨幅中位数高于跌幅，才记为上行更容易。</p>`
+  if(inline){
+    const active=z&&!['expired','cancel'].includes(z.status)
+    const alert=z&&(z.repeat||z.status==='broken')
+    const range=active?vwFold(esc(sqAlert(z)||'分歧观察中'),weeklyUI.num(z.low)+' 至 '+weeklyUI.num(z.high)+' 元',
+      sqJourney(z),'data-vw-range'):''
+    const more=`<b>${esc(focus)}</b>${x.barrier?' · 此前 13 周高点 '+weeklyUI.num(x.barrier)+' 元':''}
+      ${note}${compare}${!active?sqJourney(z):''}${proof}`
+    return `${range?`<div class="${alert?'vw-warning':''}">${range}</div>`:''}
+      ${vwFold('量价变化',esc(summary),more,'data-vw-response')}`
+  }
+  if(mode==='entry')return note+compare
+  return sqJourney(z)+`<section class="sq-summary">
+    <div class="dg-flex dg-spaced"><b>${esc(focus)}</b><small>跌后三天内收回 · ${repair(x.repair)}</small></div>
+    ${labels.length?'<div class="dg-flex sq-labels">'+labels.map(t=>dgPill(t,v.thin&&t===sqImpact(v)?'warn':'')).join('')+'</div>':''}
+    <details><summary>看量价变化与依据</summary>${proof}</details>
     </section>`
 }
 function sqIndustry(r,s,ui){
@@ -88,7 +95,7 @@ function sqChanges(ui,s,result,held,add){
     item.read=ui.fcRead?.has(item.id)
   }
   if(ui.canFollow){
-    const followed=new Set([...held,...(ui.observed||[]),...(ui.dgBook?.latest(s.day)||[]).map(x=>x.symbol)])
+    const followed=new Set([...held,...(ui.watches||[]),...(ui.observed||[]),...(ui.dgBook?.latest(s.day)||[]).map(x=>x.symbol)])
     for(const k of followed){
       const z=r.risks[k]
       if(!z||z.status!=='broken'&&z.status!=='relief'&&!(z.repeat&&z.status==='open'))continue

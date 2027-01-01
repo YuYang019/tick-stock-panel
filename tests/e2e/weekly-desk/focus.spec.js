@@ -199,7 +199,7 @@ test('持仓风险先于市场，标为已看不能关闭持仓风控，上一�
   expect(previous<day).toBe(true)
   await prior.click()
   await expect(app.locator('.vw-title')).toContainText(stock,{timeout:60000})
-  await expect(app.locator('[data-a=back]')).toContainText('名单表现')
+  await expect(app.locator('[data-a=back]')).toContainText('推荐表现')
   await expect(app.locator('#week')).toHaveValue(previous)
   await expect(app.locator('[data-portfolio-detail]')).toHaveCount(0)
   await click('back')

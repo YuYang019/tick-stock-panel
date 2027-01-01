@@ -319,7 +319,7 @@ def _entry(days, high, close, f):
             _method(
                 "staged",
                 "已越过",
-                "首次收过起点周高价。分段试验另需核实首笔盈利和资金限制。",
+                "周收首次站上起点周高点。",
                 number(high[j]),
                 days[step],
             )

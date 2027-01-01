@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {createRequire} from 'node:module'
+const {JSDOM}=createRequire(new URL('../../frontend/package.json',import.meta.url))('jsdom')
 
-const src=(await Promise.all(['swing','layout','rules','alerts','recap','workbench','priority','participation','reading','screening']
+const src=(await Promise.all(['swing','layout','rules','alerts','recap','workbench','priority','participation','reading','guide-context','pulse','supply','guide-watch','screening','shortlist']
   .map(f=>readFile(new URL(f+'.js',import.meta.url),'utf8')))).join('\n')
-const {scPosition,scSelect,scApply,scChange,scAlerts,scBanner,scEvent,scTake,scNotice,scSpot,scNotes,rdRows,rdFacts,rdCapButton,wdLoadRules}=Function('esc',src+
-  '\nreturn {scPosition,scSelect,scApply,scChange,scAlerts,scBanner,scEvent,scTake,scNotice,scSpot,scNotes,rdRows,rdFacts,rdCapButton,wdLoadRules}')(String)
+const {sqWatch,scFilters,scOptions,scBatch,scLoad,wdShortSwitch,wdShortRows,wdShortView,scPosition,sqProgress,scSelect,scApply,scChange,scAlerts,scBanner,scEvent,scTake,scNotice,scSpot,scNotes,rdRows,rdFacts,rdCapButton,wdLoadRules}=Function('esc',src+
+  '\nreturn {sqWatch,scFilters,scOptions,scBatch,scLoad,wdShortSwitch,wdShortRows,wdShortView,scPosition,sqProgress,scSelect,scApply,scChange,scAlerts,scBanner,scEvent,scTake,scNotice,scSpot,scNotes,rdRows,rdFacts,rdCapButton,wdLoadRules}')(String)
 const keys=Array.from({length:12},(_,i)=>String(600001+i)+'.SH'),[a,b,c,d,e,f]=keys
 function fixture(){
   const day='2026-06-18',stocks={},waves={ends:['2026-05-22','2026-05-29','2026-06-05','2026-06-12',day],rows:{}}
@@ -76,7 +78,7 @@ test('本周达标用全市场和当前规则，保留综合榜外股票，账�
  assert.deepEqual(list(),[])
  assert.equal(JSON.stringify(rows),before)
 })
-test('六种筛选的证据独立，保留涨幅与风险提醒，龙头要求行业扩散',()=>{
+test('保留原有筛选，证据独立，保留涨幅与风险提醒，龙头要求行业扩散',()=>{
  const {s,ui,stocks,rows}=fixture()
  for(const k of [a,b,c])s.insights.rows[k]={signals:['leader']}
  s.quality.rows[a]={reading:{peers:8,up:5}}
@@ -216,4 +218,234 @@ test('距离排序在目的筛选中给出实际距离，涨幅限制是可选�
  assert.match(rdCapButton(ui),/aria-pressed="false".*只看 13 周涨幅 ≤ 50%/)
  ui.rdCap=true
  assert.match(rdCapButton(ui),/aria-pressed="true".*svg/)
+})
+
+function screens(){
+  const x=fixture(),{ui,s}=x
+  const radar={day:s.day,source_id:'now',ready:true,tracked:[],risks:{},over:[{symbol:d,phase:'base'}],
+    candidates:[
+      {symbol:a,gain:.12,gap:-.05,dual:true,impact:false},
+      {symbol:b,gain:.31,gap:-.01,dual:false,impact:true},
+      {symbol:c,gain:.27,gap:-.02,dual:true,impact:true},
+      {symbol:keys.at(-1),gain:.22,gap:-.09,dual:null,impact:null}
+    ]}
+  const watch={day:s.day,source_id:'now',ready:true,rows:[
+    {symbol:a,paths:['breakout'],anchor:s.day},
+    {symbol:b,paths:['base','staged'],anchor:'2026-05-22'},
+    {symbol:c,paths:['pullback'],anchor:'2026-06-05'}
+  ]}
+  s.source_id='now'
+  s.priority.lists.trend=[a,d]
+  ui.dg={peek:key=>({radar,watch})[key]}
+  return {...x,radar,watch}
+}
+
+test('按四类发现，保留原来筛选和全市场榜外股票，双向与冲击可分别查看',()=>{
+  const {s,ui,rows}=screens()
+  const group=scFilters(ui)
+  assert.deepEqual([...group.matchAll(/data-a="scPick:([^"]+)"/g)].map(x=>x[1]),['early','launch','leaders','risk'])
+  for(const label of ['潜伏观察','主升启动','强势龙头','风险预警'])assert(group.includes(label))
+  const source=JSON.stringify(s.shortlist.selected)
+  scApply(ui,'early')
+  const ids=kind=>{ui.scKind=kind;return scSelect(ui,s,rows).map(r=>r.symbol)}
+  assert.deepEqual(ids(''),[b,c,keys.at(-1),a])
+  assert.deepEqual(ids('dual'),[c,a])
+  assert.deepEqual(ids('impact'),[b,c])
+  assert.deepEqual(ids('both'),[c])
+  assert.deepEqual(ids(''),[b,c,keys.at(-1),a])
+  assert.equal(JSON.stringify(s.shortlist.selected),source)
+  scApply(ui,'turn')
+  assert.match(scFilters(ui),/scPick:early" aria-pressed="true"/)
+  scApply(ui,'hot')
+  s.stocks[d].r13=.65
+  assert.match(scSelect(ui,s,rows)[0].screen.text,/横盘/)
+  assert.equal(ui.rules.maxGain,.5)
+})
+
+test('主升启动汇总首破与趋势等形态，重复命中只列一次，不绕过大盘暂停',()=>{
+  const {s,ui,rows,watch}=screens()
+  s.market.state='dry'
+  scApply(ui,'launch')
+  const ids=kind=>{ui.scKind=kind;return scSelect(ui,s,rows).map(r=>r.symbol)}
+  assert.deepEqual(ids(''),[a,b,c,d])
+  assert.deepEqual(ids('trend'),[a,d])
+  assert.deepEqual(ids('breakout'),[a])
+  assert.deepEqual(ids('base'),[b])
+  assert.deepEqual(ids('staged'),[b])
+  assert.deepEqual(ids('pullback'),[c])
+  watch.day='2026-06-12'
+  assert.deepEqual(ids('breakout'),[])
+  assert.deepEqual(ids('trend'),[a,d])
+  scApply(ui,'ready')
+  assert.deepEqual(scSelect(ui,s,rows),[])
+})
+
+test('只取同周同源的候选与分歧，收复、资料中断、到期不会误报',()=>{
+  const {s,ui,rows,radar}=screens()
+  radar.risks={
+    [a]:{status:'broken',repeat:true,low:10},
+    [b]:{status:'open',repeat:true,low:12},
+    [c]:{status:'relief',repeat:true},
+    [d]:{status:'cancel',repeat:true},
+    [e]:{status:'expired',repeat:true},
+    [f]:{status:'open',repeat:false}
+  }
+  ui.summary={held:[{symbol:keys.at(-1),weak:true}]}
+  scApply(ui,'risk')
+  const ids=kind=>{ui.scKind=kind;return scSelect(ui,s,rows).map(r=>r.symbol)}
+  assert.deepEqual(ids(''),[keys.at(-1),a,b])
+  assert.deepEqual(ids('broken'),[a])
+  assert.deepEqual(ids('repeat'),[b])
+  radar.source_id='old'
+  assert.deepEqual(ids(''),[keys.at(-1)])
+  scApply(ui,'early')
+  assert.deepEqual(ids(''),[])
+  radar.source_id='now';radar.ready=false
+  assert.deepEqual(ids(''),[])
+  assert.equal(ui.rules.maxGain,.5)
+})
+
+test('自动观察按原批次区分等待、确认、到期和中断，重建不作实录',()=>{
+  const {s,ui,radar}=screens()
+  const first={symbol:a,source:'saved',day:'2026-06-05',age:2,status:'waiting'}
+  radar.tracked=[first,{...first,age:0,day:s.day},
+    {...first,symbol:b,source:'rebuilt',status:'confirmed',confirmed:'2026-06-12'},
+    {...first,symbol:c,source:'revised',status:'missing'},
+    {...first,symbol:d,age:4,status:'expired',day:'2026-05-22'}]
+  const labels=sqProgress(scBatch(ui,s,'radar'))
+  assert.match(labels.get(a),/第 2 周/)
+  assert.match(labels.get(b),/重建.*06-12.*首破/)
+  assert.match(labels.get(c),/修订.*中断/)
+  assert.match(labels.get(d),/到期/)
+  radar.day='2026-06-12'
+  assert.equal(sqProgress(scBatch(ui,s,'radar')).size,0)
+})
+
+test('名单缺数允许手动重试，切周不覆盖新的内容',async()=>{
+  const {s,ui,rows,radar}=screens()
+  scApply(ui,'early')
+  let batch,resolve,updates=0,calls=0
+  const dg=ui.dg={
+    peek:()=>batch,
+    read:async(topic,q,refresh)=>{
+      calls++
+      assert.equal(topic,'radar')
+      if(!refresh)throw Error('missing')
+      batch=await new Promise(done=>resolve=done)
+    }
+  }
+  let current=true
+  const render=()=>updates++
+  const run=refresh=>scLoad(dg,'radar',()=>current,render,refresh)
+  await run(false)
+  assert.equal(updates,1)
+  assert.equal(calls,1)
+  const meta={}
+  assert.deepEqual(scSelect(ui,s,rows,meta),[])
+  assert.equal(meta.retry,'radar')
+  await run(false)
+  assert.equal(calls,1)
+  const retry=run(true)
+  current=false
+  resolve(radar)
+  await retry
+  assert.equal(calls,2)
+  assert.equal(updates,1)
+})
+
+test('潜伏观察和主升启动共用排序、二级行业搜索与原榜，跟踪结果落在对应股票旁',()=>{
+  const {s,ui,rows,radar}=screens()
+  Object.assign(ui,{rounds:{},view:1,shortView:'market',shortPage:0,shortKeyword:'',preferences:{}})
+  Object.assign(s.shortlist,{items:rows,full:12,previous_day:'2026-06-12',history_complete:true})
+  for(const [i,z] of rows.entries()){
+    const symbol=z.symbol
+    s.stocks[symbol].l2_name=i<2?'同一行业':'其他行业'
+    const score={total:60+i,coverage:100,parts:[25,15,10,5,5+i]}
+    s.insights.rows[symbol]={weekly:{stage:'测试'},signals:[],scores:{general:score}}
+    Object.assign(z,{ranks:{},score,stage:'测试'})
+  }
+  radar.tracked=[{symbol:b,source:'saved',day:'2026-06-05',age:2,status:'waiting'}]
+  const header=wdShortSwitch(ui,s)
+  assert.match(header,/潜伏观察.*主升启动.*强势龙头.*风险预警/)
+  assert.match(header,/short:market/)
+  assert.doesNotMatch(header,/data-a="rt:/)
+  const more=wdShortSwitch({...ui,proOpen:true},s)
+  assert.equal((more.match(/data-a="rt:/g)||[]).length,7)
+  assert.match(more,/short:original/)
+  assert.match(more,/启动预警/)
+  scApply(ui,'early')
+  assert.match(scOptions(ui),/dg:watch:tracked/)
+  assert.match(scOptions(ui),/scPick:turn/)
+  ui.shortKeyword='同一行业';ui.sortBy='score'
+  assert.deepEqual(wdShortRows(ui,s).map(x=>x.symbol),[b,a])
+  ui.shortKeyword=''
+  assert.deepEqual(wdShortRows(ui,s).map(x=>x.symbol),[keys.at(-1),c,b,a])
+  const markup=wdShortView(ui,s,()=>'<i/>').results()
+  assert.match(markup,/跟踪第 2 周/)
+  assert(markup.includes(keys.at(-1)))
+  assert.equal((markup.match(/跟踪第 2 周/g)||[]).length,1)
+  assert.equal(s.shortlist.rows.has(keys.at(-1)),false)
+  scApply(ui,'launch')
+  assert.equal(ui.sortBy,'')
+  assert.match(scOptions(ui),/dg:watch:paths/)
+  assert.match(scOptions(ui),/scPick:ready/)
+})
+
+test('观察抽屉只取所选资料，切页丢弃晚到结果，返回仍在原页，失败可重试',async()=>{
+  const {ui,s,watch,radar}=screens()
+  const node=new JSDOM('<main></main>').window.document.querySelector('main')
+  const v={full:true},calls=[]
+  const requests=[]
+  const opts={alive:()=>true,changed:()=>{},service:{peek:()=>null,read:(topic,q,refresh)=>{
+    calls.push([topic,!!refresh])
+    return new Promise((resolve,reject)=>requests.push({resolve,reject}))
+  }}}
+  Object.assign(radar,{weeks:['2026-06-12',s.day],picks:{pre:[]},source:'saved',
+    candidates:keys.map((symbol,i)=>({symbol,gap:-.01,gain:.5-i/100,dual:true,impact:true}))})
+  watch.coverage={total:12,valid:12}
+  const settle=()=>new Promise(resolve=>setImmediate(resolve))
+  const open=force=>sqWatch(node,v,s,ui,opts,force)
+  const pending=open(false)
+  assert.deepEqual(calls,[['radar',false]])
+  assert.equal(node.getAttribute('aria-busy'),'true')
+  node.querySelector('[data-sq-section="paths"]').click()
+  assert.deepEqual(calls.at(-1),['watch',false])
+  requests[1].resolve(watch)
+  await settle()
+  assert(node.querySelector('[data-dg-stocklist]'))
+  node.querySelector('[data-sq-section="pre"]').click()
+  requests[0].resolve({ready:false,reason:'过期结果'})
+  await pending
+  assert(!node.textContent.includes('过期结果'))
+  requests[2].resolve(radar)
+  await settle()
+  assert(!node.hasAttribute('aria-busy'))
+  node.querySelector('[data-sq-result]').scrollIntoView=()=>{}
+  node.querySelector('[data-sq-page="1"]').click()
+  assert.equal(v.p,1)
+  const previous=node.querySelector('[data-dg-open]').dataset.dgOpen
+  const restore=open(false)
+  requests[3].reject(Error('暂不可用'))
+  await restore
+  assert(node.querySelector('[data-dg-retry]'))
+  const retry=open(true)
+  assert.deepEqual(calls.at(-1),['radar',true])
+  requests[4].resolve(radar)
+  await retry
+  assert.equal(node.querySelector('[data-dg-open]').dataset.dgOpen,previous)
+  assert.equal(node.querySelectorAll('[data-dg-open]').length,2)
+  scApply(ui,'early')
+  ui.scKind='both'
+  const next={section:'tracked'}
+  const batch=sqWatch(node,next,s,ui,opts,false)
+  requests[5].resolve(radar)
+  await batch
+  assert(node.querySelector('[data-sq-opt=dual]').checked)
+  assert(node.querySelector('[data-sq-opt=impact]').checked)
+  node.querySelector('[data-sq-opt=dual]').click()
+  assert.equal(next.dual,false)
+  const back=sqWatch(node,next,s,ui,opts,false)
+  requests[6].resolve(radar)
+  await back
+  assert.equal(node.querySelector('[data-sq-opt=dual]').checked,false)
 })

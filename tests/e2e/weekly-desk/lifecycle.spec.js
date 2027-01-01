@@ -70,6 +70,7 @@ test('双均线与公开节点同源，历史回放截断、导出隔离、回�
 test('本周变化与完整榜分开，按来源保留筛选', async ({desk})=>{
   const {app, click, tab} = desk
   await expect(app.locator('.wb-changed')).not.toContainText('正在核对')
+  await app.locator('.wd-aux > summary').click()
   await click('lifeChanges')
   const filter=app.locator('[data-wb=waveFilter]')
   await expect(filter).toHaveValue('changes')
@@ -144,7 +145,7 @@ test('沉寂后放量转强在本周出现，不提前显示三周承接', async
   await expect(item).toContainText('股性转强')
   await item.locator('.ws-name').click()
   await nativeChart(page)
-  await click('vwPane:1')
+  await app.locator('[data-vw-quality] > summary').click()
   await app.locator('[data-vw-evidence] > summary').click()
   const card=app.locator('[data-shift-proof]')
   await expect(card).toContainText(day)

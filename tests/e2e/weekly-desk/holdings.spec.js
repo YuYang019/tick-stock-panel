@@ -8,9 +8,11 @@ test('登记、非必填资金、多笔修改、逐笔删除、刷新与空仓',
   const funds = app.locator('[data-calc]')
   const board = app.locator('[data-board]')
   const stock = board.locator('[data-idx]').filter({ hasText: '600000.SH' })
-  const checkAdvice = []
+  const checkAdvice = [], paper = []
   page.on('request', (r) => {
-    if (new URL(r.url()).pathname.endsWith('/research.weekly-desk/advice')) checkAdvice.push(r.method())
+    const path = new URL(r.url()).pathname
+    if (path.endsWith('/research.weekly-desk/advice')) checkAdvice.push(r.postDataJSON())
+    if (path.startsWith('/api/paper/')) paper.push(path)
   })
   const add = async (qty, cost) => {
     await app.locator('[data-add-lot]').click()
@@ -21,6 +23,8 @@ test('登记、非必填资金、多笔修改、逐笔删除、刷新与空仓',
     await expect(dialog).toBeHidden()
   }
   await tab(2)
+  await expect(app.locator('[data-book],a[href="/paper"],[data-stress],[data-trades]')).toHaveCount(0)
+  await expect(app.locator('.wd-book')).not.toContainText(/模拟盘|同跌|情景|试算/)
   await click('rules')
   await app.locator('[name=slots]').fill('5')
   await app.locator('[name=entry]').fill('50')
@@ -45,8 +49,14 @@ test('登记、非必填资金、多笔修改、逐笔删除、刷新与空仓',
   await app.locator('[data-open-calc]').click()
   await funds.locator('[data-budget-peak]').fill('105000')
   await funds.locator('[data-budget-verified]').click()
-  await expect(app.locator('.tp-table')).toBeVisible()
-  expect(checkAdvice).toEqual(['POST'])
+  await expect(app.locator('[data-funds]')).toContainText('4.76%')
+  await expect(app.locator('.tp-table,[data-trades]')).toHaveCount(0)
+  await expect.poll(() => checkAdvice.length).toBe(1)
+  expect(checkAdvice[0].watch).toEqual([])
+  expect(checkAdvice[0].positions).toHaveLength(1)
+  expect(checkAdvice[0].positions[0].symbol).toBe('600000.SH')
+  await expect(stock).toContainText('100 股')
+  await nativeChart(page)
   await app.locator('[data-clear-money]').click()
   await add('200', '85')
   await expect(stock).toContainText('300 股')
@@ -89,6 +99,7 @@ test('登记、非必填资金、多笔修改、逐笔删除、刷新与空仓',
   await click('prev')
   await expect(app.locator('#personal')).toContainText('历史周不引用当前账户')
   await expect(app.locator('[data-add-lot],[data-delete-lot]')).toHaveCount(0)
+  expect(paper).toEqual([])
 })
 
 test('手机上处理带提醒批次，删除后只清除关联提醒', async ({ desk, page }) => {
@@ -118,6 +129,16 @@ test('手机上处理带提醒批次，删除后只清除关联提醒', async ({
   for (const width of [1280, 940, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
     await fit(app)
+    // Scrolling checks miss tabs whose labels overlap within a flex row.
+    const overlap = await app.locator('.wd-personal button:visible').evaluateAll((nodes) => {
+      const boxes = nodes.map((node) => node.getBoundingClientRect())
+      return nodes.flatMap((a, i) => nodes.slice(i + 1).filter((_, delta) => {
+        const x = boxes[i], y = boxes[i + 1 + delta]
+        return Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 &&
+          Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1
+      }).map((b) => a.textContent + ' / ' + b.textContent))
+    })
+    expect(overlap, '个人导航存在遮挡，视口宽度 ' + width).toEqual([])
     if (width === 390) await capture('mobile-holdings')
     await app.locator('[data-delete-lot]').click()
     const dialog = app.locator('[data-lot-form]')

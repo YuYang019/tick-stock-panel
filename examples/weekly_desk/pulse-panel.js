@@ -1,8 +1,9 @@
 function pdSwitch(action,label,on){
   return `<button type="button" data-a="${action}" aria-pressed="${on}">${esc(label)}</button>`
 }
-function pdStage(g){
-  return weeklyUI.tag(esc(g.stage),g.weak||g.stage==='分化'?'amber':'blue')
+function pdStage(g,p){
+  const phase=p&&typeof pdReadingPhase==='function'?pdReadingPhase(g,!!p.follow):''
+  return weeklyUI.tag(esc(phase?pdPhaseLabels[phase]:g.stage),g.weak||g.stage==='分化'?'amber':'blue')
 }
 function pdCardNote(p,g,first){
   const j=pdCohort(p,g),m=g.stats
@@ -24,6 +25,12 @@ function pdRail(ui,s,state=pdSelected(ui,s)){
   const switches=[['front','重点方向'],['first','新入围 '+(first.length||!unknown?first.length:'待补')],['all','全部 '+active.length]]
   if(old||section==='history')switches.push(['history','历史概念 '+old])
   const buttons=switches.map(([id,label])=>pdSwitch('pdSection:'+id,label,section===id)).join('')
+  const phases=pdPhaseGroups(active,!!p.follow)
+  const byPhase=Object.hasOwn(pdPhaseLabels,section)
+  const scope=`<select class="select pd-phase" data-pd-phase aria-label="按方向状态查看">
+    <option value="front">按状态查看</option>
+    ${Object.entries(pdPhaseLabels).map(([key,name])=>`<option value="${key}" ${section===key?'selected':''} ${phases[key].length?'':'disabled'}>${name} · ${phases[key].length}</option>`).join('')}
+  </select>`
   const rows=pdSection(ui,s,section).slice()
   if(section==='front'&&selected&&!selected.history&&!rows.some(a=>a.index===selected.index))rows.push(selected)
   const find=section==='all'?`<input class="field" data-pd-direction type="search" aria-label="搜索方向或股票" placeholder="方向、股票名称或代码" value="${esc(ui.pdQuery)}">`:''
@@ -31,14 +38,18 @@ function pdRail(ui,s,state=pdSelected(ui,s)){
     section==='history'?'概念成分过期或缺组，留作查阅。':''
   const empty=section==='first'?(unknown?'暂不能判断是否有新入围方向':'本周没有新入围的三级行业'):
     section==='all'&&ui.pdQuery?'未找到相关方向':'暂无符合偏好的方向'
+  const cardNote=a=>{
+    const leaders=a.history?[]:pdLeads(ui,s,a.g).slice(0,2)
+    return leaders.length?leaders.map(k=>s.stocks[k]?.name||k).join(' · '):pdCardNote(p,a.g,section==='first')
+  }
   const cards=rows.map(a=>`<button data-a="pdGroup:${a.index}" aria-pressed="${selected?.index===a.index}">
-    <span><b>${esc(a.name)}</b>${pdStage(a.g)}</span>
-    <small>${esc(pdCardNote(p,a.g,section==='first'))}</small></button>`).join('')
+    <span><b>${esc(a.name)}</b>${pdStage(a.g,a.history?null:p)}</span>
+    <small>${esc(cardNote(a))}</small></button>`).join('')
   const open=ui.pdRailOpen||!state.g
   return `<div class="pd-rail${open?' pd-open':''}">
     ${state.g?`<button class="pd-toggle link" type="button" data-a="pdToggleRail" aria-expanded="${!!open}">${open?'收起方向':'切换方向'}${weeklyUI.ic('down',12)}</button>`:''}
     <div class="pd-filters" role="group" aria-label="方向范围">${buttons}</div>
-    ${find}${note?`<p class="pd-why">${esc(note)}</p>`:''}
+    ${section==='front'||byPhase?scope:''}${find}${note?`<p class="pd-why">${esc(note)}</p>`:''}
     <div class="pd-left">${cards||`<p role="status" class="empty">${empty}</p>`}</div>
     ${section==='front'?pdDupeLink(ui,s):''}</div>`
 }
@@ -117,13 +128,14 @@ function pdPanel(ui,s){
     `<div class="pd-tabs flex wrap">${selected.bundle.map((v,i)=>pdSwitch('pdPart:'+i,v.name+' '+v.keys.length,i===part)).join('')}
       ${pair?btn('pdBranchCompare','对比两组','','link'):''}</div>`
   const [headline,detail]=pdStatus(p,g)
-  return wrap(`<div class="row wrap"><div class="flex wrap"><h2>${esc(title)}</h2>${pdStage(g)}</div>
+  return wrap(`<div class="row wrap"><div class="flex wrap"><h2>${esc(title)}</h2>${pdStage(g,selected.history?null:p)}</div>
     <div class="flex wrap">${study?btn('mrTask','深研方向','agent','btn primary'):''}${btn('pdCompare','同屏对照','','link')}${btn('pdExport','导出依据','','link')}</div></div>
     ${pdHistoryNote(p,selected)}${sub}<h3 class="pd-headline">${esc(headline)}</h3><p>${esc(detail)}</p>
     ${pdCharts(p,g)}${pdPeerLink(ui,s,selected,g)}
     ${pdWatch(ui,s,g)}
     <div class="hint mt"><b>下次看　</b>${target?esc(s.stocks[target].name||target)+esc(pdLevel(p.stocks[target]))+' ':''}${pdNext(p,g)}</div>
-    <details class="mt sm"><summary>判断依据与原始样本</summary>${pdPrior(ui,s,g)}${pdReason(p,g)}
+    <details class="mt sm"><summary>判断依据与原始样本</summary>
+      <p>原判断为「${esc(g.stage)}」。按状态查看只分组，不改变推荐。持续扩散要求已在扩散且最近两次均过半站上十周线。高位分化指四周上涨、原判断分化，线上占比曾到三分之二又回落至少 15 个百分点。新入围或四周上涨且线上占比从起点增加至少 15 个百分点并过半，列为开始转强。季度走弱后的反弹单列。无法归类时保留原状态。</p>${pdPrior(ui,s,g)}${pdReason(p,g)}
       <div class="pd-width-detail">${pdWidths(p,g)}</div>
       <p>三级行业和概念独立筛查。周收时四周上涨和站上十周线的股票各过半，成交份额高于此前四周，才观察能否扩散。季度深跌的方向单列复核。</p>
       <p>周中相对周收。放量突破同时要求收盘超过截至周收的 13 周最高价，且本周日均成交额高于此前四周（${p.sessions} 个交易日）。新增和退出仅比较前后两个交易日都可核对的股票。</p>

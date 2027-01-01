@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 
-const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','book','holdings','relative','review','layout','quality','recap','participation','priority','insights','ledger','diagnosis','research','desk-style','rules','advice','trade-panel','alerts','desk'].map(
+const source=(await Promise.all(['weekly_desk','phase','swing','discovery','changes','hub','candles','decisions','watch-research','lead','risk','book','holdings','relative','review','layout','quality','recap','participation','priority','insights','ledger','diagnosis','research','desk-style','rules','advice','alerts','desk'].map(
   k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
 const harness=source+`
 let document
@@ -90,6 +90,8 @@ test('an older research cutoff offers explicit replay and keeps the current inde
   assert.match(root.textContent,/市值缺失/)
   assert.match(root.textContent,/4567\.89/)
   assert.ok(!api.calls.some(k=>k.startsWith('swing?')))
+  click('[data-a="v:2"]')
+  assert.match(root.querySelector('[data-a="v:3"]').textContent,/往期名单/)
   click('[data-a="coveredWeek"]')
   await tick()
   assert.ok(api.calls.some(k=>k.startsWith('swing?as_of='+dateAt(-1))))
@@ -204,44 +206,41 @@ test('late results do not replace a newer week or re-open private views',async t
  assert.equal(f.api.calls.some(c=>c.includes('holding')),false)
 })
 
-test('holds, quote and risk controls in shell',async t=>{
+test('registered lots only, weekly prices and risk detail return without paper account access',async t=>{
   const f=fixture(t);if(!f)return
-  let n=0
-  f.api.paperAccounts=async()=>({accounts:[{id:'test'}]})
+  let n=0,paperReads=0
+  f.api.paperAccounts=f.api.paperOverview=async()=>{++paperReads;throw Error('unexpected paper query')}
   f.api.lotsList=async()=>{++n;return {lots:[{symbol:codes[0],buy_date:end,qty:300,cost_price:22}]}}
-  f.api.paperOverview=async id=>({account_id:id,initialized:true,total:15000,holdings:[{symbol:codes[0],qty:300,avg_cost:22,market_value:10600}]})
   const {root,mounted,click,find}=f.mount()
   await tick()
   assert.equal(n,0)
   click('[data-a="v:2"]')
   await tick()
   assert.equal(n,1)
-  assert.equal(find('[data-book]').options.length,2)
+  assert.equal(find('[data-book],[data-shock],[data-trades],a[href="/paper"]'),null)
+  assert.doesNotMatch(find('#personal').textContent,/模拟盘|持仓来源|压力情景/)
   assert.deepEqual([...mounted.values()].map(p=>p.mode).sort(),['detail','mini'])
   assert.equal(find('[data-plot]').dataset.plot,codes[0])
   click('[data-decide]')
   assert.ok(find('[role="dialog"]'))
   click('[data-a="close"]')
-  const book=find('[data-book]')
-  book.value='test'
-  await book.onchange()
-  assert.equal(find('[data-budget-assets]'),null)
-  assert.match(root.querySelector('main').textContent,/10,600/)
   click('[data-inspect]')
   await tick()
-  assert.equal(find('[data-book]'),null)
+  assert.equal(find('.wd-book'),null)
   assert.equal(mounted.size,1)
   click('[data-a="back"]')
   await tick()
-  assert.equal(find('[data-book]').value,'test')
+  assert.match(find('.wh-row[data-idx]').textContent,/300 股/)
+  assert.equal(n,2)
   click('[data-a="booktab:2"]')
   assert.equal(mounted.size,0)
   click('[data-a="prev"]')
   await tick()
   click('[data-a="booktab:0"]')
   await tick()
-  assert.equal(find('[data-book]'),null)
-  assert.equal(n,1) // Restoring the selected paper account does not read private lots.
+  assert.equal(find('.wd-book'),null)
+  assert.equal(n,2)
+  assert.equal(paperReads,0)
 })
 
 test('a late industry report preserves active search and can be retried independently',async t=>{
@@ -362,22 +361,19 @@ test('alert tab shares filters, stars and the host chart without promoting a war
   assert.equal(accounts,0)
 })
 
-test('an account is verified once for the current ledger, cash is shared, and a new window cannot change formal picks',async t=>{
+test('actual account checks exclude starred candidates, preserve cash, and never change formal picks',async t=>{
   const f=fixture(t);if(!f)return
   const request=f.api.extensionRequest
   const lots=[]
   f.api.lotsList=async()=>({lots})
-  f.api.paperAccounts=async()=>({accounts:[]})
+  const verified=[]
   f.api.extensionRequest=async(id,path,init)=>{
     if(path.startsWith('advice?')){
       const {assets,cash,watch,rules,positions,source_id}=JSON.parse(init.body)
       assert.deepEqual(positions,[])
-      assert.deepEqual(watch,[codes[0]])
+      verified.push({watch,positions,assets,cash})
       assert.equal(init.method,'POST')
-      const target=rules.entry===.2?500:400
-      return {meta:{day:end,source_id},assets,cash,rules,ready:true,budget:{marketLabel:'强市'},invested:0,reference:target*40,
-        items:[{symbol:codes[0],name:names[0],value:0,qty:0,target,delta:target,price:40,
-          action:'买入',weeks:10,reason:'趋势确认',limit:target*40,line:30,prev:29}]}
+      return {meta:{day:end,source_id},assets,cash,rules,ready:true,budget:{marketLabel:'强市'},invested:0,reference:0,items:[]}
     }
     const r=await request(id,path)
     const market={day:end,state:'up',close:105,ma10:102,ma20:100,ma20_prev:98,return4:.03,volume_ratio:1}
@@ -403,20 +399,23 @@ test('an account is verified once for the current ledger, cash is shared, and a 
   find('[data-budget-peak]').value='100000'
   click('[data-budget-verified]')
   await tick()
-  assert.equal(find('.tp-size').textContent,'买入 500 股')
+  assert.deepEqual(verified,[{watch:[],positions:[],assets:100000,cash:100000}])
+  assert.equal(find('.tp-size,[data-trades],.tp-table'),null)
+  assert.match(find('[data-funds]').textContent,/100,000.00/)
   click('[data-a="v:0"]')
   assert.match(find('.recap-pair').textContent,/当前空仓/)
   assert.equal(find('.recap-position'),null)
   click('[data-a="v:2"]')
   await tick()
-  click('[data-span="40"]')
-  assert.equal(find('[data-mode="plan"]').dataset.bars,'40')
+  assert.equal(find('[data-mode="plan"]'),null)
+  assert.equal(find('[data-budget-assets]').value,'100000')
   click('[data-a="rules"]')
   find('[name="entry"]').value='16'
   find('[name="trendWeeks"]').value='6'
   click('.wd-rules [type="submit"]')
   await tick()
-  assert.equal(find('.tp-size').textContent,'买入 400 股')
+  assert.equal(find('.tp-size,[data-trades],.tp-table'),null)
+  assert(verified.length>1&&verified.every(v=>!v.watch.length&&v.cash===100000))
   assert.ok(f.api.calls.find(c=>c.includes('trend_weeks=6')))
   assert.equal(f.api.calls.filter(c=>c.startsWith('swing?')).length,1)
   click('[data-a="v:1"]')
@@ -838,8 +837,7 @@ function mockBook(t){
     lots.splice(lots.findIndex(x=>x.id===id),1)
     return {ok:true}
   }
-  api.paperAccounts=async()=>({accounts:[{id:'demo'}]})
-  api.paperOverview=async()=>({account_id:'demo',total:10000,holdings:[{symbol:codes[0],qty:100,avg_cost:30,market_value:4000}]})
+  api.paperAccounts=api.paperOverview=async()=>calls.push('paper')
   api.extensionRequest=async(id,path,options)=>{
     if(path.startsWith('advice?')){calls.push('advice');throw Error('no funds')}
     const r=await request(id,path,options)
@@ -894,7 +892,7 @@ test('funds optional, grouped cost uses raw prices, a single deletion cannot rem
   assert.equal(find('.recap-position'),null)
 })
 
-test('changed lots require a refresh, failed deletes never remove visible rows, paper stays read only',async t=>{
+test('changed lots require a refresh, failed deletes never remove visible rows, paper remains isolated',async t=>{
   const h=mockBook(t);if(!h)return
   const {click,find,calls}=h
   await tick()
@@ -915,6 +913,7 @@ test('changed lots require a refresh, failed deletes never remove visible rows, 
   assert.match(find('[data-lot-form] [role=alert]').textContent,/未确认删除/)
   assert.match(find('.wh-row[data-idx]').textContent,/400 股/)
   click('[data-lot-form] [data-cancel]')
-  const book=find('[data-book]');book.value='demo';await book.onchange()
-  assert.equal(find('[data-delete-lot],[data-change-lot],[data-add-lot]'),null)
+  assert.equal(find('[data-book]'),null)
+  assert.ok(find('[data-add-lot]'))
+  assert.deepEqual(h.lots.map(r=>r.id),['lot_a','lot_b'])
 })

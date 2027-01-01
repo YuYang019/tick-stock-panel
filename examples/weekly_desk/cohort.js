@@ -66,10 +66,9 @@ function crTrades(ledger,k,from,until){
   if(!events.length&&!cycles.length&&!opened)return '导入的个人流水未见这段持有或成交。不能据此推断原因。'
   const time=events.map(a=>a.day+' '+a.action).join(' → ')
   const lines=cycles.map(c=>{
-    const diff=c.sales>1&&Number.isFinite(c.hold_delta)?'。假设未提前减仓并持有至末笔卖价，差额 '+num(c.hold_delta)+' 元':''
     const after=c.through&&c.through<=until?'。退出后 13 周股价 '+pct(c.after_13,2):'。退出后 13 周资料未齐'
     const again=c.next_entry&&c.next_entry<=until?'，'+c.next_entry+' 已再入':'，未见随后再入记录'
-    return c.start+' 至 '+c.exit+' 完整周期净利 '+num(c.net)+' 元，首仓 '+num(c.first)+' 元，加仓 '+num(c.extra)+' 元'+diff+after+again
+    return c.start+' 至 '+c.exit+' 完整周期净利 '+num(c.net)+' 元，首仓 '+num(c.first)+' 元，加仓 '+num(c.extra)+' 元'+after+again
   })
   return [time,...lines,opened?'有未平仓位，未结算盈亏。':''].filter(Boolean).join('。')
 }
@@ -110,7 +109,6 @@ function crCard(ui,s,v,k,shot,record){
     ${pair('起点时的名单',(v.public?rank+'，':'')+path+first+'。'+(v.covered.length<v.days.length?'部分周榜缺档，首次仅指可查周次。':''))}
     ${pair('后续价格',fact+(x.dip?' 首次跌两成 '+x.dip+'。':'')+(x.verdict?' 先后结果为“'+crVerdict(x)+'”。':''))}
     ${v.participation?pair('趋势条件与开盘',crCondition(v,x)):''}
-    <div><b>起点时的模拟基线</b><div data-sq-review="${esc(k)}">正在核对当周条件和空位…</div></div>
     ${record?pair('本机展示与操作',crReason(k,shot,v)+'。'+(record.opened.includes(k)?'当周有主动打开记录。':'没有当周打开记录，不能推断是否阅读。'))+
       pair('当时的限制',shot?.limits?.[k]||'没有记录到具体限制，交易资格未知。')+
       pair('我的判断',crDecision(ui,k,v.start))+
@@ -126,12 +124,12 @@ function crControls(state,record,v){
       const time=new Date(shot.at+8*3600000).toISOString().slice(5,16).replace('T',' ')
       return '<option value="'+i+'" '+(state.i===i?'selected':'')+'>'+(i===0?'首次':i===record.shots.length-1?'最近':'第 '+(i+1)+' 次')+' · '+time+'</option>'
     }).join('')}</select></label>`:''
-  return `<div class="row wrap cr-controls"><div class="flex wrap"><h2>名单表现</h2>
+  return `<div class="row wrap cr-controls"><div class="flex wrap"><h2>${state.deep?'起始周':'推荐表现'}</h2>
     ${crPeriods.map(n=>tab('weeks',n,n+' 周',state.n===n)).join('')}</div>
-    <div class="flex wrap">${state.lens==='compare'?'':tab('pool','public','公开优先十只',!state.home)}${record&&state.lens!=='compare'?tab('pool','local','当时首页',state.home):''}</div></div>
-    ${crLens(state)}
+    <div class="flex wrap">${state.deep?'':tab('pool','public','公开优先十只',!state.home)}${record&&!state.deep?tab('pool','local','当时首页',state.home):''}</div></div>
+    ${state.deep?'':crLens(state)}
     ${day?`<div class="row wrap cr-meta"><small>${day} 起点 · 截至 ${v.days.at(-1)} · 固定名单，不补位</small>${select}</div>`:''}
-    ${origin&&state.lens!=='compare'?crDifference(origin,v,state.home):''}`
+    ${origin&&!state.deep?crDifference(origin,v,state.home):''}`
 }
 function crDifference(shot,v,home){
   const name=k=>esc(v.rows[k]?.name||k)
@@ -167,7 +165,7 @@ function crScan(ui,v,state,record,shot){
   const pages=Math.max(1,Math.ceil(list.length/10)),pg=state.page=Math.min(pages-1,state.page)
   const tabs=[['winners','曾涨 ≥50%'],...(v.public?[['missed','起点未入十只']]:[]),['loss','曾跌 ≥20%'],['all','全池']]
   return `<section class="panel cr-scan gap" data-cr-scan>
-   <div class="row wrap"><h2>大赢家与遗漏</h2><button class="link" data-cr-scan-toggle>收起复核</button></div>
+   <div class="row wrap"><h2>大牛股遗漏</h2><button class="link" data-a="reviewHome">返回推荐表现</button></div>
    <p>起点股票池 ${all.length} 只，${full.length} 只周收完整。期间有 <b>${wins.length}</b> 只曾涨至少 50%。${v.public?'':'缺起始周公开榜，不能判断遗漏。'}</p>
    ${crCoverage(ui,v,wins,shot,record)}
    <div class="row wrap"><div class="flex wrap">${tabs.map(([key,label])=>`<button class="ch ${key===state.scope&&!query?'on':''}" data-cr-scope="${key}">${label}</button>`).join('')}</div>
@@ -187,8 +185,8 @@ function crScan(ui,v,state,record,shot){
 }
 function crMount(node,ctx,s,ui,restorePosition){
   const {btn}=weeklyUI
-  const state=ui.cwReview||={n:1,lens:'base',method:'S10',budget:3,home:false,i:0,deep:false,key:'',scope:'winners',page:0,query:''}
-  state.lens ||= 'base'
+  const state=ui.cwReview||={n:1,lens:'base',home:false,i:0,deep:false,key:'',scope:'winners',page:0,query:''}
+  if(state.lens!=='path')state.lens='base'
   let v=null,token=0,closed=false,complete=false,recovery=''
   const alive=id=>!closed&&id===token&&node.isConnected
   function show(scroll=false){
@@ -202,25 +200,22 @@ function crMount(node,ctx,s,ui,restorePosition){
     const retry=recovery==='working'?'':'<button class="link" data-cr-rebuild>按当时行情重建</button>'
     const local=record&&!record.shots.length?(ui.cw.off?'本机留存已关闭。':ui.cw.failed?'本机记录暂不可读。':'本机没有当周首页记录，不能用当前偏好还原。'):''
     const head=crControls(state,record,v)
-    const list=state.lens==='compare'?crChoices(state,v,recovery):pending?'<div class="fc-quiet">'+local+'</div>':
+    const list=state.deep?'':pending?'<div class="fc-quiet">'+local+'</div>':
       !state.home&&partial?'':!rows.length?'<div class="fc-quiet">本次名单没有股票。</div>':
       state.lens==='path'?crPath(state,v,rows):crSummary(rows)+`<div class="fc-last-row cr-row fc-last-header"><span>${title} · ${rows.length} 只</span><span>原榜</span><span>${state.n} 周涨跌</span><span class="cr-stage">当前周线</span><span>复核</span></div>`+
       rows.map(r=>crRow(s,v,r,state.key===r.k)).join('')
     const key=state.key
     const details=key?crCard(ui,s,v,key,shot,record):''
-    const prompt=state.deep?'':`<button class="btn" data-cr-scan-toggle>${weeklyUI.ic('search')}查大赢家与遗漏</button>`
     node.innerHTML=`<section class="panel fc-last cr-last">${head}
       ${partial?'<div class="hint amber" role="status">'+partial+' '+retry+'</div>':''}
       ${v.rebuilt||v.public?.reconstructed?'<div class="cr-note">本次已按入选周的行情重建，先用此前四周去重。不能证明当时实际浏览。</div>':''}
       ${list}
-      <div class="row wrap cr-foot"><small>${state.lens==='base'?'点名称回到入选周 · 缺价不计均值':'点行查经过，可打开起点行情'} · 公开名单不代表个人成交。</small>${btn('short:picks','看所选周的机会','next','link')}</div>
+      <div class="row wrap cr-foot"><small>${state.deep?'按当周股票池回看':state.lens==='base'?'点名称回到入选周 · 缺价不计均值':'点行查经过，可打开起点行情'} · 公开名单不代表个人成交。</small>${btn('short:picks','看所选周的机会','next','link')}</div>
       </section>
       ${details}
-      <div class="cr-tools row wrap">${prompt}${record?`<div class="flex wrap">${btn('wpLedger:1',ui.cwLedger?'查看我的成交':'核对个人成交','wallet','link')}
+      <div class="cr-tools row wrap">${record?`<div class="flex wrap">${btn('wpLedger:1',ui.cwLedger?'查看我的成交':'核对个人成交','wallet','link')}
         ${ui.cwLedger?'<button class="link" data-cr-delete>清除本次成交关联</button>':''}${btn('cwSettings','本机记录设置','filter','link')}</div>`:''}</div>
       ${state.deep?crScan(ui,v,state,record,shot):''}`
-    const check=node.querySelector('[data-sq-review]')
-    if(check)sqReview(check,ctx,s.day,v.start)
     if(scroll){
       const el=node.querySelector(scroll==='card'?'[data-cr-card]':scroll==='scan'?'[data-cr-scan]':'.cr-last')
       el?.scrollIntoView({block:'start'})
@@ -241,7 +236,7 @@ function crMount(node,ctx,s,ui,restorePosition){
       const day=s.quality?.days?.at(-1)===s.day?s.quality.days.at(-2):null
       // Reuse the validated public snapshot for the initial one-week view.
       // On a gap, use the historical pool so a local list can still be checked.
-      const quick=n===1&&state.lens==='base'&&!state.deep&&!rebuild&&swingValidDay(day)&&day<s.day?
+      const quick=n===1&&state.lens==='base'&&!state.deep&&!state.key&&!rebuild&&swingValidDay(day)&&day<s.day?
         await rdPreviousBoard(ctx,s,day,()=>alive(id),true).catch(()=>null):null
       if(!alive(id))return
       if(quick){
@@ -299,7 +294,7 @@ function crMount(node,ctx,s,ui,restorePosition){
       if(item)state.anchor={action:d.a,card:item.hasAttribute('data-cr-card'),top:item.getBoundingClientRect().top}
       return
     }
-    if(['base','compare','path'].includes(d.crLens)&&state.lens!==d.crLens){
+    if(['base','path'].includes(d.crLens)&&state.lens!==d.crLens){
       Object.assign(state,{lens:d.crLens,key:'',deep:false,query:'',page:0,home:false})
       return load()
     }
@@ -310,19 +305,7 @@ function crMount(node,ctx,s,ui,restorePosition){
     }
     if(d.crRetry!=null)return load()
     if(!state.day||!v)return
-    if(d.crRebuild!=null&&(!v.public||state.lens==='compare')&&recovery!=='working')return load(true)
-    if(d.crCommon!=null){
-      state.common=!state.common
-      return show()
-    }
-    if(d.crMethod&&Object.hasOwn(crMethods,d.crMethod)){
-      state.method=d.crMethod;state.key=''
-      return show()
-    }
-    if([3,10].includes(+d.crBudget)){
-      state.budget=+d.crBudget;state.key=''
-      return show()
-    }
+    if(d.crRebuild!=null&&!v.public&&recovery!=='working')return load(true)
     if(d.crPool){
       state.home=d.crPool==='local'
       state.key=''
@@ -331,11 +314,6 @@ function crMount(node,ctx,s,ui,restorePosition){
     if(d.crDelete!=null){
       ui.cwLedger=null
       return show()
-    }
-    if(d.crScanToggle!=null){
-      state.deep=!state.deep;state.page=0;state.key=''
-      if(state.deep)return complete?show('scan'):load(false,'scan')
-      return show('list')
     }
     if(d.crScope){
       state.scope=d.crScope;state.query='';state.page=0;state.key=''
@@ -349,7 +327,6 @@ function crMount(node,ctx,s,ui,restorePosition){
       state.key=d.crDetail
       if(state.key&&!v.rows[state.key])return show()
       if(state.key&&!complete){
-        state.deep=true
         return load(false,'card')
       }
       return show(state.key?'card':state.deep?'scan':'list')

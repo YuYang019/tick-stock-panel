@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 const source=(await Promise.all(['swing','layout','reading','study'].map(k=>readFile(new URL(k+'.js',import.meta.url),'utf8')))).join('\n')
-const {rdRows,rdEfficiency,rdPublic,rdPrior,rdStudyResults,rdMethods,rdPath,rdSurge}=Function('esc',source+';return {rdRows,rdEfficiency,rdPublic,rdPrior,rdStudyResults,rdMethods,rdPath,rdSurge}')(String)
+const {rdRows,rdEfficiency,rdPublic,rdPrior,rdPath,rdSurge}=Function('esc',source+';return {rdRows,rdEfficiency,rdPublic,rdPrior,rdPath,rdSurge}')(String)
 
 test('上涨效率先判断方向、缺价和无波动，再按同一截面分档',()=>{
   const rate=(er,er_pct)=>rdEfficiency({er,er_pct,er_total:150})
@@ -47,7 +47,5 @@ test('公开问题白名单不含账户、筛选或后续表现，实证覆盖�
   assert.match(a.prompt,/公开公司/)
   assert.match(a.prompt,/净下行/)
   assert.doesNotMatch(JSON.stringify(a),/秘密|future|holding|watches/)
-  assert.deepEqual(Object.values(rdStudyResults).map(g=>g.weeks),[456,447,434])
-  assert.equal(rdMethods.length,11)
-  assert.ok(Object.values(rdStudyResults).every(g=>g.rows.length===11))
+
 })

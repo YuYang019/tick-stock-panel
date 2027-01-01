@@ -116,6 +116,7 @@ function wdLineBoard(s,ui){
   return `<div class="ml-panel lb-board" data-line-board>
     <div class="row wrap ml-toolbar">
       <div class="ml-sort" role="group" aria-label="产业主线分组">${tabs}<button type="button" data-a="mainOrder:weekly">细分周榜</button></div>
+      ${rows.length&&!ui.lineView&&ui.view===0?weeklyUI.btn('lineOpen','跟踪原批','history','link'):''}
       ${rows.length?`<input class="field" type="search" ${active?'hidden':''} data-lb-search placeholder="搜索行业或股票" aria-label="搜索行业或股票" value="${esc(ui.lineBoardQuery||'')}">`:''}
     </div>
     ${active?pdPanel(ui,s):`<small class="lb-day">${esc(s.day)} 周收${lbStamp(s)} · 细分周榜按申万三级行业统计</small>

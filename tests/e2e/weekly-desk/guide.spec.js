@@ -7,18 +7,25 @@ async function ready(app){
   await expect(dg(app,'body')).not.toHaveAttribute('aria-busy','true',{timeout:60000})
   await expect(dg(app,'retry')).toHaveCount(0)
 }
+async function stockReady(app){
+  await ready(app)
+  await expect(app.locator('.dg-sheet [data-sq-response]')).not.toContainText('正在比较',{timeout:60000})
+  const industry=app.locator('.dg-sheet [data-dg-industry-now]')
+  if(await industry.count())await expect(industry).not.toContainText('正在核对',{timeout:60000})
+}
 async function verifyWidth(app) {
   await fit(app)
   const gaps=await app.locator('.dg-sheet,.dg-page,.dg-matrix,.dg-formrow,.dg-pair,.dg-tabs').evaluateAll(els=>els.map(el=>el.scrollWidth-el.clientWidth))
   expect(gaps.every(v=>v<=1),JSON.stringify(gaps)).toBe(true)
 }
 
-test('本周研判保留原十只，反馈和迁移同周，原批回调按日截断',async({desk,page})=>{
+test('本周研判保留原十只，反馈和迁移同周，突破前观察不改推荐',async({desk,page})=>{
   const {app,day,click,capture}=desk
   const rows=app.locator('[data-source=priority]')
   const codes=()=>rows.evaluateAll(items=>items.map(n=>n.dataset.fcStock))
   await expect(rows).toHaveCount(10,{timeout:60000})
   const before=await codes()
+  await click('market')
   await click('dg:feedback')
   await ready(app)
   await expect(app.locator('.dg-meta')).toContainText(day)
@@ -50,6 +57,9 @@ test('本周研判保留原十只，反馈和迁移同周，原批回调按日�
   }
   await switchTo(app,'watch')
   await ready(app)
+  const step=k=>app.locator('[data-sq-section="'+k+'"]').click()
+  await expect(app.locator('[data-sq-section=pre]')).toHaveAttribute('aria-pressed','true')
+  await step('paths')
   await expect(dg(app,'stocklist')).toContainText('首次突破')
   await dg(app,'key').fill('完全不匹配')
   await expect(dg(app,'stocklist')).toContainText('没有符合条件')
@@ -58,7 +68,6 @@ test('本周研判保留原十只，反馈和迁移同周，原批回调按日�
   await dg(app,'all').check()
   await dg(app,'filter=base').click()
   await expect(dg(app,'stocklist')).toContainText('整理')
-  const step=k=>app.locator('[data-sq-section="'+k+'"]').click()
   await step('pre')
   const next=app.locator('[data-sq-result]')
   await expect(next).toBeVisible({timeout:60000})
@@ -73,20 +82,13 @@ test('本周研判保留原十只，反馈和迁移同周，原批回调按日�
   await step('paths')
   await expect(dg(app,'leading')).toBeChecked()
   await expect(dg(app,'filter=base')).toHaveAttribute('aria-pressed','true')
-  await switchTo(app,'batch')
-  await ready(app)
-  await expect(dg(app,'start')).toBeVisible()
-  // An empty week is a valid result. Use a known cohort for the interaction check.
-  await dg(app,'start').fill(day)
-  await dg(app,'apply').click()
-  await ready(app)
-  await expect(dg(app,'play')).toContainText(/固定名单|没有主线|排序资料不足/)
+  await expect(app.locator('[data-dg-tab=batch]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(app.locator('.dg-sheet')).toHaveCount(0)
   await expect.poll(codes).toEqual(before)
 })
 
-test('个股研判、压力试算、案例与本机判断跨刷新，历史回看不带出私人判断',async({desk,page})=>{
+test('三项个股判断和本机记录跨刷新，历史回看不带出私人判断',async({desk,page})=>{
   const {app,click,capture,day}=desk
   const rows=app.locator('[data-source=priority]')
   const requests=[]
@@ -95,17 +97,16 @@ test('个股研判、压力试算、案例与本机判断跨刷新，历史回�
   await expect(rows).toHaveCount(10,{timeout:60000})
   await app.locator('.fc-head .dg-jump').first().click()
   await ready(app)
-  await expect(dg(app,'body')).toContainText(/首次突破|资料不足|回踩|缺价|历史/)
-  await switchTo(app,'hold')
-  await ready(app)
-  await dg(app,'weight').selectOption('0.2')
-  await dg(app,'move').selectOption('0.3')
-  await expect(dg(app,'impact')).toContainText('6.00%')
-  await expect(dg(app,'impact')).toContainText('3.00%')
+  await expect(app.locator('.dg-tabs button')).toHaveText(['当前判断','趋势演变','投资逻辑'])
+  await expect(app.locator('.dg-tabs [aria-pressed=true]')).toHaveText('当前判断')
+  await expect(dg(app,'body')).not.toContainText(/试算|模拟|相似行情|核心仓|机动仓/)
+  await expect(dg(app,'body')).toContainText(/持仓|同行|支撑|复核|守住/)
+  await stockReady(app)
   await capture('hold',app.locator('.dg-sheet'))
-  await switchTo(app,'similar')
+  await switchTo(app,'entry')
   await ready(app)
-  await expect(dg(app,'body')).toContainText(/相似|对照|已到期/)
+  await expect(dg(app,'body')).toContainText(/首次突破|资料不足|回踩|缺价|历史/)
+  await expect(dg(app,'body')).not.toContainText(/分段试验|相似行情|试算/)
   await switchTo(app,'thesis')
   await dg(app,'edit').click()
   await dg(app,'field=why').fill(why)
@@ -118,6 +119,7 @@ test('个股研判、压力试算、案例与本机判断跨刷新，历史回�
   await expect(dg(app,'personal')).toContainText(why)
   await click('close')
   await page.reload({waitUntil:'domcontentloaded'})
+  await click('fcPanel:changes')
   await click('dg:queue')
   await expect(dg(app,'body')).toContainText(why)
   await dg(app,'note').first().click()
@@ -136,10 +138,12 @@ test('个股研判、压力试算、案例与本机判断跨刷新，历史回�
   await click('close')
   await click('prev')
   await expect(app.locator('#week')).not.toHaveValue(day)
-  await dg(app,'brief').waitFor({timeout:60000})
+  await expect(rows).toHaveCount(10,{timeout:60000})
+  await click('fcPanel:changes')
   await expect(app.locator('[data-a="dg:queue"]')).toHaveCount(0)
   await expect(app).not.toContainText(why)
   expect(requests.join('\n')).not.toContain(why)
+  expect(requests.some(q=>q.includes('topic=similar'))).toBe(false)
 })
 
 test('加载失败可重试，切页丢弃迟到数据，明暗窄屏可以直接复核', async({desk,page})=>{
@@ -150,33 +154,45 @@ test('加载失败可重试，切页丢弃迟到数据，明暗窄屏可以直�
   await expect(dg(app,'retry')).toBeVisible()
   await dg(app,'retry').click()
   await ready(app)
-  let release
+  let release,started
   const pause=new Promise(resolve=>{release=resolve})
-  await page.route('**/research.weekly-desk/guide?*topic=similar*',async r=>{await pause;await r.continue()},{times:1})
-  await switchTo(app,'similar')
-  await switchTo(app,'hold')
-  await ready(app)
-  release()
-  await expect(app.locator('.dg-tabs [aria-pressed=true]')).toHaveText('持有复核')
+  const begin=new Promise(resolve=>{started=resolve})
+  await page.route('**/research.weekly-desk/guide?*topic=reports*',async r=>{
+    started()
+    await pause
+    await r.continue()
+  },{times:1})
+  try{
+    await switchTo(app,'thesis')
+    await begin
+    await switchTo(app,'hold')
+    await ready(app)
+    const finished=page.waitForResponse(r=>r.url().includes('topic=reports'))
+    release()
+    await finished
+    await expect(app.locator('.dg-tabs [aria-pressed=true]')).toHaveText('当前判断')
+    await expect(dg(app,'reports')).toHaveCount(0)
+  }finally{release()}
   for(const width of [390,320]){
     await page.setViewportSize({width,height:844})
-    await verifyWidth(app)
-    for(const t of ['entry','hold','similar','thesis']){
+    for(const t of ['entry','hold','thesis']){
       await switchTo(app,t)
       await ready(app)
+      if(t==='thesis')await expect(dg(app,'reports')).not.toContainText('正在核对')
       await verifyWidth(app)
     }
   }
-  await switchTo(app,'entry')
+  await switchTo(app,'hold')
+  await stockReady(app)
   await capture('entry-mobile',app.locator('.dg-sheet'))
   await click('close')
-  await click('dg:feedback')
-  for(const t of ['feedback','rotation','watch','batch','queue']){
-    await switchTo(app,t);await ready(app);await verifyWidth(app)
-  }
+  await click('fcPanel:changes')
+  await click('dg:queue')
+  await ready(app)
+  await verifyWidth(app)
 })
 
-test('实际持仓的退出风险在逻辑清单、持有复核和参与路径中优先可见',async({desk,page})=>{
+test('实际持仓的退出风险在逻辑清单、当前判断和趋势演变中优先可见',async({desk,page})=>{
   const {app,click,day,tab,capture}=desk
   const symbol='600001.SH'
   const saved=await page.request.post('/api/lots',{data:{symbol,qty:200,cost_price:34,buy_date:day,registration_only:true}})
@@ -184,15 +200,17 @@ test('实际持仓的退出风险在逻辑清单、持有复核和参与路径�
   await tab(2)
   await expect(app.locator('[data-portfolio-detail]')).toContainText('考虑退出')
   await tab(0)
+  await click('fcPanel:changes')
   await expect(app.locator('[data-a="dg:queue"]')).toContainText('需复核')
   await click('dg:queue')
   const item=app.locator('.dg-tracked:has([data-dg-note="'+symbol+'"])')
   await expect(item).toContainText('先复核退出条件')
   await item.locator('[data-dg-open]').click()
   await ready(app)
-  await expect(app.locator('.dg-tabs [aria-pressed=true]')).toHaveText('持有复核')
+  await expect(app.locator('.dg-tabs [aria-pressed=true]')).toHaveText('当前判断')
   await expect(app.locator('.dg-rule')).toContainText('退出')
   await expect(app.locator('.dg-hero h2')).toContainText('退出')
+  await stockReady(app)
   await capture('holding-rule',app.locator('.dg-sheet'))
   await switchTo(app,'entry')
   await ready(app)

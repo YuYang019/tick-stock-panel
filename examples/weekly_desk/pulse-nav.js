@@ -30,6 +30,18 @@ function pdBind(node,s,ui){
     const g=pdSelected(ui,s).g
     if(g)panel.querySelector('[data-pd-list]').innerHTML=pdStocks(ui,s,g)
   }
+  const phase=node.querySelector('[data-pd-phase]')
+  if(phase)phase.onchange=()=>{
+    if(!node.isConnected||node.pdSnapshot!==s.lines.pulse)return
+    const key=phase.value
+    if(key!=='front'&&!Object.hasOwn(pdPhaseLabels,key))return
+    const group=pdSection(ui,s,key)
+    Object.assign(ui,{pdSection:key,pdMore:false,pdQuery:'',pdRailOpen:true})
+    pdSelect(ui,s.lines.pulse,group.find(a=>a.index===selected?.index)||group[0])
+    node.innerHTML=wdLineBoard(s,ui)
+    wdBindLineBoard(node,s,ui)
+    node.querySelector('[data-pd-phase]')?.focus({preventScroll:true})
+  }
   const query=node.querySelector('[data-pd-direction]')
   if(query)query.oninput=()=>{
     ui.pdQuery=query.value

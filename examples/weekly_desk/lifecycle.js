@@ -43,21 +43,13 @@ function lifeMA(q,price){
   const dir=!(q.ma20_prior>0)?'方向待补':q.ma20>q.ma20_prior?'上行':q.ma20<q.ma20_prior?'下行':'走平'
   return `<span class="life-ma">二十周线 <b>${num(q.ma20)}</b> · ${dir}　偏离 ${ret(ratio(price,q.ma20))}</span>`
 }
-function lifePressure(summary,k){
-  const p=summary?.risk?.items?.find(x=>x.symbol===k)?.ma20_stress
-  if(!p)return ''
-  const {pct,num}=weeklyUI
-  return p.below?'周收已低于二十周线，请查看持仓的退出条件。':
-    '按现有股数回落到该线，估算少 '+num(p.loss)+' 元'+(p.weight==null?'':'，约占总资产 '+pct(p.weight,2,false))+'。折合原价 '+num(p.raw_line)+' 元，跳空可能扩大损失。'
-}
 function lifeRisk(ui,s,k){
   const stock=s.stocks[k],q=s.insights?.rows[k]
-  const pressure=lifePressure(ui.summary,k)
   const intact=stock.close>0&&q?.ma20>0&&stock.close>=q.ma20
   const split=intact&&stock.close<stock.m10
   return `<div class="life-band"><span>十周线 <b>${weeklyUI.num(stock.m10)}</b></span>${lifeMA(q,stock.close)}
     <span>${split?'十周失守，中期仍守线。按持仓设置判断是否退出。':!intact&&q?.ma20&&stock.close?'二十周线失守，留意中期风险。':'按完整交易周确认'}</span>
-    ${pressure?'<small>'+pressure+'</small>':''}</div>`
+    </div>`
 }
 function validLife(s,k,x){
   if(!x||x.version!=='life-1'||x.symbol!==k||x.source_id!==s.source_id||x.day!==s.day||
@@ -108,7 +100,7 @@ function lifeMount(node,ctx,s,k,update,ui){
       if(closed||!node.isConnected)return
       const fills=ui.canFollow?(ui.fills||[]).filter(r=>r.symbol===k&&r.day<=x.day&&r.day>=x.weeks[0].day):[]
       const trades=fills.slice(-6).map(r=>({date:r.day,label:r.side,above:r.side==='卖出'}))
-      node.innerHTML=lifeSummary(x)+(fills.length?'<p class="sm mt">本次导入的个人成交 · '+trades.map(r=>esc(r.date+' '+r.label)).join('，')+'</p>':'')+lifeReasons()
+      node.innerHTML=lifeSummary(x)+(fills.length?'<p class="sm mt">本次导入的个人成交 · '+trades.map(r=>esc(r.date+' '+r.label)).join('，')+'</p>':'')+'<details class="life-trace mt" data-life-trace></details>'
       const pending=node.querySelector('[data-life-trace]')
       drMarketReview(pending,x)
       if(ui.inspectGap){ui.inspectGap=false;pending.open=true}
@@ -195,66 +187,15 @@ function lifeRotation(ui,s,compact=false){
   return `<div class="life-toggle"><button class="btn" data-a="freshList" ${state} ${v.rotation_ready?'':'disabled'}>${label}</button>
     ${active&&!compact?'<small>'+lifeRotationNote(s)+'</small>':''}</div>`
 }
-function lifeCompare(report){
-  const {num,pct}=weeklyUI
-  if(!report.paths?.length)return '<div class="sm">重建历史后可比较双均线和再入路径。</div>'
-  const names={base:'首破十周',twenty:'全程守二十周',half20:'破十减半、破二十退出',recover13:'退出后 13 周收复优先',sold:'退出后 52 周突破优先'}
-  return `<details class="panel pad mb life-paths"><summary>十周、二十周与卖后再入 · 同一入口的五条资金路径</summary>
-    <p class="sm mt">固定原双路线，不提前保护。当前名额与历史或前瞻范围沿用上方选择，以下独立于其他入口。金额为相对首破十周的净差，单位万元。</p>
-    ${weeklyUI.table(['方案','年化','最大回撤','亏超20%','赢≥50%','满仓天数','共同交易差','仅本组','仅原组','净差'],report.paths.map(r=>`<tr><td class="left">${names[r.variant]}</td><td>${pct(r.cagr,2)}</td><td>${pct(r.dd,2)}</td><td>${r.losses}</td><td>${r.winners}</td><td>${r.days_full}</td><td>${num(r.common/1e4)}</td><td>${num(r.extra/1e4)}</td><td>${num(r.dropped/1e4)}</td><td>${num(r.net/1e4)}</td></tr>`).join(''))}
-    <small>净差＝同股同信号交易差＋仅本组盈亏−仅原组盈亏。期末未卖出按市值计。模拟用途，未修改正式卖出线。</small></details>`
-}
-
-function lifeReasons(){
-  return `<details class="life-trace mt" data-life-trace><summary>查看逐周模拟路径</summary>
-    <div class="row wrap mt"><small>核对模拟组合当周为何选入或错过</small><select aria-label="复核模拟名额" class="select"><option value="2">两只持仓</option><option value="3">三只持仓</option></select></div>
-    <div data-reasons></div></details>`
-}
-
-function lifeBarrier(row,sim){
+function lifeBarrier(row){
   const has=tag=>row.events.includes(tag)
-  const status={owned:'组合已持有',pause:'回撤触发暂停开仓',full:'名额已满',cash:'可用现金不足',
-    queue:'未入本次委托，顺位或额度待核对',pending_buy:'已排队，等待成交',pending_exit:'已触发退出',
-    filled_buy:'买入成交',filled_exit:'卖出成交',rejected_buy:'委托未成交',deferred_exit:'卖出受限'}
   if(has('lost10'))return '十周线破位'
   if(has('recover')&&!has('trend'))return '收复，尚未确认趋势突破'
   if(!has('trend'))return has('alert')?'启动预警，待趋势确认':'未触发趋势突破'
   if(row.market!=='up')return '市场暂停趋势新增'
   if(has('excess'))return '13 周涨幅超过 50%'
   if(!has('eligible'))return '个股风险或资料待核对'
-  return status[sim?.reason]||'个股达标，模拟账户待核对'
-}
-
-function lifeTrace(node,ctx,s,k,info){
-  const select=node.querySelector('select'),out=node.querySelector('[data-reasons]')
-  node.dataset.ready='1'
-  let ticket=0
-  async function refresh(){
-    const id=++ticket
-    const slots=Number(select.value)
-    out.textContent='正在核对同日账本…'
-    let rows=[]
-    try{
-      const r=await ctx.api.extensionRequest('research.weekly-desk','review-path?as_of='+friday(s.day)+'&symbol='+k+'&slots='+slots,{quiet:true,timeoutMs:120000})
-      if(r.meta?.source_id===s.source_id&&r.symbol===k&&r.slots===slots&&Array.isArray(r.rows))rows=r.rows
-    }catch{/* Missing historical account paths never imply a personal decision. */}
-    if(id!==ticket||!node.isConnected)return
-    const lookup=new Map(rows.map(r=>[r.day,r]))
-    const choices=info.weeks.filter(r=>lookup.get(r.day)?.orders?.length||r.events.some(t=>['alert','trend','lost10','recover','short','top100'].includes(t))).reverse()
-    out.innerHTML='<div class="life-reasons">'+(choices.map(r=>{
-      const sim=lookup.get(r.day)
-      const title=r.archived?(r.rank?'综合 #'+r.rank:'综合榜外')+' · '+(r.events.includes('short')?'入选优先十只':'未进十只'):'榜单归档缺失'
-      const orders=(sim?.orders||[]).map(e=>{
-        const action={buy:'买入',exit:'退出',half:'减半',review:'复核'}[e.action]||'委托'
-        const status={pending:'待执行',filled:'成交',rejected:'未成交',deferred:'受限',watch:'观察'}[e.status]||'待核对'
-        return esc(e.day)+' '+action+status
-      })
-      const reason=r.events.includes('eligible')&&!sim?'个股达标，暂无模拟记录':lifeBarrier(r,sim)
-      return `<div class="life-record"><b>${r.day}　${reason}</b><small>${title}　${sim?sim.count+' / '+slots+' 只':'无同日账本'}</small>${orders.length?'<small>本周流水　'+orders.join(' · ')+'</small>':''}</div>`
-    }).join('')||'<small>本窗口无匹配记录。</small>')+'</div><small>历史重建，个人当时是否看到、拒绝或成交均不能从模拟推断。</small>'
-  }
-  select.onchange=refresh
-  refresh()
+  return '趋势达标，另看资金条件'
 }
 
 const wdLifeCss=`

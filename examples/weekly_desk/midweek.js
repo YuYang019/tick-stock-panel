@@ -80,7 +80,12 @@ function wmRows(ui,s,board){
 function wmControls(ui,s){
   const {btn}=weeklyUI
   const mid=wmShowing(ui,s)
-  return `<div class="wm-views">${btn('wmView:week','本周重点','',!mid?'on':'')+btn('wmView:mid','周中异动','',mid?'on':'')}
+  const lines=typeof ltHomeNav==='function'&&typeof ltBoardTile==='function'
+  return `<div class="wm-views">
+    ${btn('wmView:week','本周重点','',!mid?'on':'')}
+    ${lines?ltHomeNav(ui,s):''}
+    ${ui.dg?btn('dg:watch:pre','突破前观察','',''):''}
+    ${btn('wmView:mid','周中异动','',mid?'on':'')}
     <button class="wm-auto" data-a="wmView:auto" aria-pressed="${ui.obsPref==='auto'}" title="有更新的有效日收时自动显示周中异动，否则看周线推荐。手动选择会固定名单。">${ui.obsPref==='auto'?'自动切换中':'自动切换'}</button></div>`
 }
 function wmExplain(){

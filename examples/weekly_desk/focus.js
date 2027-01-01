@@ -20,7 +20,7 @@ function fcMarketExplanation(ui,s){
     <h3>${m.state==='up'?'开仓与加仓条件':'什么时候重新考虑开仓'}</h3><p>${next}</p>
     ${!trial?'<p>过渡期'+(r.blockDry===false?'和缩量下跌期':'')+'仅空仓可试一只放量收复股，上限 '+threshold+'。</p>':''}
     <p>加仓开关${r.allowAdd?'已开启。只在强市、趋势仓已核实盈利并再次满足突破条件时复核。':'已关闭。即使市场转强，也不会给出加仓额度。'}</p>
-    <small>账户回撤、仓位、现金和成交条件仍会限制实际试算。</small>
+    <small>还要看当前回撤、仓位、现金和成交条件。</small>
     <details><summary>查看市场广度</summary>${kv('站上十周线',pct(s.summary?.above,1,false))}${kv('26 周新高 / 新低',num(s.summary?.highs,0)+' / '+num(s.summary?.lows,0))}</details>
     ${btn('rules','查看交易规则','filter','link')}</div>`
 }
@@ -147,7 +147,7 @@ function fcInbox(ui,s,model){
     `<button class="link" data-a="fcPublic" aria-expanded="${!!ui.fcPublic}">${ui.fcPublic?'收起更多':'展开其余 '+extra+' 条'}</button>`:''
   const panel=ui.fcPanel==='changes'?`<div class="fc-inbox">
     <div class="row wrap fc-head"><div class="flex wrap"><h2>本周变化</h2><small class="cw-counters" data-cw-counts>待看 / 全部　${counters}</small></div>
-      <div class="flex wrap">${btn('fcUnread',ui.fcUnread?'显示已看':'只看未读','','link')}${btn('fcPanel:changes','回到推荐','down','link')}</div></div>
+      <div class="flex wrap">${typeof dgBrief==='function'?dgBrief(ui,s):''}${btn('fcUnread',ui.fcUnread?'显示已看':'只看未读','','link')}${btn('fcPanel:changes','回到推荐','down','link')}</div></div>
     <div class="fc-queue">${view.map(x=>{
       const r=x.group==='industry'?null:s.stocks[x.k]
       const gain=r?ratio(r.close,r.prev_close):model.industry.gain1
@@ -191,9 +191,9 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
   const model=fcTasks(ui,s),{overview,panel,status}=fcInbox(ui,s,model),g=model.industry
   const h=held[0],holdAlert=model.items.find(x=>x.group==='held')
   const label=holdAlert?holdAlert.what+' · '+holdAlert.reason:
-    !latest?'不读取当前持仓':h?'查看持仓情况':account?'当前空仓':ui.summary?'暂无计入的持仓':'查看或登记持仓'
+    !latest?'不读取当前持仓':ui.accountLocked?'账户回撤已锁定':h?'查看持仓情况':account?'当前空仓':ui.summary?'暂无计入的持仓':'查看或登记持仓'
   const info=!latest?'切回最新周查看账户':holdAlert?.next||ui.accountBlock||
-    (h?(s.stocks[h.symbol]?.name||h.symbol)+' · '+(h.label||h.action||'看持仓'):'不影响推荐与自动观察')
+    (h?(s.stocks[h.symbol]?.name||h.symbol)+' · '+(h.label||h.action||'看持仓'):'登记后可查看盈亏和退出条件')
   const idx=(m.weekly||[]).map(w=>w[1])
   const holdingAction=!latest?'latest':held.length?'fcPanel:hold':'fcHold'
   const holdingsView=ui.fcPanel==='hold'&&latest&&held.length?positions():''
@@ -208,17 +208,16 @@ function fcOverview(ui,s,held,account,latest,spark,positions,industries){
      <small>近四周 ${ret(m.return4,1)}　成交额比 ${m.volume_ratio>0?num(m.volume_ratio)+'×':'待补'}</small>
      ${idx.length?'<span class="fc-index">'+spark(idx,'var(--mut)',92,37)+'</span>':''}
     </button>
-    <button class="fc-tile" data-a="${holdingAction}" ${held.length?'aria-expanded="'+(ui.fcPanel==='hold')+'"':''}>
-     <span class="fc-kicker">${ic('shield')}我的持仓${!latest?' · 历史回看':h?' · '+held.length+' 只':''}</span>
-     <b class="${holdAlert||ui.accountBlock?'amber':''}">${esc(label)}</b><small class="clip">${esc(info)}</small></button>
-    <div class="wb-changed" data-fc-watch>${overview}</div>
     ${lines?'<button class="fc-tile" data-lt-board data-a="lineBoard">'+ltBoardTile(s,ui)+'</button>':`<button class="fc-tile" ${g?'data-fc-industry="'+(g.week_rank-1)+'"':''} data-a="${s.quality?.directions?.length?'mainlines':'fcPanel:industries'}">
      <span class="fc-kicker">${ic('grid')}行业方向${g?' · 周涨幅第 '+g.week_rank:''}</span>
      ${g?'<b>'+esc(g.name)+' '+ret(g.gain1,1)+'</b><small>'+g.weekly_up+'/'+g.valid+' 上涨 · '+(typeof mlHeadline==='function'?mlHeadline(g):'看产业主线')+'</small>':
       '<b>查看行业共振</b><small>周涨幅比较资料不足</small>'}
     </button>`}
+    <button class="fc-tile" data-a="${holdingAction}" ${held.length?'aria-expanded="'+(ui.fcPanel==='hold')+'"':''}>
+     <span class="fc-kicker">${ic('shield')}持仓风险${!latest?' · 历史回看':h?' · '+held.length+' 只':''}</span>
+     <b class="${holdAlert||ui.accountBlock?'amber':''}">${esc(label)}</b><small class="clip">${esc(info)}</small></button>
+    <div class="wb-changed" data-fc-watch>${overview}</div>
    </div>
-   ${typeof dgBrief==='function'?dgBrief(ui,s):''}
    <small class="fc-status" data-fc-status>${status}</small>
    <div data-fc-inbox>${panel}</div>
    ${holdingsView?'<div class="fc-hold">'+holdingsView+'</div>':''}${active?industries():''}
@@ -284,7 +283,7 @@ function fcWeek(ui,s,rows,original,trend){
   return brief+`<div class="fc-split" data-fc-split ${trend?'data-pc-list':''}>
    <div class="fc-list">
     ${trend?pcTools(ui,s,trend):rdTools(ui,s,original,rows,!!brief)}
-    ${rows.length?`<div class="fc-label"><span>股票 / 依据</span><span>近 26 周</span><span class="end">周涨跌</span><span class="end">综合分</span><span class="end" title="星标用于试算，方框用于对比">星标 对比</span></div>
+    ${rows.length?`<div class="fc-label"><span>股票 / 依据</span><span>近 26 周</span><span class="end">周涨跌</span><span class="end">综合分</span><span class="end" title="星标用于重点关注，方框用于对比">星标 对比</span></div>
     ${rows.map(row=>fcRow(ui,s,row)).join('')}
     <div class="fc-list-end"><small class="fc-desktop">↑ ↓ 换股　·　回车看诊断</small><small>点分数看依据</small></div>`:
     '<div class="empty">当前范围没有股票。'+(ui.rdCap?btn('rdClearFilters','清除筛选','','link'):btn('short:market','看全市场','','link'))+'</div>'}
@@ -330,7 +329,7 @@ function fcDetail(ui,s,k,item){
    ${typeof lcStock==='function'?'<div data-lc-stock="'+k+'">'+lcStock(s,k)+'</div>':''}
    <div class="fc-actions row wrap"><div class="flex wrap">
      ${ui.canFollow?`<button data-a="shortFollow:${k}" class="btn" data-short-follow="${k}" aria-pressed="${!!follow}">${weeklyUI.ic('book')}${follow?'已长期观察':'长期观察'}</button>`:''}
-     ${btn('watch:'+k,ui.watches.has(k)?'已星标':'星标试算','star',ui.watches.has(k)?'btn on':'btn')}
+     ${btn('watch:'+k,ui.watches.has(k)?'已星标':'重点关注','star',ui.watches.has(k)?'btn on':'btn')}
      ${!ui.original&&!ui.pcMode?btn('omit:'+k,'少看该股','','link'):''}</div>
      ${btn((item?'midStock:':'stk:')+k,'完整诊断','stock','btn primary')}</div>`
   const reference=chosen?.focus?.name?s.lines.pulse.stocks[k]:null

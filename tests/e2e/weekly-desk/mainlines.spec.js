@@ -4,7 +4,8 @@ const fs = require('node:fs/promises')
 
 test('产业变化保留全榜、同周研究交接与返回', async ({desk, page}) => {
   const {app, click, capture, day} = desk
-  await click('mainlines')
+  await click('lineBoard')
+  await click('mainOrder:weekly')
   const panel = app.locator('.ml-panel')
   await expect(panel.locator('.ml-cards button')).toHaveCount(4)
   await capture('directions', app.locator('.sheet'))
@@ -39,7 +40,7 @@ test('产业变化保留全榜、同周研究交接与返回', async ({desk, pag
   await expect(panel.locator('.ml-industry').first()).toBeVisible()
   await page.keyboard.press('Escape')
   await theme(page,false)
-  await click('mainlines')
+  await click('lineBoard')
   await click('mainOrder:weekly')
   for (const width of [940,390,320]) {
     await page.setViewportSize({width,height:890})
@@ -78,7 +79,7 @@ test('同一只股票在排序、对比和详情中只显示一个综合研究�
   await expect(grade).toHaveCount(1)
   await expect(grade).toHaveText(score+' 分')
   await expect(grade).toBeVisible()
-  await click('vwPane:1')
+  await app.locator('[data-vw-quality] > summary').click()
   const quality=app.locator('.wq-detail')
   await expect(quality.locator('[data-research-score]')).toHaveCount(0)
   await expect(quality.locator('[data-burst]')).toContainText('近四周')

@@ -51,7 +51,7 @@ test('首页偏好只改变推荐位，重载、原榜和恢复推荐保持独�
   await click('omit:' + symbol)
   await expect(chosen).toHaveCount(0)
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(app.locator('.wp-reason').first()).toBeVisible({ timeout: 60000 })
+  await expect(app.locator('.fc-overview').first()).toBeVisible({ timeout: 60000 })
   await click('fcOptions')
   await click('recap:focus')
   await expect(chosen).toHaveCount(0)
